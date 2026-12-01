@@ -3,7 +3,7 @@ import { useSelector } from "react-redux";
 import { Link } from "react-router-dom";
 import API from "../services/api";
 import { exportToExcel } from "../utils/exportExcel";
-import { notification } from "../components/UI/notification";
+import { notify } from "../utils/toast.jsx";
 import Card from "../components/ui/Card";
 import Button from "../components/ui/Button";
 import Input from "../components/ui/Input";
@@ -47,7 +47,7 @@ export default function StudentAttendanceHistory() {
             const settingResponse = await API.get("/attendance/settings/notifications");
             if (active) setMobileEnabled(Boolean(settingResponse.data.data?.mobileNotificationsEnabled));
           } catch (settingError) {
-            if (active) notification.error(settingError.response?.data?.message || "Unable to load mobile alert settings");
+            if (active) notify.error(settingError.response?.data?.message || "Unable to load mobile alert settings");
           }
         }
       } catch (requestError) {
@@ -100,17 +100,23 @@ export default function StudentAttendanceHistory() {
   const updateMobileNotifications = async (enabled) => {
     setSavingSetting(true);
     try {
-      const response = await API.put("/attendance/settings/notifications", { mobileNotificationsEnabled: enabled });
+      const response = await notify.promise(
+        API.put("/attendance/settings/notifications", { mobileNotificationsEnabled: enabled }),
+        {
+          loading: "Updating mobile alerts...",
+          success: enabled ? "Mobile absence alerts enabled" : "Mobile absence alerts disabled",
+          error: (requestError) => requestError.response?.data?.message || "Unable to update mobile notifications",
+        },
+      );
       setMobileEnabled(Boolean(response.data.data?.mobileNotificationsEnabled));
-      notification.success(enabled ? "Mobile absence alerts enabled" : "Mobile absence alerts disabled");
     } catch (requestError) {
-      notification.error(requestError.response?.data?.message || "Unable to update mobile notifications");
+      notify.error(requestError.response?.data?.message || "Unable to update mobile notifications");
     } finally {
       setSavingSetting(false);
     }
   };
   const exportRows = () => {
-    if (!rows.length) return notification.error("There is no attendance data to export");
+    if (!rows.length) return notify.error("There is no attendance data to export");
     exportToExcel(rows.map((row) => ({
       Date: row.date,
       Student: row.name || row.studentName || "",

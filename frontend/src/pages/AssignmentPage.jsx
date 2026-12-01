@@ -12,7 +12,7 @@ import SecondaryButton from "../components/UI/SecondaryButton";
 import Select from "../components/UI/Select";
 import StatCard from "../components/UI/StatCard";
 import { DateCell, PersonCell, StatusBadge } from "../components/UI/tableTemplates";
-import { notification } from "../components/UI/notification";
+import { notify } from "../utils/toast.jsx";
 
 const EMPTY_FORM = {
   title: "",
@@ -76,7 +76,7 @@ export default function AssignmentPage() {
         if (!active) return;
         const message = error.response?.data?.message || "Failed to load assignment options";
         setOptionsError(message);
-        notification.error(message);
+        notify.error(message);
       })
       .finally(() => {
         if (active) setOptionsLoading(false);
@@ -99,7 +99,7 @@ export default function AssignmentPage() {
         if (!active) return;
         const message = error.response?.data?.message || "Failed to load teacher assignments";
         setPageError(message);
-        notification.error(message);
+        notify.error(message);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -294,22 +294,24 @@ export default function AssignmentPage() {
 
     setSavingAssignment(true);
     try {
-      const response = editAssignment
-        ? await API.put(`/assignments/${editAssignment._id}`, payload)
-        : await API.post("/assignments", {
+      await notify.promise(
+        editAssignment
+          ? API.put(`/assignments/${editAssignment._id}`, payload)
+          : API.post("/assignments", {
             teacherId: payload.teacherId,
             allocations: [{ classId: payload.classId, subjectId: payload.subjectId }],
             title: payload.title,
             description: payload.description,
-          });
-
-      if (response.data.emailSent === false) {
-        notification.warning(
-          response.data.message || "Assignment saved, but the teacher could not be notified.",
-        );
-      } else {
-        notification.success(response.data.message || "Teacher assignment saved");
-      }
+          }),
+        {
+          loading: "Saving assignment...",
+          success: (result) => result.data.emailSent === false
+            ? { type: "warning", message: result.data.message || "Assignment saved, but the teacher could not be notified." }
+            : result.data.message || "Teacher assignment saved",
+          error: (requestError) => requestError.response?.data?.message ||
+            `Unable to ${editAssignment ? "update" : "save"} teacher assignment`,
+        },
+      );
 
       setModalOpen(false);
       setEditAssignment(null);
@@ -317,7 +319,7 @@ export default function AssignmentPage() {
       setRefresh((value) => value + 1);
       return true;
     } catch (error) {
-      notification.error(
+      notify.error(
         error.response?.data?.message ||
           `Unable to ${editAssignment ? "update" : "save"} teacher assignment`,
       );
@@ -329,12 +331,18 @@ export default function AssignmentPage() {
 
   const handleDelete = async (assignment) => {
     try {
-      await API.delete(`/assignments/${assignment._id}`);
-      notification.success("Teacher assignment removed");
+      await notify.promise(
+        API.delete(`/assignments/${assignment._id}`),
+        {
+          loading: "Deleting assignment...",
+          success: "Teacher assignment removed",
+          error: (requestError) => requestError.response?.data?.message || "Unable to remove teacher assignment",
+        },
+      );
       setLoading(true);
       setRefresh((value) => value + 1);
     } catch (error) {
-      notification.error(error.response?.data?.message || "Unable to remove teacher assignment");
+      notify.error(error.response?.data?.message || "Unable to remove teacher assignment");
     }
   };
 
@@ -353,17 +361,23 @@ export default function AssignmentPage() {
   const handleClassTeacherSave = async (event) => {
     event.preventDefault();
     if (!selectedClassId) {
-      notification.warning("Select a class");
+      notify.warning("Select a class");
       return;
     }
     setSavingClassTeacher(true);
     try {
-      await updateClassTeacher(selectedClassId, selectedTeacherId);
-      notification.success(
-        selectedTeacherId ? "Class teacher assignment saved" : "Class teacher assignment removed",
+      await notify.promise(
+        updateClassTeacher(selectedClassId, selectedTeacherId),
+        {
+          loading: "Updating class teacher...",
+          success: selectedTeacherId
+            ? "Class teacher assignment saved"
+            : "Class teacher assignment removed",
+          error: (requestError) => requestError.response?.data?.message || "Unable to update class teacher",
+        },
       );
     } catch (error) {
-      notification.error(error.response?.data?.message || "Unable to update class teacher");
+      notify.error(error.response?.data?.message || "Unable to update class teacher");
     } finally {
       setSavingClassTeacher(false);
     }
@@ -378,11 +392,17 @@ export default function AssignmentPage() {
   const removeClassTeacher = async (schoolClass) => {
     if (!schoolClass.classTeacherId) return;
     try {
-      const updatedClass = await updateClassTeacher(schoolClass._id, "");
+      await notify.promise(
+        updateClassTeacher(schoolClass._id, ""),
+        {
+          loading: "Removing class teacher...",
+          success: (updatedClass) => `Class teacher removed from ${classLabel(updatedClass)}`,
+          error: (requestError) => requestError.response?.data?.message || "Unable to remove class teacher",
+        },
+      );
       if (selectedClassId === schoolClass._id) setSelectedTeacherId("");
-      notification.success(`Class teacher removed from ${classLabel(updatedClass)}`);
     } catch (error) {
-      notification.error(error.response?.data?.message || "Unable to remove class teacher");
+      notify.error(error.response?.data?.message || "Unable to remove class teacher");
     }
   };
 

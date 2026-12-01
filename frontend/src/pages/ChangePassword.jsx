@@ -3,7 +3,7 @@ import API from "../services/api";
 import Card from "../components/UI/Card";
 import Input from "../components/UI/Input";
 import Button from "../components/UI/Button";
-import { notification } from "../components/UI/notification";
+import { notify } from "../utils/toast.jsx";
 
 export default function ChangePassword() {
   const [form, setForm] = useState({ oldPassword: "", newPassword: "" });
@@ -13,11 +13,15 @@ export default function ChangePassword() {
     event.preventDefault();
     setSaving(true);
     try {
-      await API.post("/auth/change-password", form);
-      notification.success("Password updated");
+      await notify.promise(
+        API.post("/auth/change-password", form),
+        {
+          loading: "Updating password...",
+          success: "Password updated",
+          error: (requestError) => requestError.response?.data?.message || "Unable to update password",
+        },
+      );
       setForm({ oldPassword: "", newPassword: "" });
-    } catch (error) {
-      notification.error(error.response?.data?.message || "Unable to update password");
     } finally {
       setSaving(false);
     }

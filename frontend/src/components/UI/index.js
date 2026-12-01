@@ -19,8 +19,5 @@ export { default as SkeletonLoader } from "./SkeletonLoader";
 export { default as ConfirmPopup } from "./ConfirmPopup";
 export { default as FormDialog } from "./FormDialog";
 export { default as SectionTitle } from "./SectionTitle";
-export { default as PrimeToast } from "./PrimeToast";
-export { default as Toast } from "./PrimeToast";
-export { notification } from "./notification";
 export { default as PremiumDataTable } from "./PremiumDataTable";
 export { PersonCell, StatusBadge as TableStatusBadge, CurrencyCell, DateCell, ActionCell } from "./tableTemplates";

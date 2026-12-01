@@ -6,7 +6,7 @@ import { FiEye, FiEyeOff } from "react-icons/fi";
 import { Link } from "react-router-dom";
 import API from "../services/api";
 import AuthLayout from "../components/AuthLayout";
-import { notification } from "../components/UI/notification";
+import { notify } from "../utils/toast.jsx";
 import IconButton from "../components/UI/IconButton";
 import styles from "../components/AuthLayout.module.css";
 
@@ -25,12 +25,19 @@ export default function Register() {
     onSubmit: async (values) => {
       setError("");
       try {
-        await API.post("/auth/register", values);
-        notification.success("Your account has been created.");
+        await notify.promise(
+          API.post("/auth/register", values),
+          {
+            loading: "Creating your account...",
+            success: "Your account has been created.",
+            error: (requestError) => requestError.response?.data?.message || "Unable to create your account. Please try again.",
+          },
+          { errorTitle: "Registration failed" },
+        );
       } catch (err) {
         const message = err.response?.data?.message || "Unable to create your account. Please try again.";
         setError(message);
-        notification.error(message, "Registration failed");
+        notify.error(message, "Registration failed");
       }
     },
   });

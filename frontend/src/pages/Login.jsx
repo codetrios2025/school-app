@@ -8,7 +8,7 @@ import { useDispatch } from "react-redux";
 import API from "../services/api";
 import AuthLayout from "../components/AuthLayout";
 import { loginSuccess } from "../features/auth/authSlice";
-import { notification } from "../components/UI/notification";
+import { notify } from "../utils/toast.jsx";
 import IconButton from "../components/UI/IconButton";
 import styles from "../components/AuthLayout.module.css";
 
@@ -27,7 +27,15 @@ export default function Login() {
     onSubmit: async (values) => {
       setError("");
       try {
-        const response = await API.post("/auth/login", values);
+        const response = await notify.promise(
+          API.post("/auth/login", values),
+          {
+            loading: "Signing in...",
+            success: "You are signed in.",
+            error: (requestError) => requestError.response?.data?.message || "Unable to sign in. Check your email and password.",
+          },
+          { errorTitle: "Unable to sign in" },
+        );
         dispatch(loginSuccess(response.data));
         const loggedUser = response.data.user;
         if (["admin", "teacher", "student", "parent"].includes(loggedUser?.role)) {
@@ -36,7 +44,7 @@ export default function Login() {
       } catch (requestError) {
         const message = requestError.response?.data?.message || "Unable to sign in. Check your email and password.";
         setError(message);
-        notification.error(message, "Unable to sign in");
+        notify.error(message, "Unable to sign in");
       }
     },
   });

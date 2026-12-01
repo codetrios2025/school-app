@@ -11,7 +11,7 @@ import Badge from "../components/UI/Badge";
 import EmptyState from "../components/UI/EmptyState";
 import { Table, TableHead, TableBody, TableRow, TableCell, TableSkeleton } from "../components/UI";
 import PageHeader from "../components/UI/PageHeader";
-import { notification } from "../components/UI/notification";
+import { notify } from "../utils/toast.jsx";
 
 const today = () => {
   const date = new Date();
@@ -55,8 +55,8 @@ export default function ReportPage() {
 
   const runReport = async (event) => {
     event.preventDefault();
-    if (!classId) return notification.error("Select a class to generate the report");
-    if (!fromDate || !toDate || fromDate > toDate) return notification.error("Select a valid start and end date");
+    if (!classId) return notify.error("Select a class to generate the report");
+    if (!fromDate || !toDate || fromDate > toDate) return notify.error("Select a valid start and end date");
     setReportLoading(true); setError("");
     try {
       const response = await API.get("/attendance/report", {
@@ -65,7 +65,7 @@ export default function ReportPage() {
       setReport(response.data);
     } catch (requestError) {
       const message = requestError.response?.data?.message || "Unable to generate the attendance report.";
-      setError(message); notification.error(message); setReport(null);
+      setError(message); notify.error(message); setReport(null);
     } finally {
       setReportLoading(false);
     }
@@ -76,7 +76,7 @@ export default function ReportPage() {
   };
 
   const exportReport = () => {
-    if (!detailRows.length) return notification.error("There is no attendance data to export");
+    if (!detailRows.length) return notify.error("There is no attendance data to export");
     const classLabel = selectedClass ? `${selectedClass.className}_${selectedClass.section}` : "Class";
     exportToExcel(detailRows.map((row) => ({
       Date: row.date, Class: classLabel, Subject: row.subject, Student: row.student, "Roll number": row.rollNumber, Status: row.status,

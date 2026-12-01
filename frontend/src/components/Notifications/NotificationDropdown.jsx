@@ -5,7 +5,7 @@ import { FiBell, FiCheck } from "react-icons/fi";
 import IconButton from "../UI/IconButton";
 import { setCount, setNotifications } from "../../features/notification/notificationSlice";
 import API from "../../services/api";
-import { notification } from "../UI/notification";
+import { notify } from "../../utils/toast.jsx";
 
 export default function NotificationDropdown({ onNavigate }) {
   const dispatch = useDispatch();
@@ -23,7 +23,7 @@ export default function NotificationDropdown({ onNavigate }) {
       dispatch(setNotifications(response.data.data || []));
       dispatch(setCount(response.data.unreadCount || 0));
     } catch (error) {
-      notification.error(
+      notify.error(
         error.response?.data?.message || "Unable to load notifications",
       );
     } finally {
@@ -44,7 +44,7 @@ export default function NotificationDropdown({ onNavigate }) {
       await API.put(`/notifications/${id}/read`);
       await loadNotifications();
     } catch (error) {
-      notification.error(
+      notify.error(
         error.response?.data?.message || "Unable to mark notification as read",
       );
     } finally {
@@ -55,11 +55,17 @@ export default function NotificationDropdown({ onNavigate }) {
   const markAllAsRead = async () => {
     setUpdating(true);
     try {
-      await API.put("/notifications/read-all");
+      await notify.promise(
+        API.put("/notifications/read-all"),
+        {
+          loading: "Updating notifications...",
+          success: "All notifications marked as read",
+          error: (requestError) => requestError.response?.data?.message || "Unable to mark notifications as read",
+        },
+      );
       await loadNotifications();
-      notification.success("All notifications marked as read");
     } catch (error) {
-      notification.error(
+      notify.error(
         error.response?.data?.message || "Unable to mark notifications as read",
       );
     } finally {

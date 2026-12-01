@@ -10,7 +10,7 @@ import Select from "../components/UI/Select";
 import Badge from "../components/UI/Badge";
 import { Skeleton } from "../components/UI/Skeleton";
 import PageHeader from "../components/UI/PageHeader";
-import { notification } from "../components/UI/notification";
+import { notify } from "../utils/toast.jsx";
 
 const initialForm = { title: "", message: "", target: "all_students", classId: "", recipientId: "" };
 
@@ -46,7 +46,7 @@ export default function NotificationPage() {
         if (!isAdmin) setForm((current) => ({ ...current, target: "class" }));
       })
       .catch((error) => {
-        if (active) notification.error(error.response?.data?.message || "Unable to load notification settings and classes");
+        if (active) notify.error(error.response?.data?.message || "Unable to load notification settings and classes");
       })
       .finally(() => {
         if (active) setLoadingOptions(false);
@@ -67,7 +67,7 @@ export default function NotificationPage() {
           setForm((current) => current.recipientId && options.some((recipient) => recipient.id === current.recipientId) ? current : { ...current, recipientId: "" });
         })
         .catch((error) => {
-          if (active) { setRecipients([]); notification.error(error.response?.data?.message || "Unable to load notification recipients"); }
+          if (active) { setRecipients([]); notify.error(error.response?.data?.message || "Unable to load notification recipients"); }
         })
         .finally(() => { if (active) setLoadingRecipients(false); });
     }, 250);
@@ -78,20 +78,28 @@ export default function NotificationPage() {
   const send = async (event) => {
     event.preventDefault();
     if (sending) return;
-    if (!form.title.trim() || !form.message.trim()) return notification.error("Add a notification title and message");
-    if (classRequired && !form.classId) return notification.error("Select a class");
-    if (form.target === "individual" && !form.recipientId) return notification.error("Select an individual recipient");
-    if (!channels.includes("email") && !channels.includes("whatsapp")) return notification.error("Select email or WhatsApp in addition to the dashboard");
+    if (!form.title.trim() || !form.message.trim()) return notify.error("Add a notification title and message");
+    if (classRequired && !form.classId) return notify.error("Select a class");
+    if (form.target === "individual" && !form.recipientId) return notify.error("Select an individual recipient");
+    if (!channels.includes("email") && !channels.includes("whatsapp")) return notify.error("Select email or WhatsApp in addition to the dashboard");
     setSending(true); setDeliveryResult(null);
     try {
-      const response = await API.post("/notifications", { ...form, title: form.title.trim(), message: form.message.trim(), channels: ["inApp", ...channels] });
+      const response = await notify.promise(
+        API.post("/notifications", { ...form, title: form.title.trim(), message: form.message.trim(), channels: ["inApp", ...channels] }),
+        {
+          loading: "Sending notification...",
+          success: (result) => result.data.data?.deliverySummary?.email?.failed ||
+            result.data.data?.deliverySummary?.whatsapp?.failed
+            ? { type: "error", message: result.data.message || "Unable to send notification" }
+            : result.data.message || "Notification sent",
+          error: (requestError) => requestError.response?.data?.message || "Unable to send notification",
+        },
+      );
       setDeliveryResult(response.data.data?.deliverySummary ? { ...response.data.data.deliverySummary, channels: response.data.data.channels || [] } : null);
-      if (response.data.data?.deliverySummary?.email?.failed || response.data.data?.deliverySummary?.whatsapp?.failed) notification.error(response.data.message);
-      else notification.success(response.data.message || "Notification sent");
       setForm({ ...initialForm, target: isAdmin ? initialForm.target : "class" });
       setChannels(["email"]);
     } catch (error) {
-      notification.error(error.response?.data?.message || "Unable to send notification");
+      notify.error(error.response?.data?.message || "Unable to send notification");
     } finally {
       setSending(false);
     }

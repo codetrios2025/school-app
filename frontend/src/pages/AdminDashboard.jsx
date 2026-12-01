@@ -12,7 +12,7 @@ import {
   FaUsers,
 } from "react-icons/fa";
 import API from "../services/api";
-import { notification } from "../components/UI/notification";
+import { notify } from "../utils/toast.jsx";
 import Card from "../components/ui/Card";
 import Button from "../components/ui/Button";
 import Badge from "../components/ui/Badge";
@@ -62,7 +62,7 @@ export default function AdminDashboard() {
           requestError.response?.data?.message ||
           "Unable to load the school dashboard. Please try again.";
         setError(message);
-        notification.error(message);
+        notify.error(message);
       })
       .finally(() => {
         if (active) setLoading(false);

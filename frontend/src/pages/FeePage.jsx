@@ -14,7 +14,7 @@ import FormDialog from "../components/UI/FormDialog";
 import ViewDialog from "../components/UI/ViewDialog";
 import PrimaryButton from "../components/UI/PrimaryButton";
 import SecondaryButton from "../components/UI/SecondaryButton";
-import { notification } from "../components/UI/notification";
+import { notify } from "../utils/toast.jsx";
 import { Table, TableHead, TableBody, TableRow, TableCell, TableSkeleton } from "../components/UI";
 
 const methods = [
@@ -69,7 +69,7 @@ export default function FeePage() {
       setFees(response.data.data || []);
       setTotalPages(Math.max(1, response.data.totalPages || 1));
     } catch (error) {
-      notification.error(error.response?.data?.message || "Failed to load fees");
+      notify.error(error.response?.data?.message || "Failed to load fees");
     } finally {
       setLoading(false);
     }
@@ -94,7 +94,7 @@ export default function FeePage() {
         setFees(response.data.data || []);
         setTotalPages(Math.max(1, response.data.totalPages || 1));
       } catch (error) {
-        if (active) notification.error(error.response?.data?.message || "Failed to load fees");
+        if (active) notify.error(error.response?.data?.message || "Failed to load fees");
       } finally {
         if (active) setLoading(false);
       }
@@ -107,22 +107,28 @@ export default function FeePage() {
     if (!isAdmin) return;
     API.get("/students", { params: { page: 1, limit: 100 } })
       .then((response) => setStudents(response.data.data || []))
-      .catch((error) => notification.error(error.response?.data?.message || "Failed to load students"));
+      .catch((error) => notify.error(error.response?.data?.message || "Failed to load students"));
   }, [isAdmin]);
 
   useEffect(() => {
     if (!isAdmin) return;
     API.get("/classes", { params: { page: 1, limit: 100 } })
       .then((response) => setClasses(response.data.data || []))
-      .catch((error) => notification.error(error.response?.data?.message || "Failed to load classes"));
+      .catch((error) => notify.error(error.response?.data?.message || "Failed to load classes"));
   }, [isAdmin]);
 
   const submitFee = async (event) => {
     event.preventDefault();
     setSavingFee(true);
     try {
-      await API.post("/fees", feeForm);
-      notification.success("Fee added successfully");
+      await notify.promise(
+        API.post("/fees", feeForm),
+        {
+          loading: "Adding fee...",
+          success: "Fee added successfully",
+          error: (requestError) => requestError.response?.data?.message || "Failed to add fee",
+        },
+      );
       setFeeModalOpen(false);
       setFeeForm(initialFeeForm());
       setLoading(true);
@@ -130,7 +136,7 @@ export default function FeePage() {
       if (page === 1) await fetchFees();
       return true;
     } catch (error) {
-      notification.error(error.response?.data?.message || "Failed to add fee");
+      notify.error(error.response?.data?.message || "Failed to add fee");
       return false;
     } finally {
       setSavingFee(false);
@@ -155,14 +161,20 @@ export default function FeePage() {
     setSavingPayment(true);
     try {
       const isManualSubmission = !isAdmin;
-      await API.post(`/fees/${paymentFee._id}/${isManualSubmission ? "submissions" : "payments"}`, paymentForm);
-      notification.success(isManualSubmission ? "Payment submitted for administrator review" : "Payment recorded successfully");
+      await notify.promise(
+        API.post(`/fees/${paymentFee._id}/${isManualSubmission ? "submissions" : "payments"}`, paymentForm),
+        {
+          loading: "Recording payment...",
+          success: isManualSubmission ? "Payment submitted for administrator review" : "Payment recorded successfully",
+          error: (requestError) => requestError.response?.data?.message || "Failed to record payment",
+        },
+      );
       closePaymentDialog();
       setLoading(true);
       await fetchFees();
       return true;
     } catch (error) {
-      notification.error(error.response?.data?.message || "Failed to record payment");
+      notify.error(error.response?.data?.message || "Failed to record payment");
       return false;
     } finally {
       setSavingPayment(false);
@@ -177,20 +189,26 @@ export default function FeePage() {
   const reviewPayment = async (status) => {
     if (!reviewSubmission) return false;
     if (status === "rejected" && !reviewNote.trim()) {
-      notification.error("Add a reason before rejecting this payment");
+      notify.error("Add a reason before rejecting this payment");
       return false;
     }
     setSavingReview(true);
     try {
-      await API.put(`/fees/${reviewSubmission.fee._id}/submissions/${reviewSubmission.submission._id}/review`, { status, reviewNote: reviewNote.trim() });
-      notification.success(`Payment submission ${status}`);
+      await notify.promise(
+        API.put(`/fees/${reviewSubmission.fee._id}/submissions/${reviewSubmission.submission._id}/review`, { status, reviewNote: reviewNote.trim() }),
+        {
+          loading: "Reviewing payment...",
+          success: `Payment submission ${status}`,
+          error: (requestError) => requestError.response?.data?.message || "Unable to review payment",
+        },
+      );
       setReviewSubmission(null);
       setReviewNote("");
       setLoading(true);
       await fetchFees();
       return true;
     } catch (error) {
-      notification.error(error.response?.data?.message || "Unable to review payment");
+      notify.error(error.response?.data?.message || "Unable to review payment");
       return false;
     } finally {
       setSavingReview(false);

@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { FaEnvelope } from "react-icons/fa";
 import API from "../services/api";
 import AuthLayout from "../components/AuthLayout";
-import { notification } from "../components/UI/notification";
+import { notify } from "../utils/toast.jsx";
 import styles from "../components/AuthLayout.module.css";
 
 export default function ForgotPassword() {
@@ -14,20 +14,25 @@ export default function ForgotPassword() {
   const handleSubmit = async (event) => {
     event.preventDefault();
     if (!email.trim()) {
-      notification.error("Email is required");
+      notify.error("Email is required");
       return;
     }
 
     setError("");
     setLoading(true);
     try {
-      await API.post("/auth/forgot-password", { email });
-      notification.success("Reset link sent to your email");
+      await notify.promise(
+        API.post("/auth/forgot-password", { email }),
+        {
+          loading: "Sending reset link...",
+          success: "Reset link sent to your email",
+          error: (requestError) => requestError.response?.data?.message || "Unable to send the reset link",
+        },
+      );
       setEmail("");
     } catch (requestError) {
       const message = requestError.response?.data?.message || "Unable to send the reset link";
       setError(message);
-      notification.error(message);
     } finally {
       setLoading(false);
     }

@@ -2,7 +2,7 @@ import { useState } from "react";
 import FormDialog from "./UI/FormDialog";
 import Input from "./UI/Input";
 import Select from "./UI/Select";
-import { notification } from "./UI/notification";
+import { notify } from "../utils/toast.jsx";
 
 const emptyForm = {
   name: "",
@@ -30,15 +30,15 @@ export default function StudentModal({ isOpen, onClose, onSubmit, editData, clas
 
   const handleSubmit = async () => {
     if (!form.name.trim()) {
-      notification.error("Student name is required");
+      notify.error("Student name is required");
       return false;
     }
     if (!form.rollNumber.trim()) {
-      notification.error("Roll number is required");
+      notify.error("Roll number is required");
       return false;
     }
     if (form.parentEmail && !/\S+@\S+\.\S+/.test(form.parentEmail)) {
-      notification.error("Enter a valid parent email");
+      notify.error("Enter a valid parent email");
       return false;
     }
 

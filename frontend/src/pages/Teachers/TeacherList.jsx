@@ -10,7 +10,7 @@ import PremiumDataTable from "../../components/UI/PremiumDataTable";
 import SecondaryButton from "../../components/UI/SecondaryButton";
 import Select from "../../components/UI/Select";
 import StatCard from "../../components/UI/StatCard";
-import { notification } from "../../components/UI/notification";
+import { notify } from "../../utils/toast.jsx";
 import { DateCell, PersonCell, StatusBadge } from "../../components/UI/tableTemplates";
 
 const PAGE_SIZE = 10;
@@ -98,7 +98,7 @@ export default function TeacherList() {
         if (!active) return;
         const message = error.response?.data?.message || "Failed to load teachers";
         setPageError(message);
-        notification.error(message);
+        notify.error(message);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -122,7 +122,7 @@ export default function TeacherList() {
           return [teacher._id, url];
         } catch (error) {
           if (active && error.response?.status !== 404) {
-            notification.error(error.response?.data?.message || `Unable to load ${teacher.name}'s photo`);
+            notify.error(error.response?.data?.message || `Unable to load ${teacher.name}'s photo`);
           }
           return [teacher._id, null];
         }
@@ -155,7 +155,7 @@ export default function TeacherList() {
     } catch (error) {
       const message = error.response?.data?.message || "Failed to refresh teachers";
       setPageError(message);
-      notification.error(message);
+      notify.error(message);
     } finally {
       setLoading(false);
       setSummaryRefresh((current) => current + 1);
@@ -173,20 +173,24 @@ export default function TeacherList() {
       const teacherData = new FormData();
       teacherData.append("teacherData", JSON.stringify(form));
       if (photoFile) teacherData.append("photo", photoFile);
-      const response = editTeacher
-        ? await API.put(`/teachers/${editTeacher._id}`, teacherData)
-        : await API.post("/teachers", teacherData);
-      if (!editTeacher && response.data.credentialsSent === false) {
-        notification.error(response.data.message);
-      } else {
-        notification.success(editTeacher ? "Teacher profile updated" : "Teacher added and credentials emailed");
-      }
+      await notify.promise(
+        editTeacher
+          ? API.put(`/teachers/${editTeacher._id}`, teacherData)
+          : API.post("/teachers", teacherData),
+        {
+          loading: "Saving teacher...",
+          success: (result) => !editTeacher && result.data.credentialsSent === false
+            ? { type: "error", message: result.data.message }
+            : editTeacher ? "Teacher profile updated" : "Teacher added and credentials emailed",
+          error: (requestError) => requestError.response?.data?.message || "Unable to save teacher",
+        },
+      );
       setModalOpen(false);
       setEditTeacher(null);
       await refreshList();
       return true;
     } catch (error) {
-      notification.error(error.response?.data?.message || "Unable to save teacher");
+      notify.error(error.response?.data?.message || "Unable to save teacher");
       return false;
     }
   };
@@ -194,27 +198,45 @@ export default function TeacherList() {
   const toggleStatus = async (teacher) => {
     const nextStatus = teacher.status === "inactive" ? "active" : "inactive";
     try {
-      await API.patch(`/teachers/${teacher._id}/status`, { status: nextStatus });
-      notification.success(`Teacher marked ${nextStatus}`);
+      await notify.promise(
+        API.patch(`/teachers/${teacher._id}/status`, { status: nextStatus }),
+        {
+          loading: "Updating teacher status...",
+          success: `Teacher marked ${nextStatus}`,
+          error: (requestError) => requestError.response?.data?.message || "Unable to update teacher status",
+        },
+      );
       await refreshList();
     } catch (error) {
-      notification.error(error.response?.data?.message || "Unable to update teacher status");
+      notify.error(error.response?.data?.message || "Unable to update teacher status");
     }
   };
 
   const sendCredentials = async (teacher) => {
     try {
-      const response = await API.post(`/teachers/${teacher._id}/send-credentials`);
-      notification.success(response.data.message);
+      await notify.promise(
+        API.post(`/teachers/${teacher._id}/send-credentials`),
+        {
+          loading: "Sending teacher credentials...",
+          success: (result) => result.data.message,
+          error: (requestError) => requestError.response?.data?.message || "Unable to send teacher credentials",
+        },
+      );
     } catch (error) {
-      notification.error(error.response?.data?.message || "Unable to send teacher credentials");
+      notify.error(error.response?.data?.message || "Unable to send teacher credentials");
     }
   };
 
   const deleteTeacher = async (teacher) => {
     try {
-      await API.delete(`/teachers/${teacher._id}`);
-      notification.success("Teacher deleted");
+      await notify.promise(
+        API.delete(`/teachers/${teacher._id}`),
+        {
+          loading: "Deleting teacher...",
+          success: "Teacher deleted",
+          error: (requestError) => requestError.response?.data?.message || "Unable to delete teacher",
+        },
+      );
       if (teachers.length === 1 && page > 1) {
         setLoading(true);
         setPage((current) => current - 1);
@@ -222,7 +244,7 @@ export default function TeacherList() {
         await refreshList();
       }
     } catch (error) {
-      notification.error(error.response?.data?.message || "Unable to delete teacher");
+      notify.error(error.response?.data?.message || "Unable to delete teacher");
     }
   };
 

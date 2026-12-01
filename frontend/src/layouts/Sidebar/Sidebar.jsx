@@ -5,7 +5,7 @@ import Logo from "../../assets/images/school-logo.png";
 import UserImg from "../../assets/images/user.png";
 import API from "../../services/api";
 import { logout } from "../../features/auth/authSlice";
-import { notification } from "../../components/UI/notification";
+import { notify } from "../../utils/toast.jsx";
 import IconButton from "../../components/UI/IconButton";
 import {
   FiBarChart2,
@@ -57,7 +57,7 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseM
             }
           } catch (error) {
             if (active) {
-              notification.error(
+              notify.error(
                 error.response?.data?.message || "Unable to load school logo",
               );
             }
@@ -65,7 +65,7 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseM
         }
       } catch (error) {
         if (active) {
-          notification.error(
+          notify.error(
             error.response?.data?.message || "Unable to load school branding",
           );
         }

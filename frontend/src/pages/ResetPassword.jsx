@@ -4,7 +4,7 @@ import { FaLock } from "react-icons/fa";
 import { FiEye, FiEyeOff } from "react-icons/fi";
 import API from "../services/api";
 import AuthLayout from "../components/AuthLayout";
-import { notification } from "../components/UI/notification";
+import { notify } from "../utils/toast.jsx";
 import IconButton from "../components/UI/IconButton";
 import styles from "../components/AuthLayout.module.css";
 
@@ -20,28 +20,33 @@ export default function ResetPassword() {
   const handleSubmit = async (event) => {
     event.preventDefault();
     if (!form.password) {
-      notification.error("Password is required");
+      notify.error("Password is required");
       return;
     }
     if (form.password.length < 6) {
-      notification.error("Use at least 6 characters");
+      notify.error("Use at least 6 characters");
       return;
     }
     if (form.password !== form.confirmPassword) {
-      notification.error("Passwords do not match");
+      notify.error("Passwords do not match");
       return;
     }
 
     setError("");
     setLoading(true);
     try {
-      await API.post(`/auth/reset-password/${token}`, { password: form.password });
-      notification.success("Password reset successfully");
+      await notify.promise(
+        API.post(`/auth/reset-password/${token}`, { password: form.password }),
+        {
+          loading: "Resetting password...",
+          success: "Password reset successfully",
+          error: (requestError) => requestError.response?.data?.message || "Unable to reset password",
+        },
+      );
       setTimeout(() => navigate("/"), 1500);
     } catch (requestError) {
       const message = requestError.response?.data?.message || "Unable to reset password";
       setError(message);
-      notification.error(message);
     } finally {
       setLoading(false);
     }

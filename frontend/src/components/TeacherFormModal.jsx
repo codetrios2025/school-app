@@ -4,7 +4,7 @@ import API from "../services/api";
 import FormDialog from "./UI/FormDialog";
 import Input from "./UI/Input";
 import Select from "./UI/Select";
-import { notification } from "./UI/notification";
+import { notify } from "../utils/toast.jsx";
 
 const emptyProfile = {
   employeeId: "",
@@ -59,7 +59,7 @@ export default function TeacherFormModal({ isOpen, onClose, onSubmit, teacher })
       })
       .catch((error) => {
         if (active && error.response?.status !== 404) {
-          notification.error(error.response?.data?.message || "Unable to load teacher photo");
+          notify.error(error.response?.data?.message || "Unable to load teacher photo");
         }
       });
     return () => {
@@ -108,7 +108,7 @@ export default function TeacherFormModal({ isOpen, onClose, onSubmit, teacher })
     event.target.value = "";
     if (!file) return;
     if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 2 * 1024 * 1024) {
-      notification.error("Choose a JPG, PNG, or WebP image up to 2 MB");
+      notify.error("Choose a JPG, PNG, or WebP image up to 2 MB");
       return;
     }
     if (photoUrl.current) URL.revokeObjectURL(photoUrl.current);

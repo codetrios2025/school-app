@@ -7,7 +7,7 @@ import { useDispatch } from "react-redux";
 import { Link, useNavigate } from "react-router-dom";
 import API from "../../../services/api.js";
 import { loginSuccess } from "../../../features/auth/authSlice.js";
-import { notification } from "../../UI/notification.js";
+import { notify } from "../../../utils/toast.jsx";
 import IconButton from "../../UI/IconButton.jsx";
 import AuthLayout from "../../AuthLayout.jsx";
 import ForgotPassword from "./ForgotPassword.jsx";
@@ -32,9 +32,16 @@ export default function Login() {
     onSubmit: async (values) => {
       setError("");
       try {
-        const res = await API.post("/auth/login", values);
+        const res = await notify.promise(
+          API.post("/auth/login", values),
+          {
+            loading: "Signing in...",
+            success: "You are signed in.",
+            error: (requestError) => requestError.response?.data?.message || "Unable to sign in. Check your email and password.",
+          },
+          { errorTitle: "Sign in failed" },
+        );
         dispatch(loginSuccess(res.data));
-        notification.success("You are signed in.");
 
         const loggedUser = res.data.user;
         if (["admin", "teacher", "student", "parent"].includes(loggedUser.role)) {
@@ -43,7 +50,7 @@ export default function Login() {
       } catch (err) {
         const message = err.response?.data?.message || "Unable to sign in. Check your email and password.";
         setError(message);
-        notification.error(message, "Sign in failed");
+        notify.error(message, "Sign in failed");
       }
     },
   });

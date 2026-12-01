@@ -6,7 +6,7 @@ import FormDialog from "./UI/FormDialog";
 import Select from "./UI/Select";
 import SecondaryButton from "./UI/SecondaryButton";
 import Card from "./UI/Card";
-import { notification } from "./UI/notification";
+import { notify } from "../utils/toast.jsx";
 
 const columns = [
   "admissionNo", "rollNumber", "studentEmail", "title", "academicYear",
@@ -43,15 +43,15 @@ export default function FeeImportModal({ classes = [], onComplete, onClose }) {
   const importFile = async (event) => {
     event.preventDefault();
     if (!file) {
-      notification.error("Choose an Excel or CSV file first");
+      notify.error("Choose an Excel or CSV file first");
       return false;
     }
     if (file.size > 5 * 1024 * 1024) {
-      notification.error("Import files must be 5 MB or smaller");
+      notify.error("Import files must be 5 MB or smaller");
       return false;
     }
     if (scope === "class" && !classId) {
-      notification.error("Select a class for class-wise import");
+      notify.error("Select a class for class-wise import");
       return false;
     }
     setImporting(true);
@@ -81,17 +81,25 @@ export default function FeeImportModal({ classes = [], onComplete, onClose }) {
       if (!rows.length) throw new Error("The selected file contains no data rows");
       if (rows.length > 500) throw new Error("Imports are limited to 500 spreadsheet rows");
       if (new Blob([JSON.stringify({ rows })]).size > 900 * 1024) throw new Error("This import is too large; split it into smaller files");
-      const response = await API.post("/fees/import", { rows, ...(scope === "class" && { classId }) });
+      const response = await notify.promise(
+        API.post("/fees/import", { rows, ...(scope === "class" && { classId }) }),
+        {
+          loading: "Importing fees...",
+          success: (result) => result.data.data.failed
+            ? {
+                type: "error",
+                message: `Imported ${result.data.data.created} created and ${result.data.data.updated} updated fee records; ${result.data.data.failed} rows need attention`,
+              }
+            : `Import complete: ${result.data.data.created} created, ${result.data.data.updated} updated`,
+          error: (requestError) => requestError.response?.data?.message ||
+            requestError.message || "Unable to import fees",
+        },
+      );
       setResult(response.data.data);
-      if (response.data.data.failed) {
-        notification.error(`Imported ${response.data.data.created} created and ${response.data.data.updated} updated fee records; ${response.data.data.failed} rows need attention`);
-      } else {
-        notification.success(`Import complete: ${response.data.data.created} created, ${response.data.data.updated} updated`);
-      }
       await onComplete?.();
       return true;
     } catch (error) {
-      notification.error(error.response?.data?.message || error.message || "Unable to import fees");
+      notify.error(error.response?.data?.message || error.message || "Unable to import fees");
       return false;
     } finally {
       setImporting(false);

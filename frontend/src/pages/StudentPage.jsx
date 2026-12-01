@@ -8,7 +8,7 @@ import PageHeader from "../components/UI/PageHeader";
 import PrimaryButton from "../components/UI/PrimaryButton";
 import ConfirmPopup from "../components/UI/ConfirmPopup";
 import IconButton from "../components/UI/IconButton";
-import { notification } from "../components/UI/notification";
+import { notify } from "../utils/toast.jsx";
 
 export default function StudentPage() {
   const [students, setStudents] = useState([]);
@@ -62,21 +62,33 @@ export default function StudentPage() {
   const handleSubmit = async (form) => {
     try {
       if (editData) {
-        await API.put(`/students/${editData._id}`, form);
-        notification.success("Student updated successfully");
+        await notify.promise(
+          API.put(`/students/${editData._id}`, form),
+          {
+            loading: "Saving student...",
+            success: "Student updated successfully",
+            error: (requestError) => requestError.response?.data?.message || "Unable to save student",
+          },
+        );
       } else {
-        await API.post("/students", form);
-        notification.success("Student added successfully");
+        await notify.promise(
+          API.post("/students", form),
+          {
+            loading: "Saving student...",
+            success: "Student added successfully",
+            error: (requestError) => requestError.response?.data?.message || "Unable to save student",
+          },
+        );
       }
 
       setModalOpen(false);
       setEditData(null);
       fetchStudents().catch((error) => {
-        notification.error(error.response?.data?.message || "Student saved, but the list could not be refreshed");
+        notify.error(error.response?.data?.message || "Student saved, but the list could not be refreshed");
       });
       return true;
     } catch (err) {
-      notification.error(err.response?.data?.message || "Unable to save student");
+      notify.error(err.response?.data?.message || "Unable to save student");
       return false;
     }
   };
@@ -94,12 +106,18 @@ export default function StudentPage() {
   const handleDelete = async () => {
     if (!deleteTarget) return;
     try {
-      await API.delete(`/students/${deleteTarget._id}`);
-      notification.success("Student deleted");
+      await notify.promise(
+        API.delete(`/students/${deleteTarget._id}`),
+        {
+          loading: "Deleting student...",
+          success: "Student deleted",
+          error: (requestError) => requestError.response?.data?.message || "Unable to delete student",
+        },
+      );
       setDeleteTarget(null);
       await fetchStudents();
     } catch (error) {
-      notification.error(error.response?.data?.message || "Unable to delete student");
+      notify.error(error.response?.data?.message || "Unable to delete student");
     }
   };
 

@@ -3,7 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { saveAs } from "file-saver";
 import { FaDownload, FaEdit, FaUserCircle } from "react-icons/fa";
 import API from "../../services/api";
-import { notification } from "../../components/UI/notification";
+import { notify } from "../../utils/toast.jsx";
 import Card from "../../components/ui/Card";
 import Button from "../../components/ui/Button";
 import Badge from "../../components/ui/Badge";
@@ -55,12 +55,12 @@ export default function StudentDetails() {
             setPhotoUrl(createdPhotoUrl);
           } catch (photoError) {
             if (active && photoError.response?.status !== 404) {
-              notification.error(photoError.response?.data?.message || "Unable to load student photo");
+              notify.error(photoError.response?.data?.message || "Unable to load student photo");
             }
           }
         }
       } catch (error) {
-        if (active) notification.error(error.response?.data?.message || "Unable to load student details");
+        if (active) notify.error(error.response?.data?.message || "Unable to load student details");
       } finally {
         if (active) setLoading(false);
       }
@@ -77,7 +77,7 @@ export default function StudentDetails() {
       const response = await API.get(`/students/${id}/files/${document._id}`, { responseType: "blob" });
       saveAs(response.data, document.originalName);
     } catch (error) {
-      notification.error(error.response?.data?.message || "Unable to download student document");
+      notify.error(error.response?.data?.message || "Unable to download student document");
     }
   };
 

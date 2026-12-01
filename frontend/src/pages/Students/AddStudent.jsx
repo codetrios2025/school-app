@@ -9,7 +9,7 @@ import {
   FaDownload,
 } from "react-icons/fa";
 import { FiX } from "react-icons/fi";
-import { notification } from "../../components/UI/notification";
+import { notify } from "../../utils/toast.jsx";
 import IconButton from "../../components/UI/IconButton";
 import API from "../../services/api";
 import Card from "../../components/ui/Card";
@@ -197,7 +197,7 @@ export default function AddStudent() {
         }
       } catch (error) {
         if (active) {
-          notification.error(
+          notify.error(
             error.response?.data?.message || "Failed to load student details",
           );
         }
@@ -224,7 +224,7 @@ export default function AddStudent() {
       })
       .catch((error) => {
         if (active && error.response?.status !== 404) {
-          notification.error(
+          notify.error(
             error.response?.data?.message || "Unable to load current student photo",
           );
         }
@@ -271,11 +271,11 @@ export default function AddStudent() {
       ([field]) => !String(getValue(form, field) || "").trim(),
     );
     if (missing) {
-      notification.error(`${missing[1]} is required`);
+      notify.error(`${missing[1]} is required`);
       return false;
     }
     if (stepToCheck === 1 && !/^\S+@\S+\.\S+$/.test(form.email)) {
-      notification.error("Enter a valid student email");
+      notify.error("Enter a valid student email");
       return false;
     }
     if (
@@ -283,7 +283,7 @@ export default function AddStudent() {
       form.dateOfBirth &&
       new Date(form.dateOfBirth) >= new Date()
     ) {
-      notification.error("Date of birth must be in the past");
+      notify.error("Date of birth must be in the past");
       return false;
     }
     if (
@@ -291,7 +291,7 @@ export default function AddStudent() {
       form.parentEmail &&
       !/^\S+@\S+\.\S+$/.test(form.parentEmail)
     ) {
-      notification.error("Enter a valid parent email");
+      notify.error("Enter a valid parent email");
       return false;
     }
     return true;
@@ -316,11 +316,11 @@ export default function AddStudent() {
   const setPhotoFile = (file) => {
     if (!file) return;
     if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
-      notification.error("Photo must be a JPG, PNG, or WebP image");
+      notify.error("Photo must be a JPG, PNG, or WebP image");
       return;
     }
     if (file.size > 2 * 1024 * 1024) {
-      notification.error("Photo must be 2 MB or smaller");
+      notify.error("Photo must be 2 MB or smaller");
       return;
     }
     setPhoto({ file, preview: URL.createObjectURL(file) });
@@ -336,11 +336,11 @@ export default function AddStudent() {
         file.size > 5 * 1024 * 1024,
     );
     if (invalid) {
-      notification.error("Documents must be JPG, PNG, WebP, or PDF files up to 5 MB");
+      notify.error("Documents must be JPG, PNG, WebP, or PDF files up to 5 MB");
       return;
     }
     if (documents.length + selected.length + existingDocuments.length > 8) {
-      notification.error("You can upload up to 8 documents");
+      notify.error("You can upload up to 8 documents");
       return;
     }
     setDocuments((current) => [...current, ...selected]);
@@ -353,7 +353,7 @@ export default function AddStudent() {
       });
       saveAs(response.data, fileName);
     } catch (error) {
-      notification.error(error.response?.data?.message || "Unable to download file");
+      notify.error(error.response?.data?.message || "Unable to download file");
     }
   };
 
@@ -364,7 +364,7 @@ export default function AddStudent() {
       );
       if (missing) {
         setStep(stepNumber);
-        notification.error(`${missing[1]} is required`);
+        notify.error(`${missing[1]} is required`);
         return;
       }
     }
@@ -380,22 +380,32 @@ export default function AddStudent() {
     setSaving(true);
     try {
       if (isEditing) {
-        await API.put(`/students/${id}`, formData);
-        notification.success("Student updated successfully");
+        await notify.promise(
+          API.put(`/students/${id}`, formData),
+          {
+            loading: "Saving student...",
+            success: "Student updated successfully",
+            error: (requestError) => requestError.response?.data?.errors?.[0]?.msg ||
+              requestError.response?.data?.message || "Unable to save student",
+          },
+        );
       } else {
-        const response = await API.post("/students", formData);
-        if (response.data.emailSent === false) {
-          notification.error(
-            "Student was added, but the account email could not be sent",
-          );
-        } else {
-          notification.success("Student added successfully");
-        }
+        await notify.promise(
+          API.post("/students", formData),
+          {
+            loading: "Saving student...",
+            success: (result) => result.data.emailSent === false
+              ? { type: "error", message: "Student was added, but the account email could not be sent" }
+              : "Student added successfully",
+            error: (requestError) => requestError.response?.data?.errors?.[0]?.msg ||
+              requestError.response?.data?.message || "Unable to save student",
+          },
+        );
       }
       navigate("/students");
     } catch (error) {
       const validationMessage = error.response?.data?.errors?.[0]?.msg;
-      notification.error(
+      notify.error(
         validationMessage ||
           error.response?.data?.message ||
           "Unable to save student",

@@ -7,7 +7,7 @@ import Input from "../components/UI/Input";
 import Badge from "../components/UI/Badge";
 import { Skeleton } from "../components/UI/Skeleton";
 import PageHeader from "../components/UI/PageHeader";
-import { notification } from "../components/UI/notification";
+import { notify } from "../utils/toast.jsx";
 
 const initialForm = {
   schoolName: "",
@@ -76,11 +76,11 @@ export default function SchoolSettingsPage() {
               setLogoPreview(loadedLogoUrl);
             }
           } catch (error) {
-            if (active) notification.error(error.response?.data?.message || "Unable to load the school logo");
+            if (active) notify.error(error.response?.data?.message || "Unable to load the school logo");
           }
         }
       } catch (error) {
-        if (active) notification.error(error.response?.data?.message || "Unable to load school settings");
+        if (active) notify.error(error.response?.data?.message || "Unable to load school settings");
       } finally {
         if (active) setLoading(false);
       }
@@ -104,7 +104,7 @@ export default function SchoolSettingsPage() {
     event.target.value = "";
     if (!file) return;
     if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 2 * 1024 * 1024) {
-      notification.error("Choose a JPG, PNG, or WebP logo up to 2 MB");
+      notify.error("Choose a JPG, PNG, or WebP logo up to 2 MB");
       return;
     }
     if (previewRef.current) URL.revokeObjectURL(previewRef.current);
@@ -122,7 +122,14 @@ export default function SchoolSettingsPage() {
       const payload = new FormData();
       Object.entries(form).forEach(([key, value]) => payload.append(key, String(value)));
       if (logoFile) payload.append("logo", logoFile);
-      const response = await API.put("/school-settings", payload);
+      const response = await notify.promise(
+        API.put("/school-settings", payload),
+        {
+          loading: "Saving school settings...",
+          success: "School settings saved",
+          error: (requestError) => requestError.response?.data?.message || "Unable to save school settings",
+        },
+      );
       setForm((current) => ({
         ...current,
         ...Object.fromEntries(
@@ -137,9 +144,8 @@ export default function SchoolSettingsPage() {
       setHasLogo(Boolean(response.data.data.logoUrl));
       setWhatsappConfigured(Boolean(response.data.data.whatsappConfigured));
       setLogoFile(null);
-      notification.success("School settings saved");
     } catch (error) {
-      notification.error(error.response?.data?.message || "Unable to save school settings");
+      notify.error(error.response?.data?.message || "Unable to save school settings");
     } finally {
       setSaving(false);
     }

@@ -8,7 +8,7 @@ import PageHeader from "../components/UI/PageHeader";
 import PrimaryButton from "../components/UI/PrimaryButton";
 import ConfirmPopup from "../components/UI/ConfirmPopup";
 import IconButton from "../components/UI/IconButton";
-import { notification } from "../components/UI/notification";
+import { notify } from "../utils/toast.jsx";
 
 export default function TeacherPage() {
   const [teachers, setTeachers] = useState([]);
@@ -36,7 +36,7 @@ export default function TeacherPage() {
       setTotalPages(res.data.totalPages);
       setTotalRecords(res.data.total);
     } catch {
-      notification.error("Failed to fetch teachers");
+      notify.error("Failed to fetch teachers");
     }
   };
 
@@ -58,11 +58,23 @@ export default function TeacherPage() {
   const handleSubmit = async (form) => {
     try {
       if (editData) {
-        await API.put(`/teachers/${editData._id}`, form);
-        notification.success("Teacher updated");
+        await notify.promise(
+          API.put(`/teachers/${editData._id}`, form),
+          {
+            loading: "Saving teacher...",
+            success: "Teacher updated",
+            error: (requestError) => requestError.response?.data?.message || "Unable to save teacher",
+          },
+        );
       } else {
-        await API.post("/teachers", form);
-        notification.success("Teacher added");
+        await notify.promise(
+          API.post("/teachers", form),
+          {
+            loading: "Saving teacher...",
+            success: "Teacher added",
+            error: (requestError) => requestError.response?.data?.message || "Unable to save teacher",
+          },
+        );
       }
 
       setModalOpen(false);
@@ -70,7 +82,7 @@ export default function TeacherPage() {
       fetchTeachers();
       return true;
     } catch (err) {
-      notification.error(err.response?.data?.message || "Unable to save teacher");
+      notify.error(err.response?.data?.message || "Unable to save teacher");
       return false;
     }
   };
@@ -85,12 +97,18 @@ export default function TeacherPage() {
   const handleDelete = async () => {
     if (!deleteTarget) return;
     try {
-      await API.delete(`/teachers/${deleteTarget._id}`);
-      notification.success("Teacher deleted");
+      await notify.promise(
+        API.delete(`/teachers/${deleteTarget._id}`),
+        {
+          loading: "Deleting teacher...",
+          success: "Teacher deleted",
+          error: (requestError) => requestError.response?.data?.message || "Unable to delete teacher",
+        },
+      );
       setDeleteTarget(null);
       await fetchTeachers();
     } catch (error) {
-      notification.error(error.response?.data?.message || "Unable to delete teacher");
+      notify.error(error.response?.data?.message || "Unable to delete teacher");
     }
   };
 

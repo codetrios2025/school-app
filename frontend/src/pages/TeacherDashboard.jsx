@@ -11,7 +11,7 @@ import {
   FaUsers,
 } from "react-icons/fa";
 import API from "../services/api";
-import { notification } from "../components/UI/notification";
+import { notify } from "../utils/toast.jsx";
 import Card from "../components/ui/Card";
 import Button from "../components/ui/Button";
 import Badge from "../components/ui/Badge";
@@ -39,7 +39,7 @@ export default function TeacherDashboard() {
       })
       .catch((error) => {
         if (active) {
-          notification.error(error.response?.data?.message || "Failed to load your dashboard");
+          notify.error(error.response?.data?.message || "Failed to load your dashboard");
         }
       })
       .finally(() => {

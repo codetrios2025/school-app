@@ -10,7 +10,7 @@ import Select from "../components/UI/Select";
 import Badge from "../components/UI/Badge";
 import EmptyState from "../components/UI/EmptyState";
 import PageHeader from "../components/UI/PageHeader";
-import { notification } from "../components/UI/notification";
+import { notify } from "../utils/toast.jsx";
 import { Table, TableHead, TableBody, TableRow, TableCell, TableSkeleton } from "../components/UI";
 
 const today = () => {
@@ -55,7 +55,7 @@ export default function AttendancePage() {
       setSelected([]);
     } catch (error) {
       if (!isCurrent()) return;
-      notification.error(error.response?.data?.message || "Failed to load students and saved attendance");
+      notify.error(error.response?.data?.message || "Failed to load students and saved attendance");
     } finally {
       if (isCurrent()) setStudentsLoading(false);
     }
@@ -66,7 +66,7 @@ export default function AttendancePage() {
     if (!["admin", "teacher"].includes(user?.role)) return undefined;
     API.get("/attendance/classes")
       .then((response) => { if (active) setAvailableClasses(response.data.data || []); })
-      .catch((error) => { if (active) notification.error(error.response?.data?.message || "Failed to load your assigned classes"); });
+      .catch((error) => { if (active) notify.error(error.response?.data?.message || "Failed to load your assigned classes"); });
     return () => { active = false; };
   }, [user?.role]);
 
@@ -91,22 +91,30 @@ export default function AttendancePage() {
   const toggleSelectAll = () => setSelected(selected.length === students.length ? [] : students.map((student) => student._id));
   const markSelected = (status) => {
     setRecords(records.map((record) => selected.includes(record.studentId) ? { ...record, status } : record));
-    notification.success(`${selected.length} student${selected.length === 1 ? "" : "s"} marked ${status}. Save to apply.`);
+    notify.success(`${selected.length} student${selected.length === 1 ? "" : "s"} marked ${status}. Save to apply.`);
   };
   const handleSubmit = async () => {
     if (loading) return;
     setLoading(true);
     if (!classId || !subjectId) {
       setLoading(false);
-      return notification.error("Select class and subject");
+      return notify.error("Select class and subject");
     }
     try {
-      const response = await API.post("/attendance", { classId, subjectId, date, records });
+      await notify.promise(
+        API.post("/attendance", { classId, subjectId, date, records }),
+        {
+          loading: "Saving attendance...",
+          success: (result) => result.data.notifications?.failed
+            ? "Attendance saved, but some parent notifications could not be sent"
+            : "Attendance saved successfully",
+          error: (requestError) => requestError.response?.data?.message || "Unable to save attendance",
+        },
+      );
       setSavedRecords(records);
       setSelected([]);
-      notification.success(response.data.notifications?.failed ? "Attendance saved, but some parent notifications could not be sent" : "Attendance saved successfully");
     } catch (error) {
-      notification.error(error.response?.data?.message || "Unable to save attendance");
+      notify.error(error.response?.data?.message || "Unable to save attendance");
     } finally {
       setLoading(false);
     }

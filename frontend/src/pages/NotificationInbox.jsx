@@ -4,7 +4,7 @@ import { useDispatch, useSelector } from "react-redux";
 import { FaCheck, FaRegBell } from "react-icons/fa";
 import { setCount } from "../features/notification/notificationSlice";
 import API from "../services/api";
-import { notification } from "../components/UI/notification";
+import { notify } from "../utils/toast.jsx";
 import Card from "../components/ui/Card";
 import Button from "../components/ui/Button";
 import Badge from "../components/ui/Badge";
@@ -32,7 +32,7 @@ export default function NotificationInbox() {
         setTotalPages(response.data.totalPages || 1);
         dispatch(setCount(response.data.unreadCount || 0));
       })
-      .catch((error) => { if (active) notification.error(error.response?.data?.message || "Unable to load your notifications"); })
+      .catch((error) => { if (active) notify.error(error.response?.data?.message || "Unable to load your notifications"); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [dispatch, page, refreshVersion, userId]);
@@ -41,13 +41,23 @@ export default function NotificationInbox() {
   const markAsRead = async (id) => {
     setUpdating(true);
     try { await API.put(`/notifications/${id}/read`); setRefreshVersion((current) => current + 1); }
-    catch (error) { notification.error(error.response?.data?.message || "Unable to mark notification as read"); }
+    catch (error) { notify.error(error.response?.data?.message || "Unable to mark notification as read"); }
     finally { setUpdating(false); }
   };
   const markAllAsRead = async () => {
     setUpdating(true);
-    try { await API.put("/notifications/read-all"); setRefreshVersion((current) => current + 1); notification.success("All notifications marked as read"); }
-    catch (error) { notification.error(error.response?.data?.message || "Unable to mark notifications as read"); }
+    try {
+      await notify.promise(
+        API.put("/notifications/read-all"),
+        {
+          loading: "Updating notifications...",
+          success: "All notifications marked as read",
+          error: (requestError) => requestError.response?.data?.message || "Unable to mark notifications as read",
+        },
+      );
+      setRefreshVersion((current) => current + 1);
+    }
+    catch (error) { notify.error(error.response?.data?.message || "Unable to mark notifications as read"); }
     finally { setUpdating(false); }
   };
 

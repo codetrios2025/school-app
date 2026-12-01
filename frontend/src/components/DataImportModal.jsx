@@ -4,7 +4,7 @@ import * as XLSX from "xlsx";
 import API from "../services/api";
 import FormDialog from "./UI/FormDialog";
 import SecondaryButton from "./UI/SecondaryButton";
-import { notification } from "./UI/notification";
+import { notify } from "../utils/toast.jsx";
 
 const dateColumns = new Set(["dateOfBirth", "joiningDate"]);
 
@@ -53,11 +53,11 @@ export default function DataImportModal({
   const importFile = async (event) => {
     event.preventDefault();
     if (!file) {
-      notification.error("Choose an Excel or CSV file first");
+      notify.error("Choose an Excel or CSV file first");
       return false;
     }
     if (file.size > 5 * 1024 * 1024) {
-      notification.error("Import files must be 5 MB or smaller");
+      notify.error("Import files must be 5 MB or smaller");
       return false;
     }
 
@@ -104,21 +104,25 @@ export default function DataImportModal({
         throw new Error("This import is too large; split it into smaller files");
       }
 
-      const response = await API.post(endpoint, { rows });
+      const response = await notify.promise(
+        API.post(endpoint, { rows }),
+        {
+          loading: "Importing records...",
+          success: (result) => result.data.data.failed
+            ? {
+                type: "error",
+                message: `Imported ${result.data.data.created + result.data.data.updated} records; ${result.data.data.failed} rows need attention`,
+              }
+            : `Import complete: ${result.data.data.created} created, ${result.data.data.updated} updated`,
+          error: (requestError) => requestError.response?.data?.message ||
+            requestError.message || "Unable to import file",
+        },
+      );
       setResult(response.data.data);
       await onComplete?.();
-      if (response.data.data.failed) {
-        notification.error(
-          `Imported ${response.data.data.created + response.data.data.updated} records; ${response.data.data.failed} rows need attention`,
-        );
-      } else {
-        notification.success(
-          `Import complete: ${response.data.data.created} created, ${response.data.data.updated} updated`,
-        );
-      }
       return true;
     } catch (error) {
-      notification.error(
+      notify.error(
         error.response?.data?.message || error.message || "Unable to import file",
       );
       return false;

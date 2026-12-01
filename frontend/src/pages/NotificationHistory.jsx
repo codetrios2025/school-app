@@ -10,7 +10,7 @@ import Select from "../components/UI/Select";
 import Badge from "../components/UI/Badge";
 import EmptyState from "../components/UI/EmptyState";
 import ConfirmPopup from "../components/UI/ConfirmPopup";
-import { notification } from "../components/UI/notification";
+import { notify } from "../utils/toast.jsx";
 import { Table, TableHead, TableBody, TableRow, TableCell, TableSkeleton } from "../components/UI";
 import PageHeader from "../components/UI/PageHeader";
 import IconButton from "../components/UI/IconButton";
@@ -34,7 +34,7 @@ export default function NotificationHistory() {
     const { page, ...filterParams } = filters;
     API.get("/notifications/history", { params: { ...filterParams, page, limit: 10 } })
       .then((response) => { if (active) { setData(response.data.data || []); setTotalPages(response.data.totalPages || 1); } })
-      .catch((error) => { if (active) notification.error(error.response?.data?.message || "Unable to load notification history"); })
+      .catch((error) => { if (active) notify.error(error.response?.data?.message || "Unable to load notification history"); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
   }, [filters, refreshVersion]);
@@ -43,7 +43,7 @@ export default function NotificationHistory() {
     let active = true;
     API.get("/notifications/classes")
       .then((response) => { if (active) setClasses(response.data.data || []); })
-      .catch((error) => { if (active) notification.error(error.response?.data?.message || "Unable to load class filters"); });
+      .catch((error) => { if (active) notify.error(error.response?.data?.message || "Unable to load class filters"); });
     return () => { active = false; };
   }, []);
 
@@ -51,13 +51,19 @@ export default function NotificationHistory() {
   const deleteNotification = async () => {
     if (!deleteTarget) return;
     try {
-      await API.delete(`/notifications/${deleteTarget._id}`);
-      notification.success("Notification record deleted");
+      await notify.promise(
+        API.delete(`/notifications/${deleteTarget._id}`),
+        {
+          loading: "Deleting notification...",
+          success: "Notification record deleted",
+          error: (requestError) => requestError.response?.data?.message || "Unable to delete notification",
+        },
+      );
       setData((current) => current.filter((item) => item._id !== deleteTarget._id));
       setDeleteTarget(null);
       setRefreshVersion((current) => current + 1);
     } catch (error) {
-      notification.error(error.response?.data?.message || "Unable to delete notification");
+      notify.error(error.response?.data?.message || "Unable to delete notification");
     }
   };
 

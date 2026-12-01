@@ -6,7 +6,7 @@ import PageHeader from "../components/UI/PageHeader";
 import PremiumDataTable from "../components/UI/PremiumDataTable";
 import SecondaryButton from "../components/UI/SecondaryButton";
 import StatCard from "../components/UI/StatCard";
-import { notification } from "../components/UI/notification";
+import { notify } from "../utils/toast.jsx";
 import SubjectModal from "../components/SubjectModal";
 
 const PAGE_SIZE = 6;
@@ -41,7 +41,7 @@ export default function SubjectPage() {
         if (!active) return;
         const message = error.response?.data?.message || "Failed to fetch subjects";
         setPageError(message);
-        notification.error(message, "Unable to load subjects");
+        notify.error(message, "Unable to load subjects");
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -61,11 +61,23 @@ export default function SubjectPage() {
     setSaving(true);
     try {
       if (editData) {
-        await API.put(`/subjects/${editData._id}`, form);
-        notification.success("Subject updated successfully");
+        await notify.promise(
+          API.put(`/subjects/${editData._id}`, form),
+          {
+            loading: "Saving subject...",
+            success: "Subject updated successfully",
+            error: (requestError) => requestError.response?.data?.message || "Unable to save subject",
+          },
+        );
       } else {
-        await API.post("/subjects", form);
-        notification.success("Subject added successfully");
+        await notify.promise(
+          API.post("/subjects", form),
+          {
+            loading: "Saving subject...",
+            success: "Subject added successfully",
+            error: (requestError) => requestError.response?.data?.message || "Unable to save subject",
+          },
+        );
       }
 
       setModalOpen(false);
@@ -75,7 +87,7 @@ export default function SubjectPage() {
       setRefresh((current) => current + 1);
       return true;
     } catch (error) {
-      notification.error(error.response?.data?.message || "Unable to save subject");
+      notify.error(error.response?.data?.message || "Unable to save subject");
       return false;
     } finally {
       setSaving(false);
@@ -89,8 +101,14 @@ export default function SubjectPage() {
 
   const handleDelete = async (subject) => {
     try {
-      await API.delete(`/subjects/${subject._id}`);
-      notification.success("Subject deleted successfully");
+      await notify.promise(
+        API.delete(`/subjects/${subject._id}`),
+        {
+          loading: "Deleting subject...",
+          success: "Subject deleted successfully",
+          error: (requestError) => requestError.response?.data?.message || "Unable to delete subject",
+        },
+      );
       setLoading(true);
       setPageError("");
 
@@ -100,7 +118,7 @@ export default function SubjectPage() {
         setRefresh((current) => current + 1);
       }
     } catch (error) {
-      notification.error(error.response?.data?.message || "Unable to delete subject");
+      notify.error(error.response?.data?.message || "Unable to delete subject");
     }
   };
 

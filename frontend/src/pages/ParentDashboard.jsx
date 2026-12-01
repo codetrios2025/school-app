@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { FaBell, FaCalendarCheck, FaMoneyBillWave, FaUserGraduate } from "react-icons/fa";
 import API from "../services/api";
-import { notification } from "../components/UI/notification";
+import { notify } from "../utils/toast.jsx";
 import Card from "../components/ui/Card";
 import Badge from "../components/ui/Badge";
 import Select from "../components/ui/Select";
@@ -33,7 +33,7 @@ export default function ParentDashboard() {
       })
       .catch((error) => {
         if (active) {
-          notification.error(error.response?.data?.message || "Failed to load family dashboard");
+          notify.error(error.response?.data?.message || "Failed to load family dashboard");
         }
       })
       .finally(() => {

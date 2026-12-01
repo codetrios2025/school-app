@@ -9,7 +9,7 @@ import Badge from "../../components/UI/Badge";
 import EmptyState from "../../components/UI/EmptyState";
 import { Skeleton } from "../../components/UI/Skeleton";
 import PageHeader from "../../components/UI/PageHeader";
-import { notification } from "../../components/UI/notification";
+import { notify } from "../../utils/toast.jsx";
 
 const showValue = (value) => value || "—";
 const formatDate = (value) => value ? new Date(value).toLocaleDateString() : "—";
@@ -56,7 +56,7 @@ export default function TeacherDetails() {
         }
       } catch (error) {
         if (active && error.response?.status !== 404) {
-          notification.error(error.response?.data?.message || "Unable to load teacher details");
+          notify.error(error.response?.data?.message || "Unable to load teacher details");
         }
       } finally {
         if (active) setLoading(false);
@@ -93,7 +93,14 @@ export default function TeacherDetails() {
       const teacherData = new FormData();
       teacherData.append("teacherData", JSON.stringify(form));
       if (photoFile) teacherData.append("photo", photoFile);
-      const response = await API.put(`/teachers/${teacher._id}`, teacherData);
+      const response = await notify.promise(
+        API.put(`/teachers/${teacher._id}`, teacherData),
+        {
+          loading: "Saving teacher...",
+          success: "Teacher profile updated",
+          error: (requestError) => requestError.response?.data?.message || "Unable to save teacher",
+        },
+      );
       setTeacher(response.data.data);
       if (photoFile) {
         const photoResponse = await API.get(`/teachers/${teacher._id}/photo`, { responseType: "blob" });
@@ -103,10 +110,9 @@ export default function TeacherDetails() {
         });
       }
       setEditOpen(false);
-      notification.success("Teacher profile updated");
       return true;
     } catch (error) {
-      notification.error(error.response?.data?.message || "Unable to save teacher");
+      notify.error(error.response?.data?.message || "Unable to save teacher");
       return false;
     }
   };

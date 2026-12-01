@@ -8,7 +8,7 @@ import PremiumDataTable from "../../components/UI/PremiumDataTable";
 import SecondaryButton from "../../components/UI/SecondaryButton";
 import Select from "../../components/UI/Select";
 import StatCard from "../../components/UI/StatCard";
-import { notification } from "../../components/UI/notification";
+import { notify } from "../../utils/toast.jsx";
 import { PersonCell, StatusBadge } from "../../components/UI/tableTemplates";
 
 const studentImportColumns = [
@@ -66,7 +66,7 @@ export default function StudentList() {
         if (active) setClasses(response.data.data || []);
       })
       .catch((error) => {
-        if (active) notification.error(error.response?.data?.message || "Failed to load classes");
+        if (active) notify.error(error.response?.data?.message || "Failed to load classes");
       });
     return () => {
       active = false;
@@ -120,7 +120,7 @@ export default function StudentList() {
         if (active) {
           const message = error.response?.data?.message || "Failed to load students";
           setPageError(message);
-          notification.error(message);
+          notify.error(message);
         }
       })
       .finally(() => {
@@ -168,8 +168,14 @@ export default function StudentList() {
 
   const handleDelete = async (student) => {
     try {
-      await API.delete(`/students/${student._id}`);
-      notification.success("Student deleted");
+      await notify.promise(
+        API.delete(`/students/${student._id}`),
+        {
+          loading: "Deleting student...",
+          success: "Student deleted",
+          error: (requestError) => requestError.response?.data?.message || "Failed to delete student",
+        },
+      );
       setSummaryRefresh((current) => current + 1);
       if (students.length === 1 && page > 1) {
         setLoading(true);
@@ -180,20 +186,26 @@ export default function StudentList() {
       }
     } catch (error) {
       setLoading(false);
-      notification.error(error.response?.data?.message || "Failed to delete student");
+      notify.error(error.response?.data?.message || "Failed to delete student");
     }
   };
 
   const handleStatusChange = async (student) => {
     const nextStatus = student.status === "inactive" ? "active" : "inactive";
     try {
-      await API.patch(`/students/${student._id}/status`, { status: nextStatus });
-      notification.success(`Student marked ${nextStatus}`);
+      await notify.promise(
+        API.patch(`/students/${student._id}/status`, { status: nextStatus }),
+        {
+          loading: "Updating student status...",
+          success: `Student marked ${nextStatus}`,
+          error: (requestError) => requestError.response?.data?.message || "Failed to update student status",
+        },
+      );
       setLoading(true);
       setRefresh((current) => current + 1);
       setSummaryRefresh((current) => current + 1);
     } catch (error) {
-      notification.error(error.response?.data?.message || "Failed to update student status");
+      notify.error(error.response?.data?.message || "Failed to update student status");
     }
   };
 

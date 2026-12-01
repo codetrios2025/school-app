@@ -8,7 +8,7 @@ import SecondaryButton from "../components/UI/SecondaryButton";
 import StatCard from "../components/UI/StatCard";
 import StatusBadgePrimitive from "../components/UI/StatusBadge";
 import { DateCell, PersonCell } from "../components/UI/tableTemplates";
-import { notification } from "../components/UI/notification";
+import { notify } from "../utils/toast.jsx";
 
 const PAGE_SIZE = 6;
 
@@ -41,7 +41,7 @@ export default function ClassPage() {
         if (!active) return;
         const message = error.response?.data?.message || "Failed to fetch classes";
         setPageError(message);
-        notification.error(message);
+        notify.error(message);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -59,7 +59,7 @@ export default function ClassPage() {
         if (active) setTeachers(response.data.data || []);
       })
       .catch((error) => {
-        if (active) notification.error(error.response?.data?.message || "Failed to load teachers");
+        if (active) notify.error(error.response?.data?.message || "Failed to load teachers");
       });
     return () => {
       active = false;
@@ -68,47 +68,58 @@ export default function ClassPage() {
 
   const handleSubmit = async (form) => {
     try {
-      let savedClass;
-      let teacherAssignmentError;
-      if (editData) {
-        const response = await API.put(`/classes/${editData._id}`, {
-          className: form.className,
-          section: form.section,
-        });
-        savedClass = response.data.data;
-        await API.patch(`/classes/${editData._id}/class-teacher`, {
-          teacherId: form.classTeacherId || null,
-        });
-      } else {
-        const response = await API.post("/classes", {
-          className: form.className,
-          section: form.section,
-        });
-        savedClass = response.data.data;
-        if (savedClass?._id && form.classTeacherId) {
-          try {
-            await API.patch(`/classes/${savedClass._id}/class-teacher`, {
-              teacherId: form.classTeacherId,
+      const { teacherAssignmentError } = await notify.promise(
+        (async () => {
+          let savedClass;
+          let teacherAssignmentError;
+          if (editData) {
+            const response = await API.put(`/classes/${editData._id}`, {
+              className: form.className,
+              section: form.section,
             });
-          } catch (error) {
-            teacherAssignmentError = error;
+            savedClass = response.data.data;
+            await API.patch(`/classes/${editData._id}/class-teacher`, {
+              teacherId: form.classTeacherId || null,
+            });
+          } else {
+            const response = await API.post("/classes", {
+              className: form.className,
+              section: form.section,
+            });
+            savedClass = response.data.data;
+            if (savedClass?._id && form.classTeacherId) {
+              try {
+                await API.patch(`/classes/${savedClass._id}/class-teacher`, {
+                  teacherId: form.classTeacherId,
+                });
+              } catch (error) {
+                teacherAssignmentError = error;
+              }
+            }
           }
-        }
-      }
+          return { savedClass, teacherAssignmentError };
+        })(),
+        {
+          loading: "Saving class...",
+          success: (result) => result.teacherAssignmentError
+            ? {
+                type: "error",
+                message: `Class created, but the teacher could not be assigned. ${result.teacherAssignmentError.response?.data?.message || ""}`.trim(),
+              }
+            : editData ? "Class updated successfully" : "Class added successfully",
+          error: (requestError) => requestError.response?.data?.message || requestError.message || "Something went wrong",
+        },
+      );
       setModalOpen(false);
       setEditData(null);
       setLoading(true);
       setRefresh((current) => current + 1);
       if (teacherAssignmentError) {
-        notification.error(
-          `Class created, but the teacher could not be assigned. ${teacherAssignmentError.response?.data?.message || ""}`.trim(),
-        );
         return true;
       }
-      notification.success(editData ? "Class updated successfully" : "Class added successfully");
       return true;
     } catch (error) {
-      notification.error(error.response?.data?.message || error.message || "Something went wrong");
+      notify.error(error.response?.data?.message || error.message || "Something went wrong");
       return false;
     }
   };
@@ -120,13 +131,19 @@ export default function ClassPage() {
 
   const handleDelete = async (schoolClass) => {
     try {
-      await API.delete(`/classes/${schoolClass._id}`);
-      notification.success("Class deleted");
+      await notify.promise(
+        API.delete(`/classes/${schoolClass._id}`),
+        {
+          loading: "Deleting class...",
+          success: "Class deleted",
+          error: (requestError) => requestError.response?.data?.message || "Delete failed",
+        },
+      );
       setLoading(true);
       if (classes.length === 1 && page > 1) setPage((current) => current - 1);
       else setRefresh((current) => current + 1);
     } catch (error) {
-      notification.error(error.response?.data?.message || "Delete failed");
+      notify.error(error.response?.data?.message || "Delete failed");
     }
   };
 

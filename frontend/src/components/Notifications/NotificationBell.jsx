@@ -6,7 +6,7 @@ import { increment, setCount } from "../../features/notification/notificationSli
 import socket from "../../socket";
 import API from "../../services/api";
 import notificationSound from "../../assets/notification.mp3";
-import { notification } from "../UI/notification";
+import { notify } from "../../utils/toast.jsx";
 
 export default function NotificationBell({ onClick }) {
   const dispatch = useDispatch();
@@ -21,7 +21,7 @@ export default function NotificationBell({ onClick }) {
       })
       .catch((error) => {
         if (active) {
-          notification.error(
+          notify.error(
             error.response?.data?.message || "Unable to load unread notifications",
           );
         }
