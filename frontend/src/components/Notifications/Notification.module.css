@@ -78,7 +78,7 @@
 }
 .notifMessage{
   font-family: var(--font-400);
-  font-size: 13px;
+  font-size: var(--font-size-muted);
   color: var(--heading-color);
 }
 .notifElem{

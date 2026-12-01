@@ -5,7 +5,8 @@ import {
   resetCount,
 } from "../features/notification/notificationSlice";
 import API from "../services/api";
-import { FaCheck, FaTrash } from "react-icons/fa";
+import { FiCheck, FiTrash2 } from "react-icons/fi";
+import IconButton from "./UI/IconButton";
 
 export default function NotificationDropdown() {
   const dispatch = useDispatch();
@@ -68,19 +69,21 @@ export default function NotificationDropdown() {
                 </span>
 
                 <div className="flex gap-3 text-sm">
-                  <button
+                  <IconButton
+                    icon={<FiCheck aria-hidden="true" />}
+                    aria-label={`Mark ${n.title} as read`}
+                    variant="success"
+                    size="sm"
                     onClick={() => markAsRead(n._id)}
-                    className="text-green-600 hover:text-green-800"
-                  >
-                    <FaCheck />
-                  </button>
+                  />
 
-                  <button
+                  <IconButton
+                    icon={<FiTrash2 aria-hidden="true" />}
+                    aria-label={`Delete ${n.title}`}
+                    variant="danger"
+                    size="sm"
                     onClick={() => deleteNotification(n._id)}
-                    className="text-red-500 hover:text-red-700"
-                  >
-                    <FaTrash />
-                  </button>
+                  />
                 </div>
               </div>
             </div>

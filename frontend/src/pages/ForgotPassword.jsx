@@ -1,67 +1,69 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
+import { FaEnvelope } from "react-icons/fa";
 import API from "../services/api";
-import toast from "react-hot-toast";
 import AuthLayout from "../components/AuthLayout";
-import { useNavigate } from "react-router-dom";
+import { notification } from "../components/UI/notification";
+import styles from "../components/AuthLayout.module.css";
 
 export default function ForgotPassword() {
   const [email, setEmail] = useState("");
   const [loading, setLoading] = useState(false);
-  const navigate = useNavigate();
+  const [error, setError] = useState("");
 
-  const handleSubmit = async () => {
-    if (!email) return toast.error("Email is required");
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    if (!email.trim()) {
+      notification.error("Email is required");
+      return;
+    }
 
+    setError("");
+    setLoading(true);
     try {
-      setLoading(true);
-
       await API.post("/auth/forgot-password", { email });
-
-      toast.success("Reset link sent to your email 📩");
-
+      notification.success("Reset link sent to your email");
       setEmail("");
-    } catch (err) {
-      toast.error(err?.response?.data?.message || "Something went wrong");
+    } catch (requestError) {
+      const message = requestError.response?.data?.message || "Unable to send the reset link";
+      setError(message);
+      notification.error(message);
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <AuthLayout>
-      <div className="w-full max-w-md bg-white p-8 rounded-2xl shadow-md">
-        {/* Title */}
-        <h2 className="text-2xl font-bold text-center mb-2">Forgot Password</h2>
-        <p className="text-sm text-gray-500 text-center mb-6">
-          Enter your email and we’ll send you a reset link
-        </p>
-
-        {/* Input */}
-        <input
-          type="email"
-          placeholder="Enter your email"
-          className="w-full p-3 border rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-        />
-
-        {/* Button */}
-        <button
-          onClick={handleSubmit}
-          disabled={loading}
-          className="w-full mt-4 bg-indigo-600 text-white p-3 rounded-lg hover:bg-indigo-700 transition disabled:opacity-50"
-        >
-          {loading ? "Sending..." : "Send Reset Link"}
+    <AuthLayout
+      title="Forgot password"
+      subtitle="Enter your email and we’ll send you a reset link."
+      footer={<p className={styles.formFooterText}><Link className={styles.textLink} to="/">Back to sign in</Link></p>}
+    >
+      <form className={styles.form} onSubmit={handleSubmit}>
+        {error && <div className={styles.inlineError} role="alert">{error}</div>}
+        <div className={styles.field}>
+          <label className={styles.label} htmlFor="forgot-email">Email address <span className={styles.requiredMarker}>*</span></label>
+          <div className={styles.inputWrap}>
+            <span className={styles.inputIcon} aria-hidden="true"><FaEnvelope /></span>
+            <input
+              id="forgot-email"
+              type="email"
+              autoComplete="email"
+              required
+              value={email}
+              onChange={(event) => {
+                setEmail(event.target.value);
+                if (error) setError("");
+              }}
+              placeholder="you@school.edu"
+              className={styles.input}
+            />
+          </div>
+        </div>
+        <button type="submit" className={styles.primaryButton} disabled={loading}>
+          {loading ? "Sending..." : "Send reset link"}
         </button>
-
-        {/* Back to login */}
-        <p
-          className="text-sm text-center text-indigo-600 mt-4 cursor-pointer hover:underline"
-          onClick={() => navigate("/")}
-        >
-          Back to Login
-        </p>
-      </div>
+      </form>
     </AuthLayout>
   );
 }

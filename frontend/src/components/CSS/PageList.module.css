@@ -167,7 +167,7 @@ position: absolute;
   color: white;
 }
 .stepBar button .steptitle {
-  font-size: 14px;
+  font-size: var(--font-size-button);
   font-weight: 500;
 }
 .formContent{
@@ -175,7 +175,7 @@ position: absolute;
   padding: 20px;
 }
 .form-heading {
-  font-size: 24px;
+  font-size: var(--font-size-section-title);
   font-weight: 600;
   margin-bottom: 24px;
 }

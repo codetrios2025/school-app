@@ -7,10 +7,17 @@ import {
   FaCheck,
   FaCloudUploadAlt,
   FaDownload,
-  FaTimes,
 } from "react-icons/fa";
-import toast from "react-hot-toast";
+import { FiX } from "react-icons/fi";
+import { notification } from "../../components/UI/notification";
+import IconButton from "../../components/UI/IconButton";
 import API from "../../services/api";
+import Card from "../../components/ui/Card";
+import Button from "../../components/ui/Button";
+import Input from "../../components/ui/Input";
+import Select from "../../components/ui/Select";
+import { Skeleton } from "../../components/ui/Skeleton";
+import PageHeader from "../../components/UI/PageHeader";
 
 const steps = [
   "Personal Information",
@@ -92,24 +99,17 @@ const requiredByStep = {
 const getValue = (object, path) =>
   path.split(".").reduce((value, key) => value?.[key], object);
 
-const inputClass =
-  "mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-blue-500 focus:ring-2 focus:ring-blue-100";
-
 function Field({ label, name, value, onChange, type = "text", required = false, ...props }) {
   return (
-    <label className="block text-sm font-medium text-slate-700">
-      {label}
-      {required && <span className="ml-1 text-rose-500">*</span>}
-      <input
-        type={type}
-        name={name}
-        value={value || ""}
-        onChange={onChange}
-        required={required}
-        className={inputClass}
-        {...props}
-      />
-    </label>
+    <Input
+      label={`${label}${required ? " *" : ""}`}
+      type={type}
+      name={name}
+      value={value || ""}
+      onChange={onChange}
+      required={required}
+      {...props}
+    />
   );
 }
 
@@ -123,24 +123,20 @@ function SelectField({
   disabled = false,
 }) {
   return (
-    <label className="block text-sm font-medium text-slate-700">
-      {label}
-      {required && <span className="ml-1 text-rose-500">*</span>}
-      <select
-        value={value || ""}
-        onChange={onChange}
-        required={required}
-        disabled={disabled}
-        className={`${inputClass} disabled:cursor-not-allowed disabled:bg-slate-50`}
-      >
-        <option value="">{placeholder}</option>
-        {options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-    </label>
+    <Select
+      label={`${label}${required ? " *" : ""}`}
+      value={value || ""}
+      onChange={onChange}
+      required={required}
+      disabled={disabled}
+    >
+      <option value="">{placeholder}</option>
+      {options.map((option) => (
+        <option key={option.value} value={option.value}>
+          {option.label}
+        </option>
+      ))}
+    </Select>
   );
 }
 
@@ -201,7 +197,7 @@ export default function AddStudent() {
         }
       } catch (error) {
         if (active) {
-          toast.error(
+          notification.error(
             error.response?.data?.message || "Failed to load student details",
           );
         }
@@ -227,8 +223,8 @@ export default function AddStudent() {
         else URL.revokeObjectURL(photoUrl);
       })
       .catch((error) => {
-        if (active) {
-          toast.error(
+        if (active && error.response?.status !== 404) {
+          notification.error(
             error.response?.data?.message || "Unable to load current student photo",
           );
         }
@@ -275,11 +271,11 @@ export default function AddStudent() {
       ([field]) => !String(getValue(form, field) || "").trim(),
     );
     if (missing) {
-      toast.error(`${missing[1]} is required`);
+      notification.error(`${missing[1]} is required`);
       return false;
     }
     if (stepToCheck === 1 && !/^\S+@\S+\.\S+$/.test(form.email)) {
-      toast.error("Enter a valid student email");
+      notification.error("Enter a valid student email");
       return false;
     }
     if (
@@ -287,7 +283,7 @@ export default function AddStudent() {
       form.dateOfBirth &&
       new Date(form.dateOfBirth) >= new Date()
     ) {
-      toast.error("Date of birth must be in the past");
+      notification.error("Date of birth must be in the past");
       return false;
     }
     if (
@@ -295,7 +291,7 @@ export default function AddStudent() {
       form.parentEmail &&
       !/^\S+@\S+\.\S+$/.test(form.parentEmail)
     ) {
-      toast.error("Enter a valid parent email");
+      notification.error("Enter a valid parent email");
       return false;
     }
     return true;
@@ -320,11 +316,11 @@ export default function AddStudent() {
   const setPhotoFile = (file) => {
     if (!file) return;
     if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
-      toast.error("Photo must be a JPG, PNG, or WebP image");
+      notification.error("Photo must be a JPG, PNG, or WebP image");
       return;
     }
     if (file.size > 2 * 1024 * 1024) {
-      toast.error("Photo must be 2 MB or smaller");
+      notification.error("Photo must be 2 MB or smaller");
       return;
     }
     setPhoto({ file, preview: URL.createObjectURL(file) });
@@ -340,11 +336,11 @@ export default function AddStudent() {
         file.size > 5 * 1024 * 1024,
     );
     if (invalid) {
-      toast.error("Documents must be JPG, PNG, WebP, or PDF files up to 5 MB");
+      notification.error("Documents must be JPG, PNG, WebP, or PDF files up to 5 MB");
       return;
     }
     if (documents.length + selected.length + existingDocuments.length > 8) {
-      toast.error("You can upload up to 8 documents");
+      notification.error("You can upload up to 8 documents");
       return;
     }
     setDocuments((current) => [...current, ...selected]);
@@ -357,7 +353,7 @@ export default function AddStudent() {
       });
       saveAs(response.data, fileName);
     } catch (error) {
-      toast.error(error.response?.data?.message || "Unable to download file");
+      notification.error(error.response?.data?.message || "Unable to download file");
     }
   };
 
@@ -368,7 +364,7 @@ export default function AddStudent() {
       );
       if (missing) {
         setStep(stepNumber);
-        toast.error(`${missing[1]} is required`);
+        notification.error(`${missing[1]} is required`);
         return;
       }
     }
@@ -385,21 +381,21 @@ export default function AddStudent() {
     try {
       if (isEditing) {
         await API.put(`/students/${id}`, formData);
-        toast.success("Student updated successfully");
+        notification.success("Student updated successfully");
       } else {
         const response = await API.post("/students", formData);
         if (response.data.emailSent === false) {
-          toast.error(
+          notification.error(
             "Student was added, but the account email could not be sent",
           );
         } else {
-          toast.success("Student added successfully");
+          notification.success("Student added successfully");
         }
       }
       navigate("/students");
     } catch (error) {
       const validationMessage = error.response?.data?.errors?.[0]?.msg;
-      toast.error(
+      notification.error(
         validationMessage ||
           error.response?.data?.message ||
           "Unable to save student",
@@ -409,35 +405,37 @@ export default function AddStudent() {
     }
   };
 
-  const rowClass = "grid gap-4 sm:grid-cols-2 xl:grid-cols-3";
+  const rowClass = "grid gap-4 md:gap-6 md:grid-cols-2";
 
   if (loading) {
-    return <div className="rounded-xl bg-white p-10 text-center text-slate-500">Loading student details...</div>;
+    return (
+      <section className="min-h-full space-y-6 p-4 sm:p-6 lg:p-8">
+        <PageHeader
+          title={isEditing ? "Edit student" : "Add student"}
+          subtitle="Maintain accurate enrollment, contact, and student records."
+          breadcrumbs={[{ label: "Dashboard", to: "/dashboard" }, { label: "Students", to: "/students" }, isEditing ? "Edit student" : "Add student"]}
+        />
+        <Skeleton className="h-16 w-full" />
+        <Skeleton className="h-[520px] w-full" />
+      </section>
+    );
   }
 
   return (
-    <section className="space-y-5">
-      <header className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h1 data-page-title className="text-2xl font-bold text-slate-900">
-            {isEditing ? "Edit Student" : "Add Student"}
-          </h1>
-          <nav className="mt-2 flex items-center gap-2 text-sm text-slate-500">
-            <Link to="/dashboard" className="hover:text-blue-600">Dashboard</Link>
-            <span>›</span>
-            <Link to="/students" className="hover:text-blue-600">Students</Link>
-            <span>›</span>
-            <span className="text-blue-600">{isEditing ? "Edit Student" : "Add Student"}</span>
-          </nav>
-        </div>
-      </header>
+    <section className="min-h-full animate-fade-in space-y-6 p-4 sm:p-6 lg:p-8">
+      <PageHeader
+        title={isEditing ? "Edit student" : "Add student"}
+        subtitle="Maintain accurate enrollment, contact, and student records."
+        breadcrumbs={[{ label: "Dashboard", to: "/dashboard" }, { label: "Students", to: "/students" }, isEditing ? "Edit student" : "Add student"]}
+      />
 
-      <form
+      <Card
+        as="form"
         onSubmit={(event) => event.preventDefault()}
-        className="overflow-hidden rounded-xl border border-slate-100 bg-white shadow-sm"
+        className="overflow-hidden"
       >
         <div className="grid min-h-[520px] lg:grid-cols-[218px_minmax(0,1fr)]">
-          <aside className="border-b border-slate-100 bg-white p-4 lg:border-b-0 lg:border-r lg:p-0">
+          <aside className="border-b border-[var(--color-border)] bg-[var(--color-app-bg)] p-4 lg:border-b-0 lg:border-r lg:p-0">
             <div className="grid grid-cols-2 gap-2 lg:block lg:space-y-0">
               {steps.map((title, index) => {
                 const number = index + 1;
@@ -450,17 +448,17 @@ export default function AddStudent() {
                     onClick={() => goToStep(number)}
                     className={`flex w-full items-center gap-3 px-3 py-3 text-left text-sm transition lg:px-4 ${
                       active
-                        ? "rounded-lg bg-blue-50 font-semibold text-blue-700 lg:rounded-none"
-                        : "rounded-lg text-slate-600 hover:bg-slate-50 lg:rounded-none"
+                        ? "rounded-lg bg-primary-50 font-semibold text-primary-700 lg:rounded-none"
+                        : "rounded-lg text-muted hover:bg-[var(--color-table-head)] lg:rounded-none"
                     }`}
                   >
                     <span
                       className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
                         active
-                          ? "bg-blue-600 text-white"
+                          ? "bg-primary-600 text-[var(--color-primary-contrast)]"
                           : complete
-                            ? "bg-emerald-100 text-emerald-700"
-                            : "bg-slate-100 text-slate-600"
+                            ? "bg-success/10 text-success"
+                            : "bg-[var(--color-table-head)] text-muted"
                       }`}
                     >
                       {complete ? <FaCheck /> : number}
@@ -472,16 +470,16 @@ export default function AddStudent() {
             </div>
           </aside>
 
-          <div className="min-w-0 p-5 sm:p-7">
+          <div className="min-w-0 p-4 sm:p-6">
             {step === 1 && (
               <div>
-                <h2 className="mb-5 text-lg font-semibold text-slate-900">
+                <h2 className="mb-4 text-section-title font-semibold text-[var(--color-text)]">
                   Personal Information
                 </h2>
                 <div className="grid gap-6 xl:grid-cols-[168px_minmax(0,1fr)]">
                   <div>
-                    <p className="mb-2 text-sm font-medium text-slate-700">Student Photo</p>
-                    <label className="flex h-40 cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-200 bg-slate-50 text-center hover:border-blue-400 hover:bg-blue-50/40">
+                    <p className="mb-2 text-sm font-medium text-[var(--color-text)]">Student Photo</p>
+                    <label className="flex h-40 cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-[var(--color-border)] bg-[var(--color-app-bg)] text-center transition hover:border-primary-600 hover:bg-primary-50/40">
                       {photo?.preview || existingPhotoUrl ? (
                         <img
                           src={photo?.preview || existingPhotoUrl}
@@ -490,9 +488,9 @@ export default function AddStudent() {
                         />
                       ) : (
                         <>
-                          <FaCloudUploadAlt className="mb-2 text-3xl text-slate-400" />
-                          <span className="text-sm font-semibold text-slate-700">Upload Photo</span>
-                          <span className="mt-1 text-xs text-slate-500">JPG, PNG, WebP · Max 2 MB</span>
+                          <FaCloudUploadAlt className="mb-2 text-xl text-muted" />
+                          <span className="text-sm font-semibold text-[var(--color-text)]">Upload Photo</span>
+                          <span className="mt-2 text-xs text-muted">JPG, PNG, WebP · Max 2 MB</span>
                         </>
                       )}
                       <input
@@ -506,7 +504,7 @@ export default function AddStudent() {
                       <button
                         type="button"
                         onClick={() => downloadFile("photo", existingPhoto.originalName)}
-                        className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-blue-600"
+                        className="mt-2 inline-flex items-center gap-2 text-xs font-medium text-primary-700"
                       >
                         <FaDownload /> Download current photo
                       </button>
@@ -596,8 +594,8 @@ export default function AddStudent() {
 
             {step === 2 && (
               <div>
-                <h2 className="mb-5 text-lg font-semibold text-slate-900">Parent Information</h2>
-                <div className="space-y-5">
+                <h2 className="mb-4 text-section-title font-semibold text-[var(--color-text)]">Parent Information</h2>
+                <div className="space-y-6">
                   <div className={rowClass}>
                     <Field label="Father Name" name="fatherName" value={form.fatherName} onChange={updateField} required />
                     <Field label="Mother Name" name="motherName" value={form.motherName} onChange={updateField} required />
@@ -608,16 +606,16 @@ export default function AddStudent() {
                     <Field label="Father Mobile Number" name="fatherContactNumber" value={form.fatherContactNumber} onChange={updateField} type="tel" />
                     <Field label="Mother Mobile Number" name="motherContactNumber" value={form.motherContactNumber} onChange={updateField} type="tel" />
                   </div>
-                  <div className="border-t border-slate-100 pt-5">
-                    <h3 className="mb-4 text-sm font-semibold text-slate-800">Guardian Details <span className="font-normal text-slate-400">Optional</span></h3>
+                  <div className="border-t border-[var(--color-border)] pt-6">
+                    <h3 className="mb-4 text-sm font-semibold text-[var(--color-text)]">Guardian Details <span className="font-normal text-muted">Optional</span></h3>
                     <div className={rowClass}>
                       <Field label="Guardian Name" name="guardianName" value={form.guardianName} onChange={updateField} />
                       <Field label="Guardian Relation" name="guardianRelation" value={form.guardianRelation} onChange={updateField} />
                       <Field label="Guardian Mobile Number" name="guardianContactNumber" value={form.guardianContactNumber} onChange={updateField} type="tel" />
                     </div>
                   </div>
-                  <div className="border-t border-slate-100 pt-5">
-                    <h3 className="mb-4 text-sm font-semibold text-slate-800">Emergency Contact</h3>
+                  <div className="border-t border-[var(--color-border)] pt-6">
+                    <h3 className="mb-4 text-sm font-semibold text-[var(--color-text)]">Emergency Contact</h3>
                     <div className={rowClass}>
                       <Field label="Contact Name" name="emergencyContactName" value={form.emergencyContactName} onChange={updateField} required />
                       <Field label="Contact Number" name="emergencyContactNumber" value={form.emergencyContactNumber} onChange={updateField} required type="tel" />
@@ -630,7 +628,7 @@ export default function AddStudent() {
 
             {step === 3 && (
               <div>
-                <h2 className="mb-5 text-lg font-semibold text-slate-900">Address Information</h2>
+                <h2 className="mb-4 text-section-title font-semibold text-[var(--color-text)]">Address Information</h2>
                 <div className="space-y-4">
                   <div className={rowClass}>
                     <Field label="Address Line 1" name="line1" value={form.address.line1} onChange={updateAddress} required maxLength={200} />
@@ -651,14 +649,14 @@ export default function AddStudent() {
 
             {step === 4 && (
               <div>
-                <h2 className="mb-2 text-lg font-semibold text-slate-900">Documents Upload</h2>
-                <p className="mb-5 text-sm text-slate-500">
+                <h2 className="mb-2 text-section-title font-semibold text-[var(--color-text)]">Documents Upload</h2>
+                <p className="mb-4 text-sm text-muted">
                   Add admission forms, identity documents, or other supporting files. Documents are optional.
                 </p>
-                <label className="flex min-h-40 cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-200 bg-slate-50 p-6 text-center transition hover:border-blue-400 hover:bg-blue-50/40">
-                  <FaCloudUploadAlt className="mb-2 text-3xl text-slate-400" />
-                  <span className="text-sm font-semibold text-slate-700">Choose documents</span>
-                  <span className="mt-1 text-xs text-slate-500">PDF, JPG, PNG, or WebP · Up to 5 MB each · 8 documents maximum</span>
+                <label className="flex min-h-40 cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-[var(--color-border)] bg-[var(--color-app-bg)] p-6 text-center transition hover:border-primary-600 hover:bg-primary-50/40">
+                  <FaCloudUploadAlt className="mb-2 text-xl text-muted" />
+                  <span className="text-sm font-semibold text-[var(--color-text)]">Choose documents</span>
+                  <span className="mt-2 text-xs text-muted">PDF, JPG, PNG, or WebP · Up to 5 MB each · 8 documents maximum</span>
                   <input
                     type="file"
                     multiple
@@ -671,31 +669,30 @@ export default function AddStudent() {
                   />
                 </label>
                 {(existingDocuments.length > 0 || documents.length > 0) && (
-                  <div className="mt-5 space-y-2">
-                    <h3 className="text-sm font-semibold text-slate-700">Attached files</h3>
+                  <div className="mt-4 space-y-2">
+                      <h3 className="text-sm font-semibold text-[var(--color-text)]">Attached files</h3>
                     {existingDocuments.map((file) => (
-                      <div key={file._id} className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2.5">
-                        <span className="truncate text-sm text-slate-700">{file.originalName}</span>
+                      <div key={file._id} className="flex items-center justify-between gap-3 rounded-lg border border-[var(--color-border)] px-3 py-3">
+                        <span className="truncate text-sm text-[var(--color-text)]">{file.originalName}</span>
                         <button
                           type="button"
                           onClick={() => downloadFile(file._id, file.originalName)}
-                          className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-blue-600"
+                          className="inline-flex shrink-0 items-center gap-2 text-xs font-semibold text-primary-700"
                         >
                           <FaDownload /> Download
                         </button>
                       </div>
                     ))}
                     {documents.map((file, index) => (
-                      <div key={`${file.name}-${file.lastModified}-${index}`} className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2.5">
-                        <span className="truncate text-sm text-slate-700">{file.name}</span>
-                        <button
-                          type="button"
-                          onClick={() => setDocuments((current) => current.filter((_, currentIndex) => currentIndex !== index))}
+                      <div key={`${file.name}-${file.lastModified}-${index}`} className="flex items-center justify-between gap-3 rounded-lg border border-[var(--color-border)] px-3 py-3">
+                        <span className="truncate text-sm text-[var(--color-text)]">{file.name}</span>
+                        <IconButton
+                          icon={<FiX aria-hidden="true" />}
                           aria-label={`Remove ${file.name}`}
-                          className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-                        >
-                          <FaTimes />
-                        </button>
+                          variant="danger"
+                          size="md"
+                          onClick={() => setDocuments((current) => current.filter((_, currentIndex) => currentIndex !== index))}
+                        />
                       </div>
                     ))}
                   </div>
@@ -703,38 +700,22 @@ export default function AddStudent() {
               </div>
             )}
 
-            <footer className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-5">
-              <button
-                type="button"
-                onClick={() => navigate("/students")}
-                className="rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-50"
-              >
-                Cancel
-              </button>
+            <footer className="mt-8 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--color-border)] pt-6">
+              <Button variant="outline" onClick={() => navigate("/students")}>Cancel</Button>
               <div className="flex gap-2">
                 {step > 1 && (
-                  <button
-                    type="button"
-                    onClick={() => setStep((current) => current - 1)}
-                    className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-                  >
+                  <Button variant="outline" onClick={() => setStep((current) => current - 1)}>
                     <FaArrowLeft /> Back
-                  </button>
+                  </Button>
                 )}
                 {step < steps.length ? (
-                  <button
-                    type="button"
-                    onClick={goNext}
-                    className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700"
-                  >
+                  <Button onClick={goNext}>
                     Next <FaArrowRight />
-                  </button>
+                  </Button>
                 ) : (
-                  <button
-                    type="button"
+                  <Button
                     onClick={submitStudent}
-                    disabled={saving}
-                    className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+                    loading={saving}
                   >
                     {saving
                       ? "Saving..."
@@ -742,13 +723,13 @@ export default function AddStudent() {
                         ? "Save Changes"
                         : "Add Student"}
                     {!saving && <FaCheck />}
-                  </button>
+                  </Button>
                 )}
               </div>
             </footer>
           </div>
         </div>
-      </form>
+      </Card>
     </section>
   );
 }

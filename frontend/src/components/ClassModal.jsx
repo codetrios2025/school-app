@@ -1,78 +1,89 @@
-import { useEffect, useState } from "react";
-import toast from "react-hot-toast";
+import { useState } from "react";
+import FormDialog from "./UI/FormDialog";
+import Input from "./UI/Input";
+import Select from "./UI/Select";
 
-export default function ClassModal({ isOpen, onClose, onSubmit, editData }) {
-  const [form, setForm] = useState({ className: "", section: "" });
+const emptyForm = { className: "", section: "", classTeacherId: "" };
 
-  // 🔄 Reset form properly
-  useEffect(() => {
-    if (editData) {
-      setForm({
-        className: editData.className || "",
-        section: editData.section || "",
-      });
-    } else {
-      setForm({ className: "", section: "" });
+export default function ClassModal({ isOpen, onClose, onSubmit, editData, teachers = [] }) {
+  const [form, setForm] = useState(() => editData ? {
+    className: editData.className || "",
+    section: editData.section || "",
+    classTeacherId: editData.classTeacherId?._id || "",
+  } : emptyForm);
+  const [errors, setErrors] = useState({});
+  const [saving, setSaving] = useState(false);
+
+  const handleSubmit = async () => {
+    const nextErrors = {};
+    if (!form.className.trim()) nextErrors.className = "Class is required.";
+    if (!form.section.trim()) nextErrors.section = "Section is required.";
+    setErrors(nextErrors);
+    if (Object.keys(nextErrors).length) return false;
+
+    setSaving(true);
+    try {
+      const saved = await onSubmit(form);
+      if (saved === true) {
+        setForm(emptyForm);
+        setErrors({});
+      }
+      return saved === true;
+    } finally {
+      setSaving(false);
     }
-  }, [editData, isOpen]);
-
-  if (!isOpen) return null;
-
-  // ✅ Validation before submit
-  const handleSubmit = (e) => {
-    e.preventDefault();
-
-    if (!form.className.trim()) {
-      return toast.error("Class is required");
-    }
-
-    if (!form.section.trim()) {
-      return toast.error("Section is required");
-    }
-
-    onSubmit(form);
-
-    // ✅ Reset form after submit
-    setForm({ className: "", section: "" });
   };
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-40 flex justify-center items-center z-50">
-      <div className="bg-white w-full max-w-md p-6 rounded-lg shadow-lg">
-        <h2 className="text-xl font-bold mb-4">
-          {editData ? "Edit Class" : "Add Class"}
-        </h2>
-
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <input
-            placeholder="Class"
-            className="border p-2 rounded w-full"
-            value={form.className}
-            onChange={(e) => setForm({ ...form, className: e.target.value })}
-          />
-
-          <input
-            placeholder="Section"
-            className="border p-2 rounded w-full"
-            value={form.section}
-            onChange={(e) => setForm({ ...form, section: e.target.value })}
-          />
-
-          <div className="flex justify-end gap-3">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 border rounded"
-            >
-              Cancel
-            </button>
-
-            <button className="bg-indigo-600 text-white px-4 py-2 rounded">
-              Save
-            </button>
-          </div>
-        </form>
+    <FormDialog
+      visible={isOpen}
+      onHide={onClose}
+      title={editData ? "Edit class" : "Add class"}
+      subtitle="Set the class and section details."
+      size="sm"
+      onSubmit={handleSubmit}
+      saving={saving}
+      submitLabel={editData ? "Save changes" : "Add class"}
+    >
+      <Input
+        label="Class name"
+        required
+        name="className"
+        placeholder="e.g. Grade 10"
+        value={form.className}
+        error={errors.className}
+        onChange={(event) => {
+          setForm((current) => ({ ...current, className: event.target.value }));
+          if (errors.className) setErrors((current) => ({ ...current, className: "" }));
+        }}
+      />
+      <Input
+        label="Section"
+        required
+        name="section"
+        placeholder="e.g. A"
+        value={form.section}
+        error={errors.section}
+        onChange={(event) => {
+          setForm((current) => ({ ...current, section: event.target.value }));
+          if (errors.section) setErrors((current) => ({ ...current, section: "" }));
+        }}
+      />
+      <div className="md:col-span-2">
+        <Select
+          label="Class teacher"
+          name="classTeacherId"
+          value={form.classTeacherId}
+          onChange={(event) => setForm((current) => ({ ...current, classTeacherId: event.target.value }))}
+        >
+          <option value="">Not assigned</option>
+          {teachers.map((teacher) => (
+            <option key={teacher._id} value={teacher._id}>
+              {teacher.name}{teacher.teacherProfile?.employeeId ? ` · ${teacher.teacherProfile.employeeId}` : ""}
+            </option>
+          ))}
+        </Select>
       </div>
-    </div>
+    </FormDialog>
   );
 }

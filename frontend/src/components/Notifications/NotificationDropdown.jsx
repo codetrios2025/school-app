@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
-import { FaCheck, FaRegBell } from "react-icons/fa";
-import toast from "react-hot-toast";
+import { FiBell, FiCheck } from "react-icons/fi";
+import IconButton from "../UI/IconButton";
 import { setCount, setNotifications } from "../../features/notification/notificationSlice";
 import API from "../../services/api";
+import { notification } from "../UI/notification";
 
 export default function NotificationDropdown({ onNavigate }) {
   const dispatch = useDispatch();
@@ -22,7 +23,7 @@ export default function NotificationDropdown({ onNavigate }) {
       dispatch(setNotifications(response.data.data || []));
       dispatch(setCount(response.data.unreadCount || 0));
     } catch (error) {
-      toast.error(
+      notification.error(
         error.response?.data?.message || "Unable to load notifications",
       );
     } finally {
@@ -43,7 +44,7 @@ export default function NotificationDropdown({ onNavigate }) {
       await API.put(`/notifications/${id}/read`);
       await loadNotifications();
     } catch (error) {
-      toast.error(
+      notification.error(
         error.response?.data?.message || "Unable to mark notification as read",
       );
     } finally {
@@ -56,9 +57,9 @@ export default function NotificationDropdown({ onNavigate }) {
     try {
       await API.put("/notifications/read-all");
       await loadNotifications();
-      toast.success("All notifications marked as read");
+      notification.success("All notifications marked as read");
     } catch (error) {
-      toast.error(
+      notification.error(
         error.response?.data?.message || "Unable to mark notifications as read",
       );
     } finally {
@@ -70,7 +71,7 @@ export default function NotificationDropdown({ onNavigate }) {
     <section
       role="dialog"
       aria-label="Notifications"
-      className="absolute right-0 top-full z-50 mt-3 w-[min(26rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-slate-200 bg-white text-left shadow-xl"
+      className="absolute right-0 top-full z-50 mt-3 w-[min(26rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-slate-200 bg-white text-left shadow-xl dark:border-slate-700 dark:bg-slate-900"
     >
       <header className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
         <div>
@@ -94,7 +95,7 @@ export default function NotificationDropdown({ onNavigate }) {
           </p>
         ) : notifications.length === 0 ? (
           <div className="px-4 py-10 text-center">
-            <FaRegBell className="mx-auto text-2xl text-slate-300" />
+            <FiBell className="mx-auto text-2xl text-slate-300" />
             <p className="mt-2 text-sm text-slate-500">You are all caught up.</p>
           </div>
         ) : notifications.map((notification) => {
@@ -118,15 +119,14 @@ export default function NotificationDropdown({ onNavigate }) {
                       {notification.title}
                     </h3>
                     {!read && (
-                      <button
-                        type="button"
+                      <IconButton
+                        icon={<FiCheck aria-hidden="true" />}
                         aria-label="Mark as read"
+                        variant="success"
+                        size="sm"
                         disabled={updating}
                         onClick={() => markAsRead(notification._id)}
-                        className="rounded p-1 text-slate-400 hover:bg-white hover:text-indigo-600"
-                      >
-                        <FaCheck />
-                      </button>
+                      />
                     )}
                   </div>
                   <p className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-600">

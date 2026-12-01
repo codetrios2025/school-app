@@ -1,77 +1,116 @@
-import { useFormik } from "formik";
 import { useState } from "react";
+import { useFormik } from "formik";
 import * as Yup from "yup";
+import { FaEnvelope, FaLock } from "react-icons/fa";
+import { FiEye, FiEyeOff } from "react-icons/fi";
+import { Link, useNavigate } from "react-router-dom";
+import { useDispatch } from "react-redux";
 import API from "../services/api";
 import AuthLayout from "../components/AuthLayout";
-import { useDispatch, useSelector } from "react-redux";
 import { loginSuccess } from "../features/auth/authSlice";
-import { useNavigate } from "react-router-dom";
-import { FaEye, FaEyeSlash } from "react-icons/fa";
+import { notification } from "../components/UI/notification";
+import IconButton from "../components/UI/IconButton";
+import styles from "../components/AuthLayout.module.css";
 
 export default function Login() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const user = useSelector((state) => state.auth.user);
   const [showPassword, setShowPassword] = useState(false);
+  const [error, setError] = useState("");
+
   const formik = useFormik({
     initialValues: { email: "", password: "" },
     validationSchema: Yup.object({
-      email: Yup.string().email().required("Email required"),
-      password: Yup.string().required("Password required"),
+      email: Yup.string().email("Enter a valid email address").required("Email is required"),
+      password: Yup.string().required("Password is required"),
     }),
     onSubmit: async (values) => {
+      setError("");
       try {
-        const res = await API.post("/auth/login", values);
-        dispatch(loginSuccess(res.data));
-        //navigate("/dashboard");
-        const loggedUser = res.data.user;
-        if (loggedUser.role === "admin") navigate("/dashboard");
-        else if (loggedUser.role === "teacher") navigate("/dashboard");
-        else if (loggedUser.role === "student") navigate("/dashboard");
-        else if (loggedUser.role === "parent") navigate("/dashboard");
-      } catch {
-        alert("Invalid credentials");
+        const response = await API.post("/auth/login", values);
+        dispatch(loginSuccess(response.data));
+        const loggedUser = response.data.user;
+        if (["admin", "teacher", "student", "parent"].includes(loggedUser?.role)) {
+          navigate("/dashboard");
+        }
+      } catch (requestError) {
+        const message = requestError.response?.data?.message || "Unable to sign in. Check your email and password.";
+        setError(message);
+        notification.error(message, "Unable to sign in");
       }
     },
   });
 
+  const fieldError = (name) =>
+    formik.touched[name] && formik.errors[name] ? `${name}-error` : undefined;
+
   return (
-    <AuthLayout>
-      <h2 className="text-2xl font-bold text-center mb-6">Welcome Back</h2>
+    <AuthLayout
+      title="Welcome back"
+      subtitle="Sign in to continue to your school dashboard."
+      footer={<p className={styles.formFooterText}>Need an account? <Link className={styles.textLink} to="/register">Create one</Link></p>}
+    >
+      <form className={styles.form} onSubmit={formik.handleSubmit} noValidate>
+        {error && <div className={styles.inlineError} role="alert">{error}</div>}
 
-      <form onSubmit={formik.handleSubmit} className="space-y-4">
-        <input
-          placeholder="Email"
-          className="w-full p-3 border rounded-lg"
-          {...formik.getFieldProps("email")}
-        />
-        <p className="text-red-500 text-sm">{formik.errors.email}</p>
-
-        <div className="relative">
-          <input
-            type={showPassword ? "text" : "password"}
-            placeholder="Password"
-            className="w-full p-3 border rounded-lg pr-10"
-            {...formik.getFieldProps("password")}
-          />
-
-          {/* 👁️ Eye Icon */}
-          <span
-            className="absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer text-gray-500 hover:text-indigo-600"
-            onClick={() => setShowPassword(!showPassword)}
-          >
-            {showPassword ? <FaEyeSlash /> : <FaEye />}
-          </span>
+        <div className={styles.field}>
+          <label className={styles.label} htmlFor="login-email">Email address <span className={styles.requiredMarker}>*</span></label>
+          <div className={styles.inputWrap}>
+            <span className={styles.inputIcon} aria-hidden="true"><FaEnvelope /></span>
+            <input
+              id="login-email"
+              type="email"
+              autoComplete="email"
+              placeholder="you@school.edu"
+              className={styles.input}
+              aria-invalid={Boolean(fieldError("email"))}
+              aria-describedby={fieldError("email")}
+              {...formik.getFieldProps("email")}
+              onChange={(event) => {
+                formik.handleChange(event);
+                if (error) setError("");
+              }}
+            />
+          </div>
+          {fieldError("email") && <span id="email-error" className={styles.fieldError}>{formik.errors.email}</span>}
         </div>
-        <p className="text-red-500 text-sm">{formik.errors.password}</p>
-        <p
-          className="text-blue-500 cursor-pointer mt-2"
-          onClick={() => navigate("/forgot-password")}
-        >
-          Forgot Password?
-        </p>
-        <button className="w-full bg-indigo-600 text-white p-3 rounded-lg hover:bg-indigo-700">
-          Login
+
+        <div className={styles.field}>
+          <div className={styles.labelRow}>
+            <label className={styles.label} htmlFor="login-password">Password <span className={styles.requiredMarker}>*</span></label>
+            <Link className={styles.textLink} to="/forgot-password">Forgot password?</Link>
+          </div>
+          <div className={styles.inputWrap}>
+            <span className={styles.inputIcon} aria-hidden="true"><FaLock /></span>
+            <input
+              id="login-password"
+              type={showPassword ? "text" : "password"}
+              autoComplete="current-password"
+              placeholder="Enter your password"
+              className={`${styles.input} ${styles.inputWithAction}`}
+              aria-invalid={Boolean(fieldError("password"))}
+              aria-describedby={fieldError("password")}
+              {...formik.getFieldProps("password")}
+              onChange={(event) => {
+                formik.handleChange(event);
+                if (error) setError("");
+              }}
+            />
+            <IconButton
+              icon={showPassword ? <FiEyeOff aria-hidden="true" /> : <FiEye aria-hidden="true" />}
+              aria-label={showPassword ? "Hide password" : "Show password"}
+              variant="default"
+              size="sm"
+              className={`${styles.passwordToggle} auth-password-toggle`}
+              aria-pressed={showPassword}
+              onClick={() => setShowPassword((visible) => !visible)}
+            />
+          </div>
+          {fieldError("password") && <span id="password-error" className={styles.fieldError}>{formik.errors.password}</span>}
+        </div>
+
+        <button type="submit" className={styles.primaryButton} disabled={formik.isSubmitting}>
+          {formik.isSubmitting ? "Signing in..." : "Sign in"}
         </button>
       </form>
     </AuthLayout>

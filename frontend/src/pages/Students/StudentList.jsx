@@ -1,19 +1,15 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import {
-  FaEdit,
-  FaEye,
-  FaFilter,
-  FaFileImport,
-  FaPlus,
-  FaSearch,
-  FaTrash,
-  FaUserCircle,
-  FaUsers,
-} from "react-icons/fa";
-import toast from "react-hot-toast";
+import { useNavigate } from "react-router-dom";
+import { FaFileImport, FaUsers } from "react-icons/fa";
 import API from "../../services/api";
 import DataImportModal from "../../components/DataImportModal";
+import PageHeader from "../../components/UI/PageHeader";
+import PremiumDataTable from "../../components/UI/PremiumDataTable";
+import SecondaryButton from "../../components/UI/SecondaryButton";
+import Select from "../../components/UI/Select";
+import StatCard from "../../components/UI/StatCard";
+import { notification } from "../../components/UI/notification";
+import { PersonCell, StatusBadge } from "../../components/UI/tableTemplates";
 
 const studentImportColumns = [
   "admissionNo", "name", "email", "className", "section", "rollNumber",
@@ -50,11 +46,16 @@ export default function StudentList() {
   const [gender, setGender] = useState("");
   const [status, setStatus] = useState("");
   const [page, setPage] = useState(1);
+  const [sortField, setSortField] = useState("admissionNo");
+  const [sortOrder, setSortOrder] = useState("asc");
   const [total, setTotal] = useState(0);
-  const [activeCount, setActiveCount] = useState(0);
-  const [totalPages, setTotalPages] = useState(1);
+  const [summary, setSummary] = useState(null);
+  const [summaryLoading, setSummaryLoading] = useState(true);
+  const [summaryError, setSummaryError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [pageError, setPageError] = useState("");
   const [refresh, setRefresh] = useState(0);
+  const [summaryRefresh, setSummaryRefresh] = useState(0);
   const [photoUrls, setPhotoUrls] = useState({});
   const [importOpen, setImportOpen] = useState(false);
 
@@ -65,11 +66,7 @@ export default function StudentList() {
         if (active) setClasses(response.data.data || []);
       })
       .catch((error) => {
-        if (active) {
-          toast.error(
-            error.response?.data?.message || "Failed to load classes",
-          );
-        }
+        if (active) notification.error(error.response?.data?.message || "Failed to load classes");
       });
     return () => {
       active = false;
@@ -78,11 +75,36 @@ export default function StudentList() {
 
   useEffect(() => {
     let active = true;
+    API.get("/students", { params: { page: 1, limit: 1 } })
+      .then((response) => {
+        if (active) {
+          setSummary({
+            total: response.data.total,
+            activeCount: response.data.activeCount,
+          });
+          setSummaryError("");
+        }
+      })
+      .catch((error) => {
+        if (active) setSummaryError(error.response?.data?.message || "Failed to load student totals");
+      })
+      .finally(() => {
+        if (active) setSummaryLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [summaryRefresh]);
+
+  useEffect(() => {
+    let active = true;
     API.get("/students", {
       params: {
         page,
         limit: 10,
         search,
+        sortField,
+        sortOrder,
         ...(classId && { classId }),
         ...(gender && { gender }),
         ...(status && { status }),
@@ -92,14 +114,13 @@ export default function StudentList() {
         if (!active) return;
         setStudents(response.data.data || []);
         setTotal(response.data.total || 0);
-        setActiveCount(response.data.activeCount || 0);
-        setTotalPages(Math.max(1, response.data.totalPages || 1));
+        setPageError("");
       })
       .catch((error) => {
         if (active) {
-          toast.error(
-            error.response?.data?.message || "Failed to load students",
-          );
+          const message = error.response?.data?.message || "Failed to load students";
+          setPageError(message);
+          notification.error(message);
         }
       })
       .finally(() => {
@@ -108,20 +129,16 @@ export default function StudentList() {
     return () => {
       active = false;
     };
-  }, [page, search, classId, gender, status, refresh]);
+  }, [page, search, classId, gender, status, sortField, sortOrder, refresh]);
 
   useEffect(() => {
     let active = true;
     const createdUrls = [];
     const studentsWithPhotos = students.filter((student) => student.photo);
-
     Promise.all(
       studentsWithPhotos.map(async (student) => {
         try {
-          const response = await API.get(
-            `/students/${student._id}/files/photo`,
-            { responseType: "blob" },
-          );
+          const response = await API.get(`/students/${student._id}/files/photo`, { responseType: "blob" });
           const url = URL.createObjectURL(response.data);
           createdUrls.push(url);
           return [student._id, url];
@@ -132,7 +149,6 @@ export default function StudentList() {
     ).then((entries) => {
       if (active) setPhotoUrls(Object.fromEntries(entries));
     });
-
     return () => {
       active = false;
       createdUrls.forEach((url) => URL.revokeObjectURL(url));
@@ -145,343 +161,231 @@ export default function StudentList() {
     setGender("");
     setStatus("");
     setPage(1);
+    setPageError("");
+    setLoading(true);
+    setRefresh((current) => current + 1);
   };
 
   const handleDelete = async (student) => {
-    if (
-      !window.confirm(
-        `Delete ${student.userId?.name || "this student"} and their student account?`,
-      )
-    ) {
-      return;
-    }
-
     try {
       await API.delete(`/students/${student._id}`);
-      toast.success("Student deleted");
+      notification.success("Student deleted");
+      setSummaryRefresh((current) => current + 1);
       if (students.length === 1 && page > 1) {
+        setLoading(true);
         setPage((current) => current - 1);
       } else {
         setLoading(true);
-        const response = await API.get("/students", {
-          params: {
-            page,
-            limit: 10,
-            search,
-            ...(classId && { classId }),
-            ...(gender && { gender }),
-            ...(status && { status }),
-          },
-        });
-        setStudents(response.data.data || []);
-        setTotal(response.data.total || 0);
-        setActiveCount(response.data.activeCount || 0);
-        setTotalPages(Math.max(1, response.data.totalPages || 1));
-        setLoading(false);
+        setRefresh((current) => current + 1);
       }
     } catch (error) {
       setLoading(false);
-      toast.error(error.response?.data?.message || "Failed to delete student");
+      notification.error(error.response?.data?.message || "Failed to delete student");
     }
   };
 
   const handleStatusChange = async (student) => {
-    const status = student.status === "inactive" ? "active" : "inactive";
+    const nextStatus = student.status === "inactive" ? "active" : "inactive";
     try {
-      await API.patch(`/students/${student._id}/status`, { status });
-      toast.success(`Student marked ${status}`);
+      await API.patch(`/students/${student._id}/status`, { status: nextStatus });
+      notification.success(`Student marked ${nextStatus}`);
       setLoading(true);
       setRefresh((current) => current + 1);
+      setSummaryRefresh((current) => current + 1);
     } catch (error) {
-      toast.error(
-        error.response?.data?.message || "Failed to update student status",
-      );
+      notification.error(error.response?.data?.message || "Failed to update student status");
     }
   };
 
+  const retryStudents = () => {
+    setPageError("");
+    setLoading(true);
+    setRefresh((current) => current + 1);
+  };
+
+  const retrySummary = () => {
+    setSummaryLoading(true);
+    setSummaryError("");
+    setSummaryRefresh((current) => current + 1);
+  };
+
+  const columns = [
+    {
+      field: "userId.name",
+      header: "Student",
+      sortable: false,
+      body: (student) => (
+        <PersonCell
+          name={student.userId?.name}
+          subtext={student.userId?.email}
+          image={photoUrls[student._id]}
+        />
+      ),
+      className: "min-w-60",
+      headerClassName: "min-w-60",
+    },
+    { field: "admissionNo", header: "Admission No.", body: (student) => student.admissionNo || "—" },
+    {
+      field: "classId.className",
+      header: "Class",
+      sortable: false,
+      body: (student) => student.classId ? `${student.classId.className} - ${student.classId.section}` : "—",
+    },
+    { field: "rollNumber", header: "Roll No.", body: (student) => student.rollNumber || "—" },
+    {
+      field: "fatherName",
+      header: "Parent / Contact",
+      sortable: false,
+      body: (student) => (
+        <PersonCell
+          name={student.fatherName || student.parentName || "—"}
+          subtext={student.contactNumber || ""}
+          className="gap-2"
+        />
+      ),
+      className: "min-w-56",
+      headerClassName: "min-w-56",
+    },
+    {
+      field: "status",
+      header: "Status",
+      body: (student) => <StatusBadge status={student.status || "active"} />,
+      className: "min-w-36",
+      headerClassName: "min-w-36",
+    },
+  ];
+
+  const rowActions = {
+    view: (student) => navigate(`/students/${student._id}`),
+    edit: (student) => navigate(`/students/${student._id}/edit`),
+    delete: handleDelete,
+    getLabel: (student) => student.userId?.name || "student",
+    moreActions: (student) => [{
+      label: student.status === "inactive" ? "Activate" : "Deactivate",
+      onSelect: () => handleStatusChange(student),
+    }],
+  };
+
+  const filterSlot = (
+    <>
+      <div className="w-full min-w-[150px] sm:w-[150px] sm:flex-none">
+        <Select
+          className="premium-filter-control"
+          name="class-filter"
+          aria-label="Filter by class"
+          value={classId}
+          onChange={(event) => { setClassId(event.target.value); setPage(1); setPageError(""); setLoading(true); }}
+        >
+          <option value="">All classes</option>
+          {classes.map((schoolClass) => <option key={schoolClass._id} value={schoolClass._id}>{schoolClass.className} - {schoolClass.section}</option>)}
+        </Select>
+      </div>
+      <div className="w-full min-w-[150px] sm:w-[150px] sm:flex-none">
+        <Select
+          className="premium-filter-control"
+          name="gender-filter"
+          aria-label="Filter by gender"
+          value={gender}
+          onChange={(event) => { setGender(event.target.value); setPage(1); setPageError(""); setLoading(true); }}
+        >
+          <option value="">All genders</option>
+          <option value="male">Male</option><option value="female">Female</option><option value="other">Other</option>
+        </Select>
+      </div>
+      <div className="w-full min-w-[150px] sm:w-[150px] sm:flex-none">
+        <Select
+          className="premium-filter-control"
+          name="status-filter"
+          aria-label="Filter by status"
+          value={status}
+          onChange={(event) => { setStatus(event.target.value); setPage(1); setPageError(""); setLoading(true); }}
+        >
+          <option value="">All statuses</option>
+          <option value="active">Active</option><option value="inactive">Inactive</option>
+        </Select>
+      </div>
+      <SecondaryButton className="premium-toolbar-control" onClick={resetFilters}>Reset</SecondaryButton>
+    </>
+  );
+
   return (
-    <section className="space-y-6">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 data-page-title className="text-2xl font-bold text-slate-900">Students</h1>
-          <nav className="mt-2 flex items-center gap-2 text-sm text-slate-500">
-            <Link to="/dashboard" className="hover:text-blue-600">Dashboard</Link>
-            <span>›</span>
-            <span className="text-blue-600">Students</span>
-          </nav>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => setImportOpen(true)}
-            className="inline-flex items-center gap-2 rounded-lg border border-blue-200 bg-white px-4 py-2.5 text-sm font-semibold text-blue-700 hover:bg-blue-50"
-          >
-            <FaFileImport /> Import
-          </button>
-          <button
-            type="button"
-            onClick={() => navigate("/students/add-student")}
-            className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-blue-700"
-          >
-            <FaPlus /> Add Student
-          </button>
-        </div>
-      </header>
+    <section className="min-h-full animate-fade-in space-y-6 p-4 sm:p-6 lg:p-8">
+      <PageHeader
+        title="Students"
+        subtitle="Manage student records, enrollment, and status."
+        breadcrumbs={[{ label: "Dashboard", to: "/dashboard" }, "Students"]}
+      />
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <div className="flex items-center gap-4 rounded-xl border border-slate-100 bg-white p-5 shadow-sm">
-          <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-blue-50 text-xl text-blue-600">
-            <FaUsers />
-          </span>
-          <div>
-            <p className="text-sm text-slate-500">Students matching filters</p>
-            <p className="mt-0.5 text-2xl font-bold text-slate-900">{total}</p>
+        <StatCard label="Total students" value={summary?.total ?? "—"} loading={summaryLoading} icon={<FaUsers />} />
+        <StatCard label="Active students" value={summary?.activeCount ?? "—"} loading={summaryLoading} icon={<FaUsers />} />
+        {summaryError && (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-danger/20 bg-danger/10 p-4 text-sm text-danger sm:col-span-2">
+            <span>{summaryError}</span>
+            <SecondaryButton onClick={retrySummary}>Retry totals</SecondaryButton>
           </div>
-        </div>
-        <div className="flex items-center gap-4 rounded-xl border border-slate-100 bg-white p-5 shadow-sm">
-          <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-50 text-xl text-emerald-600">
-            <FaUsers />
-          </span>
-          <div>
-            <p className="text-sm text-slate-500">Active students matching filters</p>
-            <p className="mt-0.5 text-2xl font-bold text-slate-900">{activeCount}</p>
-          </div>
-        </div>
+        )}
       </div>
 
-      <div className="space-y-4 rounded-xl border border-slate-100 bg-white p-4 shadow-sm">
-        <div className="flex flex-wrap items-center gap-3">
-          <label className="relative min-w-[220px] flex-1">
-            <FaSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input
-              type="search"
-              value={search}
-              onChange={(event) => {
-                setSearch(event.target.value);
-                setPage(1);
-              }}
-              placeholder="Search name, admission no, email, or roll..."
-              className="w-full rounded-lg border border-slate-200 py-2.5 pl-9 pr-3 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-            />
-          </label>
-          <label className="flex items-center gap-2 text-sm text-slate-500">
-            <FaFilter />
-            <span className="sr-only">Class</span>
-            <select
-              value={classId}
-              onChange={(event) => {
-                setClassId(event.target.value);
-                setPage(1);
-              }}
-              className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-700"
-            >
-              <option value="">All classes</option>
-              {classes.map((schoolClass) => (
-                <option key={schoolClass._id} value={schoolClass._id}>
-                  {schoolClass.className} - {schoolClass.section}
-                </option>
-              ))}
-            </select>
-          </label>
-          <select
-            aria-label="Filter by gender"
-            value={gender}
-            onChange={(event) => {
-              setGender(event.target.value);
-              setPage(1);
-            }}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-700"
-          >
-            <option value="">All genders</option>
-            <option value="male">Male</option>
-            <option value="female">Female</option>
-            <option value="other">Other</option>
-          </select>
-          <select
-            aria-label="Filter by status"
-            value={status}
-            onChange={(event) => {
-              setStatus(event.target.value);
-              setPage(1);
-            }}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-700"
-          >
-            <option value="">All statuses</option>
-            <option value="active">Active</option>
-            <option value="inactive">Inactive</option>
-          </select>
-          <button
-            type="button"
-            onClick={resetFilters}
-            className="rounded-lg border border-slate-200 px-3 py-2.5 text-sm font-medium text-slate-600 hover:bg-slate-50"
-          >
-            Reset
-          </button>
-        </div>
+      <PremiumDataTable
+        columns={columns}
+        data={students}
+        loading={loading}
+        error={pageError}
+        onRetry={retryStudents}
+        title="Student directory"
+        subtitle="Search and manage student records."
+        searchPlaceholder="Search students"
+        searchValue={search}
+        onSearchChange={(value) => {
+          setSearch(value);
+          setPage(1);
+          setPageError("");
+          setLoading(true);
+        }}
+        filters={filterSlot}
+        toolbarActions={(
+          <SecondaryButton className="premium-toolbar-control" onClick={() => setImportOpen(true)} icon={<FaFileImport aria-hidden="true" />}>
+            Import
+          </SecondaryButton>
+        )}
+        onAdd={() => navigate("/students/add-student")}
+        addLabel="Add Student"
+        rowActions={rowActions}
+        emptyTitle="No students found"
+        emptyMessage="Try changing your filters or add a new student."
+        rows={10}
+        rowsPerPageOptions={[10]}
+        totalRecords={total}
+        first={(page - 1) * 10}
+        lazy
+        sortField={sortField}
+        sortOrder={sortOrder === "asc" ? 1 : -1}
+        onSort={(event) => {
+          setSortField(event.sortField);
+          setSortOrder(event.sortOrder === 1 ? "asc" : "desc");
+          setPage(1);
+          setPageError("");
+          setLoading(true);
+        }}
+        onPage={(event) => {
+          const nextPage = Math.floor(event.first / event.rows) + 1;
+          if (nextPage !== page) {
+            setLoading(true);
+            setPage(nextPage);
+          }
+        }}
+        globalFilterFields={[
+          "userId.name",
+          "userId.email",
+          "admissionNo",
+          "classId.className",
+          "fatherName",
+          "parentName",
+          "contactNumber",
+        ]}
+      />
 
-        <div className="overflow-x-auto rounded-lg border border-slate-100">
-          <table className="w-full min-w-[920px] text-left text-sm">
-            <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-              <tr>
-                <th className="px-4 py-3">#</th>
-                <th className="px-4 py-3">Photo</th>
-                <th className="px-4 py-3">Student</th>
-                <th className="px-4 py-3">Admission No</th>
-                <th className="px-4 py-3">Class / Section</th>
-                <th className="px-4 py-3">Roll No</th>
-                <th className="px-4 py-3">Parent / Guardian</th>
-                <th className="px-4 py-3">Contact</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {loading ? (
-                <tr>
-                  <td colSpan={10} className="px-4 py-12 text-center text-slate-500">
-                    Loading students...
-                  </td>
-                </tr>
-              ) : students.length === 0 ? (
-                <tr>
-                  <td colSpan={10} className="px-4 py-12 text-center text-slate-500">
-                    No students found. Try changing your filters or add a student.
-                  </td>
-                </tr>
-              ) : (
-                students.map((student, index) => (
-                  <tr key={student._id} className="hover:bg-slate-50/70">
-                    <td className="px-4 py-3.5 text-slate-500">
-                      {(page - 1) * 10 + index + 1}
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <div className="flex h-10 w-10 items-center justify-center overflow-hidden rounded-full bg-slate-100 text-2xl text-slate-400">
-                        {photoUrls[student._id] ? (
-                          <img
-                            src={photoUrls[student._id]}
-                            alt={`${student.userId?.name || "Student"} profile`}
-                            className="h-full w-full object-cover"
-                          />
-                        ) : (
-                          <FaUserCircle aria-label="Default student photo" />
-                        )}
-                      </div>
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <p className="font-semibold text-slate-800">
-                        {student.userId?.name || "-"}
-                      </p>
-                      <p className="mt-0.5 text-xs text-slate-500">
-                        {student.userId?.email || "-"}
-                      </p>
-                    </td>
-                    <td className="px-4 py-3.5 text-slate-700">
-                      {student.admissionNo || "-"}
-                    </td>
-                    <td className="px-4 py-3.5 text-slate-700">
-                      {student.classId
-                        ? `${student.classId.className} - ${student.classId.section}`
-                        : "-"}
-                    </td>
-                    <td className="px-4 py-3.5 text-slate-700">
-                      {student.rollNumber || "-"}
-                    </td>
-                    <td className="px-4 py-3.5 text-slate-700">
-                      {student.fatherName || student.parentName || "-"}
-                    </td>
-                    <td className="px-4 py-3.5 text-slate-700">
-                      {student.contactNumber || "-"}
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <span
-                        className={`rounded-full px-2.5 py-1 text-xs font-semibold capitalize ${
-                          student.status === "inactive"
-                            ? "bg-slate-100 text-slate-600"
-                            : "bg-emerald-50 text-emerald-700"
-                        }`}
-                      >
-                        {student.status || "active"}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <div className="flex justify-end gap-2">
-                        <button
-                          type="button"
-                          onClick={() => navigate(`/students/${student._id}`)}
-                          aria-label={`View ${student.userId?.name || "student"} details`}
-                          title="View details"
-                          className="rounded-lg border border-slate-200 p-2 text-indigo-600 hover:bg-indigo-50"
-                        >
-                          <FaEye />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleStatusChange(student)}
-                          aria-label={`Mark ${student.userId?.name || "student"} ${student.status === "inactive" ? "active" : "inactive"}`}
-                          className={`rounded-lg border px-2.5 py-2 text-xs font-semibold ${
-                            student.status === "inactive"
-                              ? "border-emerald-200 text-emerald-700 hover:bg-emerald-50"
-                              : "border-amber-200 text-amber-700 hover:bg-amber-50"
-                          }`}
-                        >
-                          Mark {student.status === "inactive" ? "active" : "inactive"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => navigate(`/students/${student._id}/edit`)}
-                          aria-label={`Edit ${student.userId?.name || "student"}`}
-                          className="rounded-lg border border-slate-200 p-2 text-blue-600 hover:bg-blue-50"
-                        >
-                          <FaEdit />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDelete(student)}
-                          aria-label={`Delete ${student.userId?.name || "student"}`}
-                          className="rounded-lg border border-slate-200 p-2 text-rose-600 hover:bg-rose-50"
-                        >
-                          <FaTrash />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-
-        <footer className="flex flex-wrap items-center justify-between gap-3 text-sm text-slate-500">
-          <span>
-            Showing {total === 0 ? 0 : (page - 1) * 10 + 1}–{Math.min(page * 10, total)} of {total} students
-          </span>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              disabled={page <= 1}
-              onClick={() => {
-                setLoading(true);
-                setPage((current) => current - 1);
-              }}
-              className="rounded-lg border border-slate-200 px-3 py-2 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              Previous
-            </button>
-            <span className="px-2 py-2">Page {page} of {totalPages}</span>
-            <button
-              type="button"
-              disabled={page >= totalPages}
-              onClick={() => {
-                setLoading(true);
-                setPage((current) => current + 1);
-              }}
-              className="rounded-lg border border-slate-200 px-3 py-2 disabled:cursor-not-allowed disabled:opacity-40"
-            >
-              Next
-            </button>
-          </div>
-        </footer>
-      </div>
       {importOpen && (
         <DataImportModal
           title="Students"
@@ -492,6 +396,7 @@ export default function StudentList() {
           onComplete={() => {
             setLoading(true);
             setRefresh((current) => current + 1);
+            setSummaryRefresh((current) => current + 1);
           }}
           onClose={() => setImportOpen(false)}
         />

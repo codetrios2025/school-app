@@ -1,224 +1,214 @@
 import { useEffect, useState } from "react";
+import { FaBookOpen } from "react-icons/fa";
 import API from "../services/api";
-import DashboardLayout from "../layouts/DashboardLayout";
-import { FaEdit, FaTrash, FaPlus } from "react-icons/fa";
-import toast from "react-hot-toast";
+import { DateCell, PersonCell } from "../components/UI/tableTemplates";
+import PageHeader from "../components/UI/PageHeader";
+import PremiumDataTable from "../components/UI/PremiumDataTable";
+import SecondaryButton from "../components/UI/SecondaryButton";
+import StatCard from "../components/UI/StatCard";
+import { notification } from "../components/UI/notification";
 import SubjectModal from "../components/SubjectModal";
+
+const PAGE_SIZE = 6;
 
 export default function SubjectPage() {
   const [subjects, setSubjects] = useState([]);
-
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
   const [totalRecords, setTotalRecords] = useState(0);
-
   const [sortField, setSortField] = useState("createdAt");
   const [sortOrder, setSortOrder] = useState("desc");
-
   const [modalOpen, setModalOpen] = useState(false);
   const [editData, setEditData] = useState(null);
-
-  const fetchSubjects = async () => {
-    try {
-      const res = await API.get(
-        `/subjects?page=${page}&limit=6&search=${search}&sortField=${sortField}&sortOrder=${sortOrder}`,
-      );
-
-      setSubjects(res.data.data);
-      setTotalPages(res.data.totalPages);
-      setTotalRecords(res.data.total);
-    } catch {
-      toast.error("Failed to fetch subjects");
-    }
-  };
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [pageError, setPageError] = useState("");
+  const [refresh, setRefresh] = useState(0);
 
   useEffect(() => {
-    fetchSubjects();
-  }, [page, search, sortField, sortOrder]);
+    let active = true;
 
-  const handleSort = (field) => {
-    if (sortField === field) {
-      setSortOrder(sortOrder === "asc" ? "desc" : "asc");
-    } else {
-      setSortField(field);
-      setSortOrder("asc");
-    }
+    API.get(
+      `/subjects?page=${page}&limit=${PAGE_SIZE}&search=${search}&sortField=${sortField}&sortOrder=${sortOrder}`,
+    )
+      .then((response) => {
+        if (!active) return;
+        setSubjects(response.data.data || []);
+        setTotalRecords(response.data.total || 0);
+        setPageError("");
+      })
+      .catch((error) => {
+        if (!active) return;
+        const message = error.response?.data?.message || "Failed to fetch subjects";
+        setPageError(message);
+        notification.error(message, "Unable to load subjects");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [page, search, sortField, sortOrder, refresh]);
+
+  const openAddDialog = () => {
+    setEditData(null);
+    setModalOpen(true);
   };
 
   const handleSubmit = async (form) => {
+    setSaving(true);
     try {
       if (editData) {
         await API.put(`/subjects/${editData._id}`, form);
-        toast.success("Subject Updated Successfully");
+        notification.success("Subject updated successfully");
       } else {
         await API.post("/subjects", form);
-        toast.success("Subject Added Successfully");
+        notification.success("Subject added successfully");
       }
 
       setModalOpen(false);
       setEditData(null);
-      fetchSubjects();
-    } catch (err) {
-      toast.error(err.response?.data?.message || "Error");
+      setPageError("");
+      setLoading(true);
+      setRefresh((current) => current + 1);
+      return true;
+    } catch (error) {
+      notification.error(error.response?.data?.message || "Unable to save subject");
+      return false;
+    } finally {
+      setSaving(false);
     }
   };
 
-  const handleEdit = (item) => {
-    setEditData(item);
+  const handleEdit = (subject) => {
+    setEditData(subject);
     setModalOpen(true);
   };
 
-  const handleDelete = async (id) => {
-    if (!window.confirm("Delete this subject?")) return;
+  const handleDelete = async (subject) => {
+    try {
+      await API.delete(`/subjects/${subject._id}`);
+      notification.success("Subject deleted successfully");
+      setLoading(true);
+      setPageError("");
 
-    await API.delete(`/subjects/${id}`);
-    toast.success("Deleted");
-    fetchSubjects();
+      if (subjects.length === 1 && page > 1) {
+        setPage((current) => current - 1);
+      } else {
+        setRefresh((current) => current + 1);
+      }
+    } catch (error) {
+      notification.error(error.response?.data?.message || "Unable to delete subject");
+    }
   };
 
+  const retrySubjects = () => {
+    setPageError("");
+    setLoading(true);
+    setRefresh((current) => current + 1);
+  };
+
+  const columns = [
+    {
+      field: "name",
+      header: "Subject",
+      body: (subject) => <PersonCell name={subject.name} />,
+      style: { minWidth: "16rem" },
+    },
+    {
+      field: "createdAt",
+      header: "Created",
+      body: (subject) => <DateCell value={subject.createdAt} />,
+      style: { minWidth: "10rem" },
+    },
+  ];
+
   return (
-    <>
-      {/* HEADER */}
-      <div className="flex justify-between items-center mb-6">
-        <div>
-          <h1 data-page-title className="text-2xl font-bold">Subjects</h1>
-          <p className="text-gray-500 text-sm">Dashboard › Subjects</p>
-        </div>
+    <section className="min-h-full space-y-6 p-4 sm:p-6 lg:p-8">
+      <PageHeader
+        title="Subjects"
+        subtitle="Manage the subject directory for your school."
+        breadcrumbs={[{ label: "Dashboard", to: "/dashboard" }, "Subjects"]}
+      />
 
-        <button
-          onClick={() => {
-            setEditData(null);
-            setModalOpen(true);
-          }}
-          className="bg-indigo-600 text-white px-5 py-2 rounded flex items-center gap-2"
-        >
-          <FaPlus /> Add Subject
-        </button>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <StatCard label="Total subjects" value={totalRecords} icon={<FaBookOpen />} />
+        <StatCard label="Subjects on this page" value={subjects.length} icon={<FaBookOpen />} />
       </div>
 
-      {/* SEARCH */}
-      <div className="bg-white p-4 rounded shadow mb-6">
-        <input
-          placeholder="Search subject..."
-          className="border px-4 py-2 rounded w-80"
-          value={search}
-          onChange={(e) => {
-            setPage(1);
-            setSearch(e.target.value);
-          }}
-        />
-      </div>
-
-      {/* TABLE */}
-      <div className="bg-white rounded shadow overflow-hidden">
-        <table className="w-full text-sm">
-          {/* HEADER */}
-          <thead className="bg-gray-100 text-gray-600">
-            <tr>
-              <th className="px-6 py-3 text-left">#</th>
-
-              <th
-                onClick={() => handleSort("name")}
-                className="px-6 py-3 text-left cursor-pointer select-none"
-              >
-                Name {sortField === "name" && (sortOrder === "asc" ? "↑" : "↓")}
-              </th>
-
-              <th
-                onClick={() => handleSort("createdAt")}
-                className="px-6 py-3 text-left cursor-pointer select-none"
-              >
-                Created{" "}
-                {sortField === "createdAt" && (sortOrder === "asc" ? "↑" : "↓")}
-              </th>
-
-              <th className="px-6 py-3 text-center">Actions</th>
-            </tr>
-          </thead>
-
-          {/* BODY */}
-          <tbody>
-            {subjects.map((s, index) => (
-              <tr key={s._id} className="border-b hover:bg-gray-50 transition">
-                <td className="px-6 py-3">{(page - 1) * 6 + index + 1}</td>
-
-                <td className="px-6 py-3 font-medium">{s.name}</td>
-
-                <td className="px-6 py-3 text-gray-500">
-                  {new Date(s.createdAt).toLocaleDateString()}
-                </td>
-
-                {/* ACTIONS */}
-                <td className="px-6 py-3">
-                  <div className="flex justify-center gap-2">
-                    <button
-                      onClick={() => handleEdit(s)}
-                      className="p-2 rounded border text-blue-600 hover:bg-blue-50 transition"
-                    >
-                      <FaEdit size={14} />
-                    </button>
-
-                    <button
-                      onClick={() => handleDelete(s._id)}
-                      className="p-2 rounded border text-red-600 hover:bg-red-50 transition"
-                    >
-                      <FaTrash size={14} />
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-
-        {/* PAGINATION */}
-        <div className="flex justify-between items-center p-4">
-          <span className="text-gray-500 text-sm">
-            Showing {(page - 1) * 6 + 1} to {(page - 1) * 6 + subjects.length}{" "}
-            of {totalRecords}
-          </span>
-
-          <div className="flex items-center gap-2">
-            <button
-              disabled={page === 1}
-              onClick={() => setPage(page - 1)}
-              className="px-3 py-1 border rounded hover:bg-gray-100 disabled:opacity-50"
-            >
-              Previous
-            </button>
-
-            {[...Array(totalPages)].map((_, i) => (
-              <button
-                key={i}
-                onClick={() => setPage(i + 1)}
-                className={`px-3 py-1 rounded ${
-                  page === i + 1
-                    ? "bg-indigo-600 text-white"
-                    : "border hover:bg-gray-100"
-                }`}
-              >
-                {i + 1}
-              </button>
-            ))}
-
-            <button
-              disabled={page === totalPages}
-              onClick={() => setPage(page + 1)}
-              className="px-3 py-1 border rounded hover:bg-gray-100 disabled:opacity-50"
-            >
-              Next
-            </button>
-          </div>
-        </div>
-      </div>
+      <PremiumDataTable
+        columns={columns}
+        data={subjects}
+        loading={loading}
+        error={pageError}
+        onRetry={retrySubjects}
+        title="Subject directory"
+        subtitle="Search and manage school subjects."
+        searchPlaceholder="Search subjects..."
+        searchValue={search}
+        onSearchChange={(value) => {
+          setSearch(value);
+          setPage(1);
+          setPageError("");
+          setLoading(true);
+        }}
+        filters={(
+          <SecondaryButton
+            disabled={!search}
+            onClick={() => {
+              setSearch("");
+              setPage(1);
+              setPageError("");
+              setLoading(true);
+            }}
+          >
+            Reset
+          </SecondaryButton>
+        )}
+        onAdd={openAddDialog}
+        addLabel="Add Subject"
+        rowActions={{
+          edit: handleEdit,
+          delete: handleDelete,
+          getLabel: (subject) => subject.name || "subject",
+        }}
+        emptyTitle="No subjects found"
+        emptyMessage="Add a subject to start building your school’s academic directory."
+        rows={PAGE_SIZE}
+        rowsPerPageOptions={[PAGE_SIZE]}
+        totalRecords={totalRecords}
+        first={(page - 1) * PAGE_SIZE}
+        lazy
+        sortField={sortField}
+        sortOrder={sortOrder === "asc" ? 1 : -1}
+        onSort={(event) => {
+          setSortField(event.sortField);
+          setSortOrder(event.sortOrder === 1 ? "asc" : "desc");
+          setPage(1);
+          setPageError("");
+          setLoading(true);
+        }}
+        onPage={(event) => {
+          const nextPage = Math.floor(event.first / event.rows) + 1;
+          if (nextPage !== page) {
+            setPage(nextPage);
+            setPageError("");
+            setLoading(true);
+          }
+        }}
+        globalFilterFields={["name"]}
+      />
 
       <SubjectModal
-        isOpen={modalOpen}
-        onClose={() => setModalOpen(false)}
+        key={`${modalOpen ? "open" : "closed"}-${editData?._id || "new"}`}
+        visible={modalOpen}
+        onHide={() => setModalOpen(false)}
         onSubmit={handleSubmit}
         editData={editData}
+        saving={saving}
       />
-    </>
+    </section>
   );
 }

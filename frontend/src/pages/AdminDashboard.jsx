@@ -4,7 +4,6 @@ import { Link } from "react-router-dom";
 import {
   FaArrowRight,
   FaBell,
-  FaBookOpen,
   FaCalendarCheck,
   FaChalkboard,
   FaClipboardList,
@@ -12,11 +11,15 @@ import {
   FaUserGraduate,
   FaUsers,
 } from "react-icons/fa";
-import toast from "react-hot-toast";
 import API from "../services/api";
-
-const cardClass =
-  "rounded-2xl border border-slate-200/80 bg-white shadow-sm shadow-slate-900/[0.03]";
+import { notification } from "../components/UI/notification";
+import Card from "../components/ui/Card";
+import Button from "../components/ui/Button";
+import Badge from "../components/ui/Badge";
+import EmptyState from "../components/ui/EmptyState";
+import { Skeleton } from "../components/ui/Skeleton";
+import PageHeader from "../components/UI/PageHeader";
+import StatCard from "../components/UI/StatCard";
 
 const dateLabel = new Intl.DateTimeFormat(undefined, {
   weekday: "long",
@@ -36,37 +39,6 @@ const formatMoney = (amount, currency) => {
     return `${currency} ${(amount || 0).toLocaleString()}`;
   }
 };
-
-const shortcuts = [
-  {
-    label: "Add student",
-    description: "Create a student profile",
-    to: "/students/add-student",
-    icon: <FaUserGraduate />,
-    color: "bg-indigo-50 text-indigo-600",
-  },
-  {
-    label: "Add teacher",
-    description: "Manage school staff",
-    to: "/teachers",
-    icon: <FaUsers />,
-    color: "bg-sky-50 text-sky-600",
-  },
-  {
-    label: "Manage classes",
-    description: "View classes and sections",
-    to: "/classes",
-    icon: <FaChalkboard />,
-    color: "bg-violet-50 text-violet-600",
-  },
-  {
-    label: "Fee management",
-    description: "Review fee records",
-    to: "/fees",
-    icon: <FaMoneyBillWave />,
-    color: "bg-emerald-50 text-emerald-600",
-  },
-];
 
 export default function AdminDashboard() {
   const user = useSelector((state) => state.auth.user);
@@ -90,382 +62,204 @@ export default function AdminDashboard() {
           requestError.response?.data?.message ||
           "Unable to load the school dashboard. Please try again.";
         setError(message);
-        toast.error(message);
+        notification.error(message);
       })
       .finally(() => {
         if (active) setLoading(false);
       });
-
     return () => {
       active = false;
     };
   }, [retryKey]);
 
+  const retry = () => {
+    setLoading(true);
+    setError("");
+    setRetryKey((current) => current + 1);
+  };
+
   const summary = data?.summary;
   const stats = [
-    {
-      label: "Active students",
-      value: summary?.students,
-      icon: <FaUserGraduate />,
-      color: "bg-indigo-50 text-indigo-600",
-      note: "Enrolled students",
-    },
-    {
-      label: "Active teachers",
-      value: summary?.teachers,
-      icon: <FaUsers />,
-      color: "bg-sky-50 text-sky-600",
-      note: "Teaching staff",
-    },
-    {
-      label: "Classes",
-      value: summary?.classes,
-      icon: <FaChalkboard />,
-      color: "bg-violet-50 text-violet-600",
-      note: "Classes and sections",
-    },
-    {
-      label: "Attendance sessions",
-      value: summary?.attendanceSessionsToday,
-      icon: <FaCalendarCheck />,
-      color: "bg-emerald-50 text-emerald-600",
-      note: "Recorded today",
-    },
+    { label: "Active students", value: summary?.students, note: "Enrolled students", icon: <FaUserGraduate /> },
+    { label: "Active teachers", value: summary?.teachers, note: "Teaching staff", icon: <FaUsers /> },
+    { label: "Classes", value: summary?.classes, note: "Classes and sections", icon: <FaChalkboard /> },
+    { label: "Attendance sessions", value: summary?.attendanceSessionsToday, note: "Recorded today", icon: <FaCalendarCheck /> },
   ];
 
+  const present = summary?.presentToday || 0;
+  const absent = summary?.absentToday || 0;
+  const attendanceTotal = present + absent;
+  const presentPercentage = attendanceTotal ? Math.round((present / attendanceTotal) * 100) : 0;
+  const absentPercentage = attendanceTotal ? Math.round((absent / attendanceTotal) * 100) : 0;
+
   return (
-    <section className="min-h-full space-y-6 bg-slate-50 p-4 sm:p-6 lg:p-8">
-      <header className="relative overflow-hidden rounded-2xl bg-gradient-to-br from-slate-950 via-indigo-950 to-indigo-800 p-6 text-white shadow-lg shadow-indigo-950/10 sm:p-8">
-        <div className="pointer-events-none absolute -right-10 -top-20 h-64 w-64 rounded-full border-[36px] border-white/[0.06]" />
-        <div className="pointer-events-none absolute -bottom-28 right-40 h-64 w-64 rounded-full bg-blue-400/10 blur-2xl" />
-        <div className="relative flex flex-wrap items-end justify-between gap-6">
-          <div>
-            <p className="text-sm font-semibold tracking-wide text-indigo-200">
-              SCHOOL OVERVIEW
-            </p>
-            <h2 className="mt-2 text-3xl font-bold tracking-tight sm:text-4xl">
-              Welcome, {user?.name || "Administrator"}
-            </h2>
-            <p className="mt-2 text-sm text-indigo-100 sm:text-base">
-              {data?.schoolName ? `${data.schoolName} · ` : ""}
-              {dateLabel}
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-3">
-            <Link
-              to="/notification"
-              className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-3 text-sm font-bold text-indigo-800 shadow-sm transition hover:bg-indigo-50"
-            >
-              <FaBell />
-              Send announcement
-              <FaArrowRight className="text-xs" />
-            </Link>
-            <Link
-              to="/attendance-history"
-              className="inline-flex items-center gap-2 rounded-xl border border-white/25 bg-white/10 px-4 py-3 text-sm font-semibold text-white transition hover:bg-white/15"
-            >
-              <FaClipboardList />
-              Attendance reports
-            </Link>
-          </div>
-        </div>
-      </header>
+    <section className="min-h-full animate-fade-in space-y-6 p-4 sm:p-6 lg:p-8">
+      <PageHeader
+        title="Dashboard"
+        subtitle={`Welcome, ${user?.name || "Administrator"} · ${data?.schoolName ? `${data.schoolName} · ` : ""}${dateLabel}`}
+        breadcrumbs={["School Management", "Dashboard"]}
+        actions={<div className="flex flex-wrap gap-2">
+          <Link to="/attendance-history"><Button variant="outline"><FaClipboardList /> Reports</Button></Link>
+          <Link to="/notification"><Button><FaBell /> Send announcement</Button></Link>
+        </div>}
+      />
 
       {error && !data ? (
-        <section className={`${cardClass} p-6`}>
-          <h2 className="font-bold text-slate-900">
-            Dashboard data is unavailable
-          </h2>
-          <p className="mt-1 text-sm text-slate-500">{error}</p>
-          <button
-            type="button"
-            onClick={() => {
-              setLoading(true);
-              setError("");
-              setRetryKey((current) => current + 1);
-            }}
-            className="mt-4 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700"
-          >
-            Try again
-          </button>
-        </section>
+        <Card className="p-4 sm:p-6">
+          <EmptyState
+            title="Dashboard data is unavailable"
+            description={error}
+            action={<Button onClick={retry}>Try again</Button>}
+          />
+        </Card>
       ) : (
         <>
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
             {stats.map((stat) => (
-              <article
+              <StatCard
                 key={stat.label}
-                className={`${cardClass} flex items-center gap-4 p-5`}
-              >
-                <span
-                  className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-xl text-lg ${stat.color}`}
-                >
-                  {stat.icon}
-                </span>
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium text-slate-500">
-                    {stat.label}
-                  </p>
-                  {loading ? (
-                    <div className="mt-2 h-7 w-16 animate-pulse rounded bg-slate-100" />
-                  ) : (
-                    <p className="mt-1 text-2xl font-bold text-slate-900">
-                      {(stat.value ?? 0).toLocaleString()}
-                    </p>
-                  )}
-                  <p className="mt-1 text-xs text-slate-400">{stat.note}</p>
-                </div>
-              </article>
+                label={stat.label}
+                value={(stat.value ?? 0).toLocaleString()}
+                detail={stat.note}
+                icon={stat.icon}
+                loading={loading}
+              />
             ))}
           </div>
 
-          <div className="grid gap-6 xl:grid-cols-[1.4fr_1fr]">
-            <section className={`${cardClass} overflow-hidden`}>
-              <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4 sm:px-6">
+          <div className="mt-6 grid gap-6 xl:grid-cols-[1.35fr_1fr]">
+            <Card className="overflow-hidden">
+              <header className="flex items-center justify-between border-b border-[var(--color-border)] px-4 py-4 sm:px-6">
                 <div>
-                  <h2 className="font-bold text-slate-900">
-                    Attendance overview
-                  </h2>
-                  <p className="mt-1 text-sm text-slate-500">
-                    Student attendance recorded today
-                  </p>
+                  <h2 className="text-section-title font-semibold text-[var(--color-text)]">Attendance overview</h2>
+                  <p className="mt-2 text-sm text-muted">Student attendance recorded today</p>
                 </div>
-                <Link
-                  to="/attendance-history"
-                  className="text-sm font-semibold text-indigo-700 hover:text-indigo-900"
-                >
-                  View reports
-                </Link>
+                <Link to="/attendance-history" className="text-sm font-semibold text-primary-700">View reports</Link>
               </header>
-              <div className="grid gap-6 p-5 sm:grid-cols-2 sm:p-6">
-                <div className="rounded-xl bg-slate-50 p-5">
-                  <p className="text-sm font-medium text-slate-500">
-                    Attendance sessions
-                  </p>
-                  <p className="mt-2 text-3xl font-bold text-slate-900">
-                    {loading
-                      ? "—"
-                      : (summary?.attendanceSessionsToday ?? 0).toLocaleString()}
-                  </p>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Class registers submitted today
-                  </p>
-                </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="rounded-xl border border-emerald-100 bg-emerald-50/70 p-4">
-                    <p className="text-sm font-medium text-emerald-700">
-                      Present
-                    </p>
-                    <p className="mt-2 text-2xl font-bold text-emerald-800">
-                      {loading ? "—" : (summary?.presentToday ?? 0).toLocaleString()}
-                    </p>
-                  </div>
-                  <div className="rounded-xl border border-rose-100 bg-rose-50/70 p-4">
-                    <p className="text-sm font-medium text-rose-700">Absent</p>
-                    <p className="mt-2 text-2xl font-bold text-rose-800">
-                      {loading ? "—" : (summary?.absentToday ?? 0).toLocaleString()}
-                    </p>
-                  </div>
-                  <Link
-                    to="/attendance"
-                    className="col-span-2 inline-flex items-center justify-center gap-2 rounded-lg border border-indigo-200 px-3 py-2.5 text-sm font-semibold text-indigo-700 transition hover:bg-indigo-50"
-                  >
-                    Open attendance
-                    <FaArrowRight className="text-xs" />
-                  </Link>
-                </div>
-              </div>
-              <div className="border-t border-slate-100 px-5 py-4 sm:px-6">
-                <div className="mb-3 flex items-center justify-between gap-3">
-                  <h3 className="text-sm font-bold text-slate-800">
-                    Recent attendance
-                  </h3>
-                  <span className="text-xs text-slate-400">
-                    Latest class registers
-                  </span>
-                </div>
-                {loading ? (
-                  <div className="h-16 animate-pulse rounded-lg bg-slate-100" />
-                ) : data?.recentAttendance?.length ? (
-                  <div className="divide-y divide-slate-100">
-                    {data.recentAttendance.map((record) => (
-                      <article
-                        key={record._id}
-                        className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
-                      >
-                        <div>
-                          <p className="text-sm font-semibold text-slate-800">
-                            {record.className}
-                          </p>
-                          <p className="mt-1 text-xs text-slate-500">
-                            {record.subject} ·{" "}
-                            {new Date(`${record.date}T00:00:00`).toLocaleDateString()}
-                          </p>
+              <div className="p-4 sm:p-6">
+                {loading ? <Skeleton className="h-32 w-full" /> : (
+                  <>
+                    <div className="grid gap-4 sm:grid-cols-[1fr_180px]">
+                      <div className="rounded-xl bg-[var(--color-app-bg)] p-4 sm:p-6">
+                        <p className="text-sm text-muted">Present today</p>
+                        <p className="premium-heading mt-2 text-stat-number font-semibold tabular-nums text-[var(--color-text)]">{present}</p>
+                        <progress className="premium-progress mt-4" max="100" value={presentPercentage} aria-label="Present attendance percentage" />
+                        <div className="mt-2 flex justify-between text-xs text-muted">
+                          <span>{presentPercentage}% present</span>
+                          <span>{absentPercentage}% absent</span>
                         </div>
-                        <div className="flex gap-2 text-xs font-semibold">
-                          <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-emerald-700">
-                            {record.present} present
-                          </span>
-                          <span className="rounded-full bg-rose-50 px-2.5 py-1 text-rose-700">
-                            {record.absent} absent
-                          </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-1">
+                        <div className="rounded-xl border border-success/20 bg-success/10 p-4">
+                          <p className="text-xs font-semibold text-success">Present</p>
+                          <p className="mt-2 text-xl font-bold tabular-nums text-success">{present}</p>
                         </div>
-                      </article>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="py-4 text-sm text-slate-500">
-                    No attendance records have been submitted yet.
-                  </p>
+                        <div className="rounded-xl border border-danger/20 bg-danger/10 p-4">
+                          <p className="text-xs font-semibold text-danger">Absent</p>
+                          <p className="mt-2 text-xl font-bold tabular-nums text-danger">{absent}</p>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="mt-6 border-t border-[var(--color-border)] pt-6">
+                      <div className="mb-3 flex items-center justify-between">
+                        <h3 className="text-section-title font-semibold text-[var(--color-text)]">Recent attendance</h3>
+                        <span className="text-xs text-muted">Latest registers</span>
+                      </div>
+                      {data?.recentAttendance?.length ? (
+                        <div className="divide-y divide-[var(--color-border)]">
+                          {data.recentAttendance.map((record) => (
+                            <div key={record._id} className="flex items-center justify-between gap-3 py-3 first:pt-0">
+                              <div>
+                                <p className="text-sm font-semibold text-[var(--color-text)]">{record.className}</p>
+                                <p className="mt-2 text-xs text-muted">{record.subject} · {new Date(`${record.date}T00:00:00`).toLocaleDateString()}</p>
+                              </div>
+                              <div className="flex gap-2">
+                                <Badge variant="success">{record.present} present</Badge>
+                                <Badge variant="danger">{record.absent} absent</Badge>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : <EmptyState title="No recent attendance" description="No class registers have been submitted today." />}
+                    </div>
+                  </>
                 )}
               </div>
-            </section>
+            </Card>
 
-            <section className={`${cardClass} overflow-hidden`}>
-              <header className="flex items-center justify-between border-b border-slate-100 px-5 py-4 sm:px-6">
+            <Card className="overflow-hidden">
+              <header className="flex items-center justify-between border-b border-[var(--color-border)] px-4 py-4 sm:px-6">
                 <div>
-                  <h2 className="font-bold text-slate-900">Fee summary</h2>
-                  <p className="mt-1 text-sm text-slate-500">
-                    School-wide fee collection and balances
-                  </p>
+                  <h2 className="text-section-title font-semibold text-[var(--color-text)]">Fee summary</h2>
+                  <p className="mt-2 text-sm text-muted">Collection and outstanding balances</p>
                 </div>
-                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-600">
-                  <FaMoneyBillWave />
-                </span>
+                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-success/10 text-success"><FaMoneyBillWave /></span>
               </header>
               {loading ? (
-                <div className="space-y-3 p-5">
-                  <div className="h-16 animate-pulse rounded-lg bg-slate-100" />
-                  <div className="h-16 animate-pulse rounded-lg bg-slate-100" />
-                </div>
+                <div className="space-y-3 p-4 sm:p-6"><Skeleton className="h-20 w-full" /><Skeleton className="h-20 w-full" /></div>
               ) : data?.feeTotals?.length ? (
-                <div className="divide-y divide-slate-100">
-                  {data.feeTotals.map((fee) => (
-                    <article
-                      key={fee.currency}
-                      className="grid grid-cols-2 gap-3 px-5 py-4 sm:px-6"
-                    >
-                      <div>
-                        <p className="text-xs font-medium uppercase tracking-wide text-slate-400">
-                          Collected · {fee.currency}
-                        </p>
-                        <p className="mt-1 font-bold text-emerald-700">
-                          {formatMoney(fee.collected, fee.currency)}
-                        </p>
+                <div className="p-4 sm:p-6">
+                  {data.feeTotals.map((fee) => {
+                    const billed = fee.billed || 0;
+                    const collected = fee.collected || 0;
+                    const percentage = billed ? Math.min(100, Math.round((collected / billed) * 100)) : 0;
+                    return (
+                      <div key={fee.currency} className="mb-4 last:mb-0">
+                        <div className="flex items-end justify-between gap-3">
+                          <div><p className="text-xs font-semibold uppercase text-muted">{fee.currency}</p><p className="mt-2 text-lg font-bold tabular-nums text-[var(--color-text)]">{formatMoney(collected, fee.currency)}</p></div>
+                          <p className="text-xs font-semibold tabular-nums text-right text-warning">{formatMoney(fee.outstanding, fee.currency)} due</p>
+                        </div>
+                        <progress className="premium-progress mt-3 premium-progress--success" max="100" value={percentage} aria-label={`${fee.currency} fees collected`} />
+                        <p className="mt-2 text-xs text-muted">{percentage}% collected</p>
                       </div>
-                      <div>
-                        <p className="text-xs font-medium uppercase tracking-wide text-slate-400">
-                          Outstanding
-                        </p>
-                        <p className="mt-1 font-bold text-amber-700">
-                          {formatMoney(fee.outstanding, fee.currency)}
-                        </p>
-                      </div>
-                    </article>
-                  ))}
+                    );
+                  })}
                 </div>
-              ) : (
-                <p className="px-5 py-8 text-sm text-slate-500 sm:px-6">
-                  No fee records have been added yet.
-                </p>
-              )}
-              <Link
-                to="/fees"
-                className="flex items-center justify-between border-t border-slate-100 px-5 py-4 text-sm font-semibold text-indigo-700 hover:bg-slate-50 sm:px-6"
-              >
-                Open fee management
-                <FaArrowRight className="text-xs" />
+              ) : <EmptyState title="No fee records" description="Fee totals will appear after records are created." />}
+              <Link to="/fees" className="flex items-center justify-between border-t border-[var(--color-border)] px-4 py-4 text-sm font-semibold text-primary-700 sm:px-6">
+                Open fee management <FaArrowRight className="text-xs" />
               </Link>
-            </section>
+            </Card>
           </div>
 
-          <div className="grid gap-6 xl:grid-cols-[1.4fr_1fr]">
-            <section className={`${cardClass} overflow-hidden`}>
-              <header className="flex items-center justify-between border-b border-slate-100 px-5 py-4 sm:px-6">
-                <div>
-                  <h2 className="font-bold text-slate-900">Quick actions</h2>
-                  <p className="mt-1 text-sm text-slate-500">
-                    Common school administration tasks
-                  </p>
-                </div>
-                <FaBookOpen className="text-indigo-500" />
-              </header>
-              <div className="grid gap-3 p-5 sm:grid-cols-2 sm:p-6">
-                {shortcuts.map((shortcut) => (
-                  <Link
-                    key={shortcut.label}
-                    to={shortcut.to}
-                    className="group flex items-center gap-3 rounded-xl border border-slate-200 p-4 transition hover:border-indigo-200 hover:bg-indigo-50/40"
-                  >
-                    <span
-                      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${shortcut.color}`}
-                    >
-                      {shortcut.icon}
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-sm font-semibold text-slate-800">
-                        {shortcut.label}
-                      </span>
-                      <span className="mt-1 block text-xs text-slate-500">
-                        {shortcut.description}
-                      </span>
-                    </span>
-                    <FaArrowRight className="text-xs text-slate-300 transition group-hover:text-indigo-600" />
+          <div className="mt-6 grid gap-6 xl:grid-cols-[1.35fr_1fr]">
+            <Card className="p-4 sm:p-6">
+              <div className="mb-4">
+              <h2 className="text-section-title font-semibold text-[var(--color-text)]">Quick actions</h2>
+              <p className="mt-2 text-sm text-muted">Common school administration tasks</p>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {[
+                  { label: "Add student", to: "/students/add-student", icon: <FaUserGraduate />, tone: "bg-[var(--color-accent-soft)] text-[var(--color-primary)]" },
+                  { label: "Manage teachers", to: "/teachers", icon: <FaUsers />, tone: "bg-[var(--color-accent-soft)] text-[var(--color-primary)]" },
+                  { label: "Manage classes", to: "/classes", icon: <FaChalkboard />, tone: "bg-[var(--color-accent-soft)] text-[var(--color-primary)]" },
+                  { label: "Fee management", to: "/fees", icon: <FaMoneyBillWave />, tone: "bg-[var(--color-accent-soft)] text-[var(--color-primary)]" },
+                ].map((action) => (
+                  <Link key={action.label} to={action.to} className="group flex items-center gap-3 rounded-xl border border-[var(--color-border)] p-4 transition hover:border-primary-200 hover:bg-primary-50/30">
+                    <span className={`flex h-10 w-10 items-center justify-center rounded-xl ${action.tone}`}>{action.icon}</span>
+                    <span className="flex-1 text-sm font-semibold text-[var(--color-text)]">{action.label}</span>
+                    <FaArrowRight className="text-xs text-muted transition group-hover:text-primary-600" />
                   </Link>
                 ))}
               </div>
-            </section>
+            </Card>
 
-            <section className={`${cardClass} overflow-hidden`}>
-              <header className="flex items-center justify-between border-b border-slate-100 px-5 py-4 sm:px-6">
-                <div>
-                  <h2 className="font-bold text-slate-900">Recent updates</h2>
-                  <p className="mt-1 text-sm text-slate-500">
-                    Latest school announcements
-                  </p>
-                </div>
-                <Link
-                  to="/notification-history"
-                  className="text-sm font-semibold text-indigo-700 hover:text-indigo-900"
-                >
-                  View all
-                </Link>
+            <Card className="overflow-hidden">
+              <header className="flex items-center justify-between border-b border-[var(--color-border)] px-4 py-4 sm:px-6">
+                <div><h2 className="text-section-title font-semibold text-[var(--color-text)]">Recent updates</h2><p className="mt-2 text-sm text-muted">Latest announcements</p></div>
+                <Link to="/notification-history" className="text-sm font-semibold text-primary-700">View all</Link>
               </header>
-              {loading ? (
-                <div className="space-y-3 p-5">
-                  <div className="h-16 animate-pulse rounded-lg bg-slate-100" />
-                  <div className="h-16 animate-pulse rounded-lg bg-slate-100" />
-                </div>
-              ) : data?.notifications?.length ? (
-                <div className="divide-y divide-slate-100">
+              {loading ? <div className="space-y-3 p-4 sm:p-6"><Skeleton className="h-14 w-full" /><Skeleton className="h-14 w-full" /></div> : data?.notifications?.length ? (
+                <div className="divide-y divide-[var(--color-border)]">
                   {data.notifications.map((notification) => (
-                    <article key={notification._id} className="px-5 py-4 sm:px-6">
-                      <div className="flex items-start gap-3">
-                        <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600">
-                          <FaBell className="text-sm" />
-                        </span>
-                        <div className="min-w-0">
-                          <p className="font-semibold text-slate-800">
-                            {notification.title}
-                          </p>
-                          <p className="mt-1 line-clamp-2 text-sm leading-5 text-slate-500">
-                            {notification.message}
-                          </p>
-                          <p className="mt-2 text-xs text-slate-400">
-                            {notification.sender} ·{" "}
-                            {new Date(notification.createdAt).toLocaleDateString()}
-                          </p>
-                        </div>
-                      </div>
+                    <article key={notification._id} className="flex gap-3 px-4 py-4 sm:px-6">
+                      <span className="mt-2 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary-50 text-primary-600"><FaBell /></span>
+                      <div className="min-w-0"><p className="truncate text-sm font-semibold text-[var(--color-text)]">{notification.title}</p><p className="mt-2 line-clamp-2 text-xs leading-5 text-muted">{notification.message}</p><p className="mt-2 text-muted-copy text-muted">{notification.sender} · {new Date(notification.createdAt).toLocaleDateString()}</p></div>
                     </article>
                   ))}
                 </div>
-              ) : (
-                <p className="px-5 py-8 text-sm text-slate-500 sm:px-6">
-                  No school announcements have been sent yet.
-                </p>
-              )}
-            </section>
+              ) : <EmptyState title="No recent updates" description="No school announcements have been sent yet." />}
+            </Card>
           </div>
         </>
       )}

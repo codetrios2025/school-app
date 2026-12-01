@@ -1,22 +1,19 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
-import {
-  FaChalkboardTeacher,
-  FaEdit,
-  FaEnvelope,
-  FaEye,
-  FaFileImport,
-  FaPlus,
-  FaSearch,
-  FaToggleOff,
-  FaToggleOn,
-  FaTrash,
-  FaUserCircle,
-} from "react-icons/fa";
-import toast from "react-hot-toast";
+import { useNavigate } from "react-router-dom";
+import { FaChalkboardTeacher, FaFileImport } from "react-icons/fa";
 import API from "../../services/api";
 import TeacherFormModal from "../../components/TeacherFormModal";
 import DataImportModal from "../../components/DataImportModal";
+import ConfirmPopup from "../../components/UI/ConfirmPopup";
+import PageHeader from "../../components/UI/PageHeader";
+import PremiumDataTable from "../../components/UI/PremiumDataTable";
+import SecondaryButton from "../../components/UI/SecondaryButton";
+import Select from "../../components/UI/Select";
+import StatCard from "../../components/UI/StatCard";
+import { notification } from "../../components/UI/notification";
+import { DateCell, PersonCell, StatusBadge } from "../../components/UI/tableTemplates";
+
+const PAGE_SIZE = 10;
 
 const teacherImportColumns = [
   "teacherProfile.employeeId", "name", "email", "teacherProfile.phone",
@@ -27,9 +24,7 @@ const teacherImportColumns = [
   "teacherProfile.address", "teacherProfile.emergencyContactName",
   "teacherProfile.emergencyContactPhone", "status",
 ];
-const teacherImportRequiredColumns = teacherImportColumns.filter(
-  (column) => column !== "status",
-);
+const teacherImportRequiredColumns = teacherImportColumns.filter((column) => column !== "status");
 const teacherImportSample = [
   "EMP-1001", "Priya Patel", "priya@example.com", "9876543210", "female",
   "1990-04-15", "Teacher", "Mathematics", "B.Ed", "Mathematics",
@@ -43,33 +38,67 @@ export default function TeacherList() {
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("");
   const [page, setPage] = useState(1);
+  const [sortField, setSortField] = useState("name");
+  const [sortOrder, setSortOrder] = useState("asc");
   const [total, setTotal] = useState(0);
-  const [activeCount, setActiveCount] = useState(0);
-  const [totalPages, setTotalPages] = useState(1);
+  const [summary, setSummary] = useState(null);
+  const [summaryLoading, setSummaryLoading] = useState(true);
+  const [summaryError, setSummaryError] = useState("");
+  const [summaryRefresh, setSummaryRefresh] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [pageError, setPageError] = useState("");
   const [modalOpen, setModalOpen] = useState(false);
   const [editTeacher, setEditTeacher] = useState(null);
   const [photoUrls, setPhotoUrls] = useState({});
   const [importOpen, setImportOpen] = useState(false);
+  const [credentialsTeacher, setCredentialsTeacher] = useState(null);
+
+  useEffect(() => {
+    let active = true;
+    API.get("/teachers", { params: { page: 1, limit: 1 } })
+      .then((response) => {
+        if (active) {
+          setSummary({
+            total: response.data.total,
+            activeCount: response.data.activeCount,
+          });
+          setSummaryError("");
+        }
+      })
+      .catch((error) => {
+        if (active) setSummaryError(error.response?.data?.message || "Failed to load teacher totals");
+      })
+      .finally(() => {
+        if (active) setSummaryLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [summaryRefresh]);
 
   useEffect(() => {
     let active = true;
     API.get("/teachers", {
-      params: { page, limit: 10, search, ...(status && { status }) },
+      params: {
+        page,
+        limit: PAGE_SIZE,
+        search,
+        sortField,
+        sortOrder,
+        ...(status && { status }),
+      },
     })
       .then((response) => {
         if (!active) return;
         setTeachers(response.data.data || []);
         setTotal(response.data.total || 0);
-        setActiveCount(response.data.activeCount || 0);
-        setTotalPages(Math.max(1, response.data.totalPages || 1));
+        setPageError("");
       })
       .catch((error) => {
-        if (active) {
-          toast.error(
-            error.response?.data?.message || "Failed to load teachers",
-          );
-        }
+        if (!active) return;
+        const message = error.response?.data?.message || "Failed to load teachers";
+        setPageError(message);
+        notification.error(message);
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -78,30 +107,22 @@ export default function TeacherList() {
     return () => {
       active = false;
     };
-  }, [page, search, status]);
+  }, [page, search, status, sortField, sortOrder]);
 
   useEffect(() => {
     let active = true;
     const createdUrls = [];
-    const teachersWithPhotos = teachers.filter(
-      (teacher) => teacher.teacherProfile?.photo?.mimeType,
-    );
-
+    const teachersWithPhotos = teachers.filter((teacher) => teacher.teacherProfile?.photo?.mimeType);
     Promise.all(
       teachersWithPhotos.map(async (teacher) => {
         try {
-          const response = await API.get(`/teachers/${teacher._id}/photo`, {
-            responseType: "blob",
-          });
+          const response = await API.get(`/teachers/${teacher._id}/photo`, { responseType: "blob" });
           const url = URL.createObjectURL(response.data);
           createdUrls.push(url);
           return [teacher._id, url];
         } catch (error) {
           if (active && error.response?.status !== 404) {
-            toast.error(
-              error.response?.data?.message ||
-                `Unable to load ${teacher.name}'s photo`,
-            );
+            notification.error(error.response?.data?.message || `Unable to load ${teacher.name}'s photo`);
           }
           return [teacher._id, null];
         }
@@ -109,7 +130,6 @@ export default function TeacherList() {
     ).then((entries) => {
       if (active) setPhotoUrls(Object.fromEntries(entries));
     });
-
     return () => {
       active = false;
       createdUrls.forEach((url) => URL.revokeObjectURL(url));
@@ -118,19 +138,34 @@ export default function TeacherList() {
 
   const refreshList = async () => {
     setLoading(true);
+    setPageError("");
     try {
       const response = await API.get("/teachers", {
-        params: { page, limit: 10, search, ...(status && { status }) },
+        params: {
+          page,
+          limit: PAGE_SIZE,
+          search,
+          sortField,
+          sortOrder,
+          ...(status && { status }),
+        },
       });
       setTeachers(response.data.data || []);
       setTotal(response.data.total || 0);
-      setActiveCount(response.data.activeCount || 0);
-      setTotalPages(Math.max(1, response.data.totalPages || 1));
     } catch (error) {
-      toast.error(error.response?.data?.message || "Failed to refresh teachers");
+      const message = error.response?.data?.message || "Failed to refresh teachers";
+      setPageError(message);
+      notification.error(message);
     } finally {
       setLoading(false);
+      setSummaryRefresh((current) => current + 1);
     }
+  };
+
+  const retrySummary = () => {
+    setSummaryLoading(true);
+    setSummaryError("");
+    setSummaryRefresh((current) => current + 1);
   };
 
   const saveTeacher = async (form, photoFile) => {
@@ -138,356 +173,258 @@ export default function TeacherList() {
       const teacherData = new FormData();
       teacherData.append("teacherData", JSON.stringify(form));
       if (photoFile) teacherData.append("photo", photoFile);
-
       const response = editTeacher
         ? await API.put(`/teachers/${editTeacher._id}`, teacherData)
         : await API.post("/teachers", teacherData);
-
       if (!editTeacher && response.data.credentialsSent === false) {
-        toast.error(response.data.message);
+        notification.error(response.data.message);
       } else {
-        toast.success(
-          editTeacher
-            ? "Teacher profile updated"
-            : "Teacher added and credentials emailed",
-        );
+        notification.success(editTeacher ? "Teacher profile updated" : "Teacher added and credentials emailed");
       }
       setModalOpen(false);
       setEditTeacher(null);
       await refreshList();
+      return true;
     } catch (error) {
-      toast.error(error.response?.data?.message || "Unable to save teacher");
-      throw error;
+      notification.error(error.response?.data?.message || "Unable to save teacher");
+      return false;
     }
   };
 
   const toggleStatus = async (teacher) => {
     const nextStatus = teacher.status === "inactive" ? "active" : "inactive";
     try {
-      await API.patch(`/teachers/${teacher._id}/status`, {
-        status: nextStatus,
-      });
-      toast.success(`Teacher marked ${nextStatus}`);
+      await API.patch(`/teachers/${teacher._id}/status`, { status: nextStatus });
+      notification.success(`Teacher marked ${nextStatus}`);
       await refreshList();
     } catch (error) {
-      toast.error(
-        error.response?.data?.message || "Unable to update teacher status",
-      );
+      notification.error(error.response?.data?.message || "Unable to update teacher status");
     }
   };
 
   const sendCredentials = async (teacher) => {
-    if (
-      !window.confirm(
-        `Send new login credentials to ${teacher.name} at ${teacher.email}? This resets their password.`,
-      )
-    ) {
-      return;
-    }
     try {
-      const response = await API.post(
-        `/teachers/${teacher._id}/send-credentials`,
-      );
-      toast.success(response.data.message);
+      const response = await API.post(`/teachers/${teacher._id}/send-credentials`);
+      notification.success(response.data.message);
     } catch (error) {
-      toast.error(
-        error.response?.data?.message || "Unable to send teacher credentials",
-      );
+      notification.error(error.response?.data?.message || "Unable to send teacher credentials");
     }
   };
 
   const deleteTeacher = async (teacher) => {
-    if (
-      !window.confirm(
-        `Delete ${teacher.name}'s account and teaching assignments?`,
-      )
-    ) {
-      return;
-    }
     try {
       await API.delete(`/teachers/${teacher._id}`);
-      toast.success("Teacher deleted");
+      notification.success("Teacher deleted");
       if (teachers.length === 1 && page > 1) {
+        setLoading(true);
         setPage((current) => current - 1);
       } else {
         await refreshList();
       }
     } catch (error) {
-      toast.error(error.response?.data?.message || "Unable to delete teacher");
+      notification.error(error.response?.data?.message || "Unable to delete teacher");
     }
   };
 
+  const columns = [
+    {
+      field: "name",
+      header: "Teacher",
+      body: (teacher) => (
+        <PersonCell
+          name={teacher.name}
+          subtext={teacher.email}
+          image={photoUrls[teacher._id]}
+        />
+      ),
+      className: "min-w-64",
+      headerClassName: "min-w-64",
+    },
+    {
+      field: "teacherProfile.employeeId",
+      header: "Employee ID",
+      body: (teacher) => teacher.teacherProfile?.employeeId || "—",
+      className: "min-w-36",
+      headerClassName: "min-w-36",
+    },
+    {
+      field: "teacherProfile.department",
+      header: "Department",
+      body: (teacher) => (
+        <PersonCell
+          name={teacher.teacherProfile?.department || "—"}
+          subtext={[
+            teacher.teacherProfile?.designation,
+            teacher.teacherProfile?.specialization,
+          ].filter(Boolean).join(" · ")}
+          className="gap-2"
+        />
+      ),
+      className: "min-w-56",
+      headerClassName: "min-w-56",
+    },
+    {
+      field: "teacherProfile.qualification",
+      header: "Qualification",
+      body: (teacher) => teacher.teacherProfile?.qualification || "—",
+      className: "min-w-44",
+      headerClassName: "min-w-44",
+    },
+    {
+      field: "teacherProfile.joiningDate",
+      header: "Joined",
+      body: (teacher) => <DateCell value={teacher.teacherProfile?.joiningDate} />,
+      className: "min-w-40",
+      headerClassName: "min-w-40",
+    },
+    {
+      field: "status",
+      header: "Status",
+      body: (teacher) => <StatusBadge status={teacher.status || "active"} />,
+      className: "min-w-32",
+      headerClassName: "min-w-32",
+    },
+  ];
+
+  const rowActions = {
+    view: (teacher) => navigate(`/teachers/${teacher._id}`),
+    edit: (teacher) => {
+      setEditTeacher(teacher);
+      setModalOpen(true);
+    },
+    delete: deleteTeacher,
+    getLabel: (teacher) => teacher.name || "teacher",
+    moreActions: (teacher) => [
+      {
+        label: teacher.status === "inactive" ? "Activate" : "Deactivate",
+        onSelect: () => toggleStatus(teacher),
+      },
+      {
+        label: "Email login credentials",
+        onSelect: () => setCredentialsTeacher(teacher),
+        disabled: teacher.status === "inactive",
+      },
+    ],
+  };
+
   return (
-    <section className="space-y-6">
-      <header className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 data-page-title className="text-2xl font-bold text-slate-900">Teacher management</h1>
-          <nav className="mt-2 flex items-center gap-2 text-sm text-slate-500">
-            <Link to="/dashboard" className="hover:text-indigo-600">Dashboard</Link>
-            <span>›</span>
-            <span className="text-indigo-600">Teachers</span>
-          </nav>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => setImportOpen(true)}
-            className="inline-flex items-center gap-2 rounded-lg border border-indigo-200 bg-white px-4 py-2.5 text-sm font-semibold text-indigo-700 hover:bg-indigo-50"
-          >
-            <FaFileImport /> Import
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setEditTeacher(null);
-              setModalOpen(true);
-            }}
-            className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700"
-          >
-            <FaPlus /> Add teacher
-          </button>
-        </div>
-      </header>
+    <section className="min-h-full animate-fade-in space-y-6 p-4 sm:p-6 lg:p-8">
+      <PageHeader
+        title="Teachers"
+        subtitle="Manage teacher profiles, employment details, and account status."
+        breadcrumbs={[{ label: "Dashboard", to: "/dashboard" }, "Teachers"]}
+      />
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <article className="flex items-center gap-4 rounded-xl border border-slate-100 bg-white p-5 shadow-sm">
-          <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-indigo-50 text-xl text-indigo-600">
-            <FaChalkboardTeacher />
-          </span>
-          <div>
-            <p className="text-sm text-slate-500">Teachers matching filters</p>
-            <p className="text-2xl font-bold text-slate-900">{total}</p>
+        <StatCard label="Total teachers" value={summary?.total ?? "—"} loading={summaryLoading} icon={<FaChalkboardTeacher />} />
+        <StatCard label="Active teachers" value={summary?.activeCount ?? "—"} loading={summaryLoading} icon={<FaChalkboardTeacher />} />
+        {summaryError && (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-danger/20 bg-danger/10 p-4 text-sm text-danger sm:col-span-2">
+            <span>{summaryError}</span>
+            <SecondaryButton onClick={retrySummary}>Retry totals</SecondaryButton>
           </div>
-        </article>
-        <article className="flex items-center gap-4 rounded-xl border border-slate-100 bg-white p-5 shadow-sm">
-          <span className="flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-50 text-xl text-emerald-600">
-            <FaChalkboardTeacher />
-          </span>
-          <div>
-            <p className="text-sm text-slate-500">Active teachers matching filters</p>
-            <p className="text-2xl font-bold text-slate-900">{activeCount}</p>
-          </div>
-        </article>
+        )}
       </div>
 
-      <div className="space-y-4 rounded-xl border border-slate-100 bg-white p-4 shadow-sm">
-        <div className="flex flex-wrap items-center gap-3">
-          <label className="relative min-w-[240px] flex-1">
-            <FaSearch className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input
-              type="search"
-              value={search}
-              onChange={(event) => {
-                setSearch(event.target.value);
-                setPage(1);
-              }}
-              placeholder="Search name, email, employee ID, subject..."
-              className="w-full rounded-lg border border-slate-200 py-2.5 pl-9 pr-3 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
-            />
-          </label>
-          <select
-            aria-label="Filter by account status"
-            value={status}
-            onChange={(event) => {
-              setStatus(event.target.value);
-              setPage(1);
-            }}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-700"
-          >
-            <option value="">All statuses</option>
-            <option value="active">Active</option>
-            <option value="inactive">Inactive</option>
-          </select>
-          <button
-            type="button"
-            onClick={() => {
-              setSearch("");
-              setStatus("");
-              setPage(1);
-            }}
-            className="rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-medium text-slate-600 hover:bg-slate-50"
-          >
-            Reset
-          </button>
-        </div>
-
-        <div className="overflow-x-auto rounded-lg border border-slate-100">
-          <table className="w-full min-w-[1000px] text-left text-sm">
-            <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-              <tr>
-                <th className="px-4 py-3">#</th>
-                <th className="px-4 py-3">Teacher</th>
-                <th className="px-4 py-3">Employee ID</th>
-                <th className="px-4 py-3">Department / designation</th>
-                <th className="px-4 py-3">Qualification</th>
-                <th className="px-4 py-3">Phone</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {loading ? (
-                <tr>
-                  <td colSpan={8} className="px-4 py-12 text-center text-slate-500">
-                    Loading teacher records...
-                  </td>
-                </tr>
-              ) : teachers.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="px-4 py-12 text-center text-slate-500">
-                    No teachers found. Add a teacher profile to get started.
-                  </td>
-                </tr>
-              ) : (
-                teachers.map((teacher, index) => (
-                  <tr key={teacher._id} className="hover:bg-slate-50/70">
-                    <td className="px-4 py-3.5 text-slate-500">
-                      {(page - 1) * 10 + index + 1}
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <div className="flex items-center gap-3">
-                        <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-slate-100 text-3xl text-slate-300">
-                          {photoUrls[teacher._id] ? (
-                            <img
-                              src={photoUrls[teacher._id]}
-                              alt=""
-                              className="h-full w-full object-cover"
-                            />
-                          ) : (
-                            <FaUserCircle />
-                          )}
-                        </span>
-                        <div>
-                          <p className="font-semibold text-slate-800">{teacher.name}</p>
-                          <p className="mt-0.5 text-xs text-slate-500">{teacher.email}</p>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="px-4 py-3.5 font-medium text-slate-700">
-                      {teacher.teacherProfile?.employeeId || "-"}
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <p className="font-medium text-slate-700">
-                        {teacher.teacherProfile?.department || "-"}
-                      </p>
-                      <p className="mt-0.5 text-xs text-slate-500">
-                        {teacher.teacherProfile?.designation || "-"}
-                        {teacher.teacherProfile?.specialization
-                          ? ` · ${teacher.teacherProfile.specialization}`
-                          : ""}
-                      </p>
-                    </td>
-                    <td className="px-4 py-3.5 text-slate-700">
-                      {teacher.teacherProfile?.qualification || "-"}
-                    </td>
-                    <td className="px-4 py-3.5 text-slate-700">
-                      {teacher.teacherProfile?.phone || "-"}
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <span
-                        className={`rounded-full px-2.5 py-1 text-xs font-semibold capitalize ${
-                          teacher.status === "inactive"
-                            ? "bg-slate-100 text-slate-600"
-                            : "bg-emerald-50 text-emerald-700"
-                        }`}
-                      >
-                        {teacher.status || "active"}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <div className="flex justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => navigate(`/teachers/${teacher._id}`)}
-                          title="View teacher details"
-                          aria-label={`View ${teacher.name} details`}
-                          className="rounded-lg border border-slate-200 p-2 text-violet-600 hover:bg-violet-50"
-                        >
-                          <FaEye />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => sendCredentials(teacher)}
-                          disabled={teacher.status === "inactive"}
-                          title="Send new login credentials"
-                          aria-label={`Send login credentials to ${teacher.name}`}
-                          className="rounded-lg border border-slate-200 p-2 text-indigo-600 hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-40"
-                        >
-                          <FaEnvelope />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setEditTeacher(teacher);
-                            setModalOpen(true);
-                          }}
-                          title="Edit teacher"
-                          aria-label={`Edit ${teacher.name}`}
-                          className="rounded-lg border border-slate-200 p-2 text-blue-600 hover:bg-blue-50"
-                        >
-                          <FaEdit />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => toggleStatus(teacher)}
-                          title={`Mark ${teacher.status === "inactive" ? "active" : "inactive"}`}
-                          aria-label={`Mark ${teacher.name} ${teacher.status === "inactive" ? "active" : "inactive"}`}
-                          className="rounded-lg border border-slate-200 p-2 text-amber-600 hover:bg-amber-50"
-                        >
-                          {teacher.status === "inactive" ? <FaToggleOff /> : <FaToggleOn />}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => deleteTeacher(teacher)}
-                          title="Delete teacher"
-                          aria-label={`Delete ${teacher.name}`}
-                          className="rounded-lg border border-slate-200 p-2 text-rose-600 hover:bg-rose-50"
-                        >
-                          <FaTrash />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
-        <footer className="flex flex-wrap items-center justify-between gap-3 text-sm text-slate-500">
-          <span>
-            Showing {total === 0 ? 0 : (page - 1) * 10 + 1}–
-            {Math.min(page * 10, total)} of {total} teachers
-          </span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              disabled={page <= 1}
-              onClick={() => {
-                setLoading(true);
-                setPage((current) => current - 1);
-              }}
-              className="rounded-lg border border-slate-200 px-3 py-2 disabled:opacity-40"
-            >
-              Previous
-            </button>
-            <span>Page {page} of {totalPages}</span>
-            <button
-              type="button"
-              disabled={page >= totalPages}
-              onClick={() => {
-                setLoading(true);
-                setPage((current) => current + 1);
-              }}
-              className="rounded-lg border border-slate-200 px-3 py-2 disabled:opacity-40"
-            >
-              Next
-            </button>
-          </div>
-        </footer>
-      </div>
+      <PremiumDataTable
+        columns={columns}
+        data={teachers}
+        loading={loading}
+        error={pageError}
+        onRetry={refreshList}
+        title="Teacher directory"
+        subtitle="Search and manage staff profiles."
+        searchPlaceholder="Search name, email, employee ID, subject..."
+        searchValue={search}
+        onSearchChange={(value) => {
+          setSearch(value);
+          setPage(1);
+          setPageError("");
+          setLoading(true);
+        }}
+        filters={(
+          <>
+            <div className="w-full sm:w-40">
+              <Select
+                name="teacher-status"
+                aria-label="Filter by account status"
+                value={status}
+                onChange={(event) => {
+                  setStatus(event.target.value);
+                  setPage(1);
+                  setPageError("");
+                  setLoading(true);
+                }}
+              >
+                <option value="">All statuses</option>
+                <option value="active">Active</option>
+                <option value="inactive">Inactive</option>
+              </Select>
+            </div>
+            {(search || status) && (
+              <SecondaryButton
+                onClick={() => {
+                  setSearch("");
+                  setStatus("");
+                  setPage(1);
+                  setPageError("");
+                  setLoading(true);
+                }}
+              >
+                Reset
+              </SecondaryButton>
+            )}
+          </>
+        )}
+        toolbarActions={(
+          <SecondaryButton onClick={() => setImportOpen(true)} icon={<FaFileImport aria-hidden="true" />}>
+            Import
+          </SecondaryButton>
+        )}
+        onAdd={() => {
+          setEditTeacher(null);
+          setModalOpen(true);
+        }}
+        addLabel="Add teacher"
+        rowActions={rowActions}
+        emptyTitle="No teachers found"
+        emptyMessage="Add a teacher profile to get started."
+        rows={PAGE_SIZE}
+        rowsPerPageOptions={[PAGE_SIZE]}
+        totalRecords={total}
+        first={(page - 1) * PAGE_SIZE}
+        lazy
+        sortField={sortField}
+        sortOrder={sortOrder === "asc" ? 1 : -1}
+        onSort={(event) => {
+          setSortField(event.sortField);
+          setSortOrder(event.sortOrder === 1 ? "asc" : "desc");
+          setPage(1);
+          setPageError("");
+          setLoading(true);
+        }}
+        onPage={(event) => {
+          const nextPage = Math.floor(event.first / event.rows) + 1;
+          if (nextPage !== page) {
+            setPage(nextPage);
+            setPageError("");
+            setLoading(true);
+          }
+        }}
+        globalFilterFields={[
+          "name",
+          "email",
+          "teacherProfile.employeeId",
+          "teacherProfile.department",
+          "teacherProfile.designation",
+          "teacherProfile.specialization",
+          "teacherProfile.qualification",
+        ]}
+      />
 
       {modalOpen && (
         <TeacherFormModal
+          key={editTeacher?._id || "new"}
           isOpen={modalOpen}
           onClose={() => setModalOpen(false)}
           onSubmit={saveTeacher}
@@ -508,6 +445,18 @@ export default function TeacherList() {
           onClose={() => setImportOpen(false)}
         />
       )}
+      <ConfirmPopup
+        visible={Boolean(credentialsTeacher)}
+        onHide={() => setCredentialsTeacher(null)}
+        header="Send new login credentials?"
+        message={credentialsTeacher ? `This resets the password and emails new credentials to ${credentialsTeacher.name} at ${credentialsTeacher.email}.` : ""}
+        acceptLabel="Send credentials"
+        accept={() => {
+          const teacher = credentialsTeacher;
+          setCredentialsTeacher(null);
+          if (teacher) void sendCredentials(teacher);
+        }}
+      />
     </section>
   );
 }

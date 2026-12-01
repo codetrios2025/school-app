@@ -1,156 +1,86 @@
-import { useEffect, useState } from "react";
-import toast from "react-hot-toast";
+import { useState } from "react";
+import FormDialog from "./UI/FormDialog";
+import Input from "./UI/Input";
+import Select from "./UI/Select";
+import { notification } from "./UI/notification";
 
-export default function StudentModal({
-  isOpen,
-  onClose,
-  onSubmit,
-  editData,
-  classes,
-}) {
-  const [form, setForm] = useState({
-    name: "",
-    email: "",
-    rollNumber: "",
-    classId: "",
-    parentName: "",
-    parentEmail: "", // ✅ ADDED
-    contactNumber: "",
-  });
+const emptyForm = {
+  name: "",
+  email: "",
+  rollNumber: "",
+  classId: "",
+  parentName: "",
+  parentEmail: "",
+  contactNumber: "",
+};
 
-  useEffect(() => {
-    if (editData) {
-      setForm({
-        name: editData.userId?.name || "",
-        email: editData.userId?.email || "",
-        rollNumber: editData.rollNumber || "",
-        classId:
-          typeof editData.classId === "object"
-            ? editData.classId?._id
-            : editData.classId || "",
-        parentName: editData.parentName || "",
-        parentEmail: editData.parentEmail || "", // ✅ ADDED
-        contactNumber: editData.contactNumber || "",
-      });
-    } else {
-      setForm({
-        name: "",
-        email: "",
-        rollNumber: "",
-        classId: "",
-        parentName: "",
-        parentEmail: "", // ✅ ADDED
-        contactNumber: "",
-      });
+const formForStudent = (student) => student ? {
+  name: student.userId?.name || "",
+  email: student.userId?.email || "",
+  rollNumber: student.rollNumber || "",
+  classId: typeof student.classId === "object" ? student.classId?._id || "" : student.classId || "",
+  parentName: student.parentName || "",
+  parentEmail: student.parentEmail || "",
+  contactNumber: student.contactNumber || "",
+} : emptyForm;
+
+export default function StudentModal({ isOpen, onClose, onSubmit, editData, classes = [] }) {
+  const [form, setForm] = useState(() => formForStudent(editData));
+  const [saving, setSaving] = useState(false);
+
+  const handleSubmit = async () => {
+    if (!form.name.trim()) {
+      notification.error("Student name is required");
+      return false;
     }
-  }, [editData, isOpen]);
-
-  if (!isOpen) return null;
-
-  const handleSubmit = (e) => {
-    e.preventDefault();
-
-    if (!form.name) return toast.error("Name required");
-    if (!form.email) return toast.error("Email required");
-    if (!form.rollNumber) return toast.error("Roll number required");
-    if (!form.classId) return toast.error("Select class");
-
-    // ✅ optional validation
+    if (!form.rollNumber.trim()) {
+      notification.error("Roll number is required");
+      return false;
+    }
     if (form.parentEmail && !/\S+@\S+\.\S+/.test(form.parentEmail)) {
-      return toast.error("Invalid parent email");
+      notification.error("Enter a valid parent email");
+      return false;
     }
 
-    onSubmit(form);
+    setSaving(true);
+    try {
+      const saved = await onSubmit(form);
+      if (saved === true) setForm(emptyForm);
+      return saved === true;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const update = (field) => (event) => {
+    setForm((current) => ({ ...current, [field]: event.target.value }));
   };
 
   return (
-    <div className="fixed inset-0 bg-black/40 flex justify-center items-center">
-      <div className="bg-white p-6 rounded shadow w-full max-w-lg">
-        <h2 className="text-xl font-bold mb-4">
-          {editData ? "Edit Student" : "Add Student"}
-        </h2>
-
-        <form onSubmit={handleSubmit} className="space-y-3">
-          {/* STUDENT NAME */}
-          <input
-            placeholder="Student Name"
-            className="border p-2 w-full rounded"
-            value={form.name}
-            onChange={(e) => setForm({ ...form, name: e.target.value })}
-          />
-
-          {/* EMAIL */}
-          <input
-            placeholder="Email"
-            className="border p-2 w-full rounded"
-            value={form.email}
-            onChange={(e) => setForm({ ...form, email: e.target.value })}
-          />
-
-          {/* ROLL */}
-          <input
-            placeholder="Roll Number"
-            className="border p-2 w-full rounded"
-            value={form.rollNumber}
-            onChange={(e) => setForm({ ...form, rollNumber: e.target.value })}
-          />
-
-          {/* CLASS */}
-          <select
-            className="border p-2 w-full rounded"
-            value={form.classId || ""}
-            onChange={(e) => setForm({ ...form, classId: e.target.value })}
-          >
-            <option value="">Select Class</option>
-            {classes.map((c) => (
-              <option key={c._id} value={c._id}>
-                {c.className} - {c.section}
-              </option>
-            ))}
-          </select>
-
-          {/* PARENT NAME */}
-          <input
-            placeholder="Parent Name"
-            className="border p-2 w-full rounded"
-            value={form.parentName}
-            onChange={(e) => setForm({ ...form, parentName: e.target.value })}
-          />
-
-          {/* ✅ PARENT EMAIL (NEW FIELD) */}
-          <input
-            placeholder="Parent Email"
-            className="border p-2 w-full rounded"
-            value={form.parentEmail}
-            onChange={(e) => setForm({ ...form, parentEmail: e.target.value })}
-          />
-
-          {/* CONTACT */}
-          <input
-            placeholder="Contact Number"
-            className="border p-2 w-full rounded"
-            value={form.contactNumber}
-            onChange={(e) =>
-              setForm({ ...form, contactNumber: e.target.value })
-            }
-          />
-
-          {/* ACTIONS */}
-          <div className="flex justify-end gap-2">
-            <button
-              onClick={onClose}
-              type="button"
-              className="border px-4 py-2 rounded"
-            >
-              Cancel
-            </button>
-
-            <button className="bg-indigo-600 text-white px-4 py-2 rounded">
-              Save
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+    <FormDialog
+      visible={isOpen}
+      onHide={onClose}
+      title={editData ? "Edit student" : "Add student"}
+      subtitle="Manage enrollment and guardian contact details."
+      size="md"
+      onSubmit={handleSubmit}
+      saving={saving}
+      submitLabel={editData ? "Save changes" : "Add student"}
+    >
+      <Input label="Student name" required value={form.name} onChange={update("name")} />
+      <Input label="Student email" required type="email" value={form.email} onChange={update("email")} />
+      <Input label="Roll number" required value={form.rollNumber} onChange={update("rollNumber")} />
+      <Select label="Class" required value={form.classId} onChange={update("classId")}>
+        <option value="">Select class</option>
+        {classes.map((schoolClass) => (
+          <option key={schoolClass._id} value={schoolClass._id}>
+            {schoolClass.className} - {schoolClass.section}
+          </option>
+        ))}
+      </Select>
+      <Input label="Parent name" value={form.parentName} onChange={update("parentName")} />
+      <Input label="Parent email" type="email" value={form.parentEmail} onChange={update("parentEmail")} />
+      <Input label="Contact number" type="tel" value={form.contactNumber} onChange={update("contactNumber")} />
+    </FormDialog>
   );
 }

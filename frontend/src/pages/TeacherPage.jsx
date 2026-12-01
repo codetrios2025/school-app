@@ -1,9 +1,14 @@
 import { useEffect, useState } from "react";
 import API from "../services/api";
 import DashboardLayout from "../layouts/DashboardLayout";
-import { FaTrash, FaPlus, FaEdit } from "react-icons/fa";
-import toast from "react-hot-toast";
+import { FaPlus } from "react-icons/fa";
+import { FiEdit2, FiTrash2 } from "react-icons/fi";
 import TeacherModal from "../components/TeacherModal";
+import PageHeader from "../components/UI/PageHeader";
+import PrimaryButton from "../components/UI/PrimaryButton";
+import ConfirmPopup from "../components/UI/ConfirmPopup";
+import IconButton from "../components/UI/IconButton";
+import { notification } from "../components/UI/notification";
 
 export default function TeacherPage() {
   const [teachers, setTeachers] = useState([]);
@@ -18,6 +23,7 @@ export default function TeacherPage() {
 
   const [modalOpen, setModalOpen] = useState(false);
   const [editData, setEditData] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
 
   // 🔄 Fetch Teachers
   const fetchTeachers = async () => {
@@ -30,7 +36,7 @@ export default function TeacherPage() {
       setTotalPages(res.data.totalPages);
       setTotalRecords(res.data.total);
     } catch {
-      toast.error("Failed to fetch teachers");
+      notification.error("Failed to fetch teachers");
     }
   };
 
@@ -53,17 +59,19 @@ export default function TeacherPage() {
     try {
       if (editData) {
         await API.put(`/teachers/${editData._id}`, form);
-        toast.success("Updated");
+        notification.success("Teacher updated");
       } else {
         await API.post("/teachers", form);
-        toast.success("Teacher added");
+        notification.success("Teacher added");
       }
 
       setModalOpen(false);
       setEditData(null);
       fetchTeachers();
+      return true;
     } catch (err) {
-      toast.error(err.response?.data?.message || "Error");
+      notification.error(err.response?.data?.message || "Unable to save teacher");
+      return false;
     }
   };
 
@@ -74,33 +82,36 @@ export default function TeacherPage() {
   };
 
   // ❌ Delete
-  const handleDelete = async (id) => {
-    if (!confirm("Delete teacher?")) return;
-
-    await API.delete(`/teachers/${id}`);
-    toast.success("Deleted");
-    fetchTeachers();
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    try {
+      await API.delete(`/teachers/${deleteTarget._id}`);
+      notification.success("Teacher deleted");
+      setDeleteTarget(null);
+      await fetchTeachers();
+    } catch (error) {
+      notification.error(error.response?.data?.message || "Unable to delete teacher");
+    }
   };
 
   return (
     <>
-      {/* HEADER */}
-      <div className="flex justify-between items-center mb-6">
-        <div>
-          <h1 data-page-title className="text-2xl font-bold">Teachers</h1>
-          <p className="text-gray-500 text-sm">Dashboard › Teachers</p>
-        </div>
-
-        <button
-          onClick={() => {
-            setEditData(null);
-            setModalOpen(true);
-          }}
-          className="bg-indigo-600 text-white px-5 py-2 rounded flex items-center gap-2"
-        >
-          <FaPlus /> Add Teacher
-        </button>
-      </div>
+      <PageHeader
+        className="mb-6"
+        title="Teachers"
+        subtitle="Manage teacher profiles and employment details."
+        breadcrumbs={[{ label: "Dashboard", to: "/dashboard" }, "Teachers"]}
+        actions={
+          <PrimaryButton
+            onClick={() => {
+              setEditData(null);
+              setModalOpen(true);
+            }}
+          >
+            <FaPlus /> Add Teacher
+          </PrimaryButton>
+        }
+      />
 
       {/* SEARCH */}
       <div className="bg-white p-4 rounded shadow mb-6">
@@ -154,19 +165,21 @@ export default function TeacherPage() {
 
                 <td className="px-6 py-3 text-center">
                   <div className="flex justify-center gap-2">
-                    <button
+                    <IconButton
+                      icon={<FiEdit2 aria-hidden="true" />}
+                      aria-label={`Edit ${t.name || "teacher"}`}
+                      variant="primary"
+                      size="sm"
                       onClick={() => handleEdit(t)}
-                      className="p-2 border rounded text-blue-600 hover:bg-blue-50"
-                    >
-                      <FaEdit size={14} />
-                    </button>
+                    />
 
-                    <button
-                      onClick={() => handleDelete(t._id)}
-                      className="p-2 border rounded text-red-600 hover:bg-red-50"
-                    >
-                      <FaTrash size={14} />
-                    </button>
+                    <IconButton
+                      icon={<FiTrash2 aria-hidden="true" />}
+                      variant="danger"
+                      size="sm"
+                      onClick={() => setDeleteTarget(t)}
+                      aria-label={`Delete ${t.name || "teacher"}`}
+                    />
                   </div>
                 </td>
               </tr>
@@ -215,10 +228,19 @@ export default function TeacherPage() {
 
       {/* MODAL */}
       <TeacherModal
+        key={`${modalOpen}-${editData?._id || "new"}`}
         isOpen={modalOpen}
         onClose={() => setModalOpen(false)}
         onSubmit={handleSubmit}
         editData={editData}
+      />
+      <ConfirmPopup
+        visible={Boolean(deleteTarget)}
+        onHide={() => setDeleteTarget(null)}
+        header="Delete teacher?"
+        message={`This will permanently delete ${deleteTarget?.name || "this teacher"}.`}
+        acceptLabel="Delete"
+        accept={handleDelete}
       />
     </>
   );

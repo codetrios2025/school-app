@@ -42,19 +42,17 @@
   font-family: var(--font-500);
   padding: 15px;
   color: var(--gray-600);
-  font-size: 16px;
+  font-size: var(--font-size-body);
 }
 .formGroup input.inputError{
   border-color: var(--color-error);
 }
 .formGroup .passwordToggle{
   position: absolute;
-  right: 15px;
-  top: 40%;
+  right: 8px;
+  top: 50%;
   transform: translateY(-50%);
-  cursor: pointer;
-  color: var(--gray-500);
-  font-size: var(--font-xxl);}
+}
 .loginBox form .formGroup .errorMsg{
   color: var(--color-error);
   font-size: var(--font-xs);

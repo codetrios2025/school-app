@@ -1,8 +1,10 @@
 import { useState } from "react";
-import { FaDownload, FaFileImport, FaTimes } from "react-icons/fa";
-import toast from "react-hot-toast";
+import { FaDownload } from "react-icons/fa";
 import * as XLSX from "xlsx";
 import API from "../services/api";
+import FormDialog from "./UI/FormDialog";
+import SecondaryButton from "./UI/SecondaryButton";
+import { notification } from "./UI/notification";
 
 const dateColumns = new Set(["dateOfBirth", "joiningDate"]);
 
@@ -51,12 +53,12 @@ export default function DataImportModal({
   const importFile = async (event) => {
     event.preventDefault();
     if (!file) {
-      toast.error("Choose an Excel or CSV file first");
-      return;
+      notification.error("Choose an Excel or CSV file first");
+      return false;
     }
     if (file.size > 5 * 1024 * 1024) {
-      toast.error("Import files must be 5 MB or smaller");
-      return;
+      notification.error("Import files must be 5 MB or smaller");
+      return false;
     }
 
     setImporting(true);
@@ -104,127 +106,88 @@ export default function DataImportModal({
 
       const response = await API.post(endpoint, { rows });
       setResult(response.data.data);
-      onComplete();
+      await onComplete?.();
       if (response.data.data.failed) {
-        toast.error(
+        notification.error(
           `Imported ${response.data.data.created + response.data.data.updated} records; ${response.data.data.failed} rows need attention`,
         );
       } else {
-        toast.success(
+        notification.success(
           `Import complete: ${response.data.data.created} created, ${response.data.data.updated} updated`,
         );
       }
+      return true;
     } catch (error) {
-      toast.error(
+      notification.error(
         error.response?.data?.message || error.message || "Unable to import file",
       );
+      return false;
     } finally {
       setImporting(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
-      <section
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="data-import-title"
-        className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl bg-white p-6 shadow-xl"
-      >
-        <header className="flex items-start justify-between gap-4">
-          <div>
-            <h2 id="data-import-title" className="text-xl font-bold text-slate-900">
-              Import {title}
-            </h2>
-            <p className="mt-1 text-sm text-slate-500">
-              Existing records are matched by their ID number first, then by email. Empty optional cells are left unchanged.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close import dialog"
-            className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-          >
-            <FaTimes />
-          </button>
-        </header>
-
-        <div className="mt-5 rounded-xl border border-indigo-100 bg-indigo-50/60 p-4">
-          <p className="text-sm font-semibold text-slate-800">Before you import</p>
-          <ul className="mt-2 list-inside list-disc space-y-1 text-sm text-slate-600">
-            <li>Use the template headings exactly. Required columns:</li>
-            <li>For student imports, use an existing class name and section.</li>
-            <li>New accounts are created for new records; their login details are sent by email.</li>
-            <li>Existing accounts are updated without resetting their password.</li>
-          </ul>
-          <details className="mt-2 text-sm text-slate-600">
-            <summary className="cursor-pointer font-medium">Show required columns</summary>
-            <p className="mt-1 break-words">{requiredColumns.join(", ")}</p>
-          </details>
-          <button
-            type="button"
-            onClick={downloadTemplate}
-            className="mt-3 inline-flex items-center gap-2 rounded-lg border border-indigo-200 bg-white px-3 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50"
-          >
-            <FaDownload /> Download template
-          </button>
-        </div>
-
-        <form onSubmit={importFile} className="mt-5 space-y-4">
-          <label className="block text-sm font-medium text-slate-700">
-            Excel or CSV file
-            <input
-              type="file"
-              accept=".xlsx,.xls,.csv"
-              onChange={(event) => {
-                setFile(event.target.files?.[0] || null);
-                setResult(null);
-              }}
-              className="mt-2 block w-full rounded-lg border border-slate-200 px-3 py-2 text-sm file:mr-3 file:rounded-md file:border-0 file:bg-slate-100 file:px-3 file:py-2 file:text-sm file:font-semibold"
-            />
-          </label>
-
-          {result && (
-            <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm">
-              <p className="font-semibold text-slate-800">
-                {result.created} created · {result.updated} updated · {result.failed} failed
-              </p>
-              {result.errors?.length > 0 && (
-                <ul className="max-h-36 space-y-1 overflow-y-auto text-rose-700">
-                  {result.errors.map((item) => (
-                    <li key={`${item.row}-${item.message}`}>
-                      Row {item.row}: {item.message}
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {result.emailWarnings > 0 && (
-                <p className="text-amber-700">
-                  {result.emailWarnings} account email(s) could not be sent.
-                </p>
-              )}
-            </div>
-          )}
-
-          <footer className="flex justify-end gap-2 border-t border-slate-100 pt-4">
-            <button
-              type="button"
-              onClick={onClose}
-              className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700"
-            >
-              Close
-            </button>
-            <button
-              type="submit"
-              disabled={importing || !file}
-              className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <FaFileImport /> {importing ? "Importing..." : "Import records"}
-            </button>
-          </footer>
-        </form>
+    <FormDialog
+      visible
+      onHide={onClose}
+      title={`Import ${title}`}
+      subtitle="Match existing records by ID first, then by email. Blank optional cells are left unchanged."
+      size="lg"
+      onSubmit={importFile}
+      saving={importing}
+      submitDisabled={!file}
+      submitLabel={importing ? "Importing..." : "Import records"}
+      cancelLabel="Close"
+    >
+      <section className="rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-app-bg)] p-4 md:col-span-2">
+        <h3 className="font-semibold text-[var(--color-text)]">Before you import</h3>
+        <ul className="mt-2 list-inside list-disc space-y-1 text-sm text-[var(--color-muted)]">
+          <li>Use the template headings exactly. Required columns are listed below.</li>
+          <li>For student imports, use an existing class name and section.</li>
+          <li>New accounts are created with credentials sent by email.</li>
+          <li>Existing accounts are updated without resetting their password.</li>
+        </ul>
+        <details className="mt-2 text-sm text-[var(--color-muted)]">
+          <summary className="cursor-pointer font-medium">Show required columns</summary>
+          <p className="mt-1 break-words">{requiredColumns.join(", ")}</p>
+        </details>
+        <SecondaryButton type="button" className="mt-3" icon={<FaDownload aria-hidden="true" />} onClick={downloadTemplate}>
+          Download template
+        </SecondaryButton>
       </section>
-    </div>
+
+      <label className="premium-field premium-file-dropzone md:col-span-2">
+        <span className="premium-field-label">Excel or CSV file</span>
+        <input
+          type="file"
+          accept=".xlsx,.xls,.csv"
+          required
+          onChange={(event) => {
+            setFile(event.target.files?.[0] || null);
+            setResult(null);
+          }}
+          className="premium-form-control mt-2 w-full p-2 file:mr-3 file:rounded-lg file:border-0 file:bg-[var(--color-accent-soft)] file:px-3 file:py-2 file:font-semibold file:text-[var(--color-text)]"
+        />
+      </label>
+
+      {result && (
+        <div className="space-y-3 rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-app-bg)] p-4 text-sm md:col-span-2">
+          <p className="font-semibold text-[var(--color-text)]">
+            {result.created} created · {result.updated} updated · {result.failed} failed
+          </p>
+          {result.errors?.length > 0 && (
+            <ul className="max-h-36 space-y-1 overflow-y-auto text-[var(--color-danger)]">
+              {result.errors.map((item) => (
+                <li key={`${item.row}-${item.message}`}>Row {item.row}: {item.message}</li>
+              ))}
+            </ul>
+          )}
+          {result.emailWarnings > 0 && (
+            <p className="text-[var(--color-warning)]">{result.emailWarnings} account email(s) could not be sent.</p>
+          )}
+        </div>
+      )}
+    </FormDialog>
   );
 }

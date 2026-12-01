@@ -1,24 +1,34 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { FaArrowLeft, FaEdit, FaUserCircle } from "react-icons/fa";
-import toast from "react-hot-toast";
+import { FaEdit, FaUserCircle } from "react-icons/fa";
 import API from "../../services/api";
 import TeacherFormModal from "../../components/TeacherFormModal";
+import Card from "../../components/UI/Card";
+import Button from "../../components/UI/Button";
+import Badge from "../../components/UI/Badge";
+import EmptyState from "../../components/UI/EmptyState";
+import { Skeleton } from "../../components/UI/Skeleton";
+import PageHeader from "../../components/UI/PageHeader";
+import { notification } from "../../components/UI/notification";
 
 const showValue = (value) => value || "—";
-const formatDate = (value) =>
-  value ? new Date(value).toLocaleDateString() : "—";
+const formatDate = (value) => value ? new Date(value).toLocaleDateString() : "—";
 
 function Detail({ label, value }) {
   return (
     <div className="min-w-0">
-      <dt className="text-xs font-medium uppercase tracking-wide text-slate-400">
-        {label}
-      </dt>
-      <dd className="mt-1 break-words text-sm font-medium text-slate-800">
-        {showValue(value)}
-      </dd>
+      <dt className="text-xs font-semibold uppercase tracking-wide text-muted">{label}</dt>
+      <dd className="mt-2 break-words text-sm font-medium text-[var(--color-text)]">{showValue(value)}</dd>
     </div>
+  );
+}
+
+function Section({ title, children }) {
+  return (
+    <Card className="p-4 sm:p-6">
+      <h2 className="border-b border-[var(--color-border)] pb-3 text-section-title font-semibold text-[var(--color-text)]">{title}</h2>
+      <dl className="mt-4 grid gap-x-6 gap-y-4 sm:grid-cols-2 sm:gap-y-6 lg:grid-cols-3">{children}</dl>
+    </Card>
   );
 }
 
@@ -32,7 +42,6 @@ export default function TeacherDetails() {
   useEffect(() => {
     let active = true;
     let createdPhotoUrl;
-
     const loadTeacher = async () => {
       try {
         const response = await API.get(`/teachers/${id}`);
@@ -40,24 +49,19 @@ export default function TeacherDetails() {
         if (!active) return;
         setTeacher(record);
         if (record.teacherProfile?.photo?.mimeType) {
-          const photoResponse = await API.get(`/teachers/${id}/photo`, {
-            responseType: "blob",
-          });
+          const photoResponse = await API.get(`/teachers/${id}/photo`, { responseType: "blob" });
           if (!active) return;
           createdPhotoUrl = URL.createObjectURL(photoResponse.data);
           setPhotoUrl(createdPhotoUrl);
         }
       } catch (error) {
         if (active && error.response?.status !== 404) {
-          toast.error(
-            error.response?.data?.message || "Unable to load teacher details",
-          );
+          notification.error(error.response?.data?.message || "Unable to load teacher details");
         }
       } finally {
         if (active) setLoading(false);
       }
     };
-
     loadTeacher();
     return () => {
       active = false;
@@ -67,25 +71,23 @@ export default function TeacherDetails() {
 
   if (loading) {
     return (
-      <div className="rounded-xl bg-white p-10 text-center text-slate-500">
-        Loading teacher details...
-      </div>
+      <section className="min-h-full space-y-6 p-4 sm:p-6 lg:p-8">
+        <PageHeader title="Teacher details" subtitle="Loading teacher profile..." breadcrumbs={[{ label: "Dashboard", to: "/dashboard" }, { label: "Teachers", to: "/teachers" }, "Teacher details"]} />
+        <Skeleton className="h-16 w-full" /><Skeleton className="h-28 w-full" /><Skeleton className="h-52 w-full" />
+      </section>
     );
   }
 
   if (!teacher) {
     return (
-      <div className="rounded-xl bg-white p-8 text-center">
-        <p className="font-semibold text-slate-800">Teacher details unavailable</p>
-        <Link to="/teachers" className="mt-4 inline-flex text-sm text-indigo-600">
-          Return to teachers
-        </Link>
-      </div>
+      <section className="min-h-full space-y-6 p-4 sm:p-6 lg:p-8">
+        <PageHeader title="Teacher details" subtitle="Teacher profile information is unavailable." breadcrumbs={[{ label: "Dashboard", to: "/dashboard" }, { label: "Teachers", to: "/teachers" }, "Teacher details"]} />
+        <Card><EmptyState title="Teacher details unavailable" action={<Link to="/teachers"><Button>Return to teachers</Button></Link>} /></Card>
+      </section>
     );
   }
 
   const profile = teacher.teacherProfile || {};
-
   const saveTeacher = async (form, photoFile) => {
     try {
       const teacherData = new FormData();
@@ -94,131 +96,58 @@ export default function TeacherDetails() {
       const response = await API.put(`/teachers/${teacher._id}`, teacherData);
       setTeacher(response.data.data);
       if (photoFile) {
-        const photoResponse = await API.get(`/teachers/${teacher._id}/photo`, {
-          responseType: "blob",
-        });
+        const photoResponse = await API.get(`/teachers/${teacher._id}/photo`, { responseType: "blob" });
         setPhotoUrl((currentUrl) => {
           if (currentUrl) URL.revokeObjectURL(currentUrl);
           return URL.createObjectURL(photoResponse.data);
         });
       }
       setEditOpen(false);
-      toast.success("Teacher profile updated");
+      notification.success("Teacher profile updated");
+      return true;
     } catch (error) {
-      toast.error(error.response?.data?.message || "Unable to save teacher");
-      throw error;
+      notification.error(error.response?.data?.message || "Unable to save teacher");
+      return false;
     }
   };
 
   return (
-    <section className="space-y-5">
-      <header className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 data-page-title className="text-2xl font-bold text-slate-900">Teacher details</h1>
-          <nav className="mt-2 flex items-center gap-2 text-sm text-slate-500">
-            <Link to="/teachers" className="hover:text-indigo-600">Teachers</Link>
-            <span>›</span>
-            <span className="text-indigo-600">{teacher.name}</span>
-          </nav>
-        </div>
-        <div className="flex gap-2">
-          <Link
-            to="/teachers"
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700"
-          >
-            <FaArrowLeft /> Back
-          </Link>
-          <button
-            type="button"
-            onClick={() => setEditOpen(true)}
-            className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white"
-          >
-            <FaEdit /> Edit teacher
-          </button>
-        </div>
-      </header>
+    <section className="min-h-full animate-fade-in space-y-6 p-4 sm:p-6 lg:p-8">
+      <PageHeader
+        title="Teacher details"
+        subtitle="Professional, employment, and account information."
+        breadcrumbs={[{ label: "Dashboard", to: "/dashboard" }, { label: "Teachers", to: "/teachers" }, teacher.name]}
+        actions={<Button onClick={() => setEditOpen(true)}><FaEdit /> Edit teacher</Button>}
+      />
 
-      <section className="flex flex-wrap items-center gap-4 rounded-xl border border-slate-100 bg-white p-5 shadow-sm">
-        <span className="flex h-20 w-20 items-center justify-center overflow-hidden rounded-full bg-slate-100 text-5xl text-slate-300">
-          {photoUrl ? (
-            <img
-              src={photoUrl}
-              alt={`${teacher.name} profile`}
-              className="h-full w-full object-cover"
-            />
-          ) : (
-            <FaUserCircle />
-          )}
+      <Card className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:p-6">
+        <span className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-[var(--color-app-bg)] text-5xl text-muted">
+          {photoUrl ? <img src={photoUrl} alt={`${teacher.name} profile`} className="h-full w-full object-cover" /> : <FaUserCircle />}
         </span>
         <div className="min-w-0 flex-1">
-          <h2 className="text-xl font-bold text-slate-900">{teacher.name}</h2>
-          <p className="mt-1 text-sm text-slate-500">{teacher.email}</p>
-          <p className="mt-1 text-sm text-slate-500">
-            {profile.designation || "Teacher"}
-            {profile.department ? ` · ${profile.department}` : ""}
-          </p>
+          <h2 className="text-section-title font-semibold text-[var(--color-text)]">{teacher.name}</h2>
+          <p className="mt-2 text-sm text-muted">{teacher.email}</p>
+          <p className="mt-2 text-sm text-muted">{profile.designation || "Teacher"}{profile.department ? ` · ${profile.department}` : ""}</p>
         </div>
-        <span
-          className={`rounded-full px-3 py-1 text-xs font-semibold capitalize ${
-            teacher.status === "inactive"
-              ? "bg-slate-100 text-slate-600"
-              : "bg-emerald-50 text-emerald-700"
-          }`}
-        >
-          {teacher.status || "active"}
-        </span>
-      </section>
+        <Badge variant={teacher.status === "inactive" ? "neutral" : "success"}>{teacher.status || "active"}</Badge>
+      </Card>
 
-      <section className="rounded-xl border border-slate-100 bg-white p-5 shadow-sm">
-        <h2 className="border-b border-slate-100 pb-3 text-base font-semibold text-slate-900">
-          Account details
-        </h2>
-        <dl className="mt-4 grid gap-x-6 gap-y-5 sm:grid-cols-2 lg:grid-cols-3">
-          <Detail label="Full name" value={teacher.name} />
-          <Detail label="Work email" value={teacher.email} />
-          <Detail label="Employee ID" value={profile.employeeId} />
-          <Detail label="Gender" value={profile.gender} />
-          <Detail label="Phone number" value={profile.phone} />
-          <Detail label="Date of birth" value={formatDate(profile.dateOfBirth)} />
-        </dl>
-      </section>
+      <Section title="Account details">
+        <Detail label="Full name" value={teacher.name} /><Detail label="Work email" value={teacher.email} /><Detail label="Employee ID" value={profile.employeeId} />
+        <Detail label="Gender" value={profile.gender} /><Detail label="Phone number" value={profile.phone} /><Detail label="Date of birth" value={formatDate(profile.dateOfBirth)} />
+      </Section>
 
-      <section className="rounded-xl border border-slate-100 bg-white p-5 shadow-sm">
-        <h2 className="border-b border-slate-100 pb-3 text-base font-semibold text-slate-900">
-          Professional information
-        </h2>
-        <dl className="mt-4 grid gap-x-6 gap-y-5 sm:grid-cols-2 lg:grid-cols-3">
-          <Detail label="Designation" value={profile.designation} />
-          <Detail label="Department" value={profile.department} />
-          <Detail label="Highest qualification" value={profile.qualification} />
-          <Detail label="Subject specialization" value={profile.specialization} />
-          <Detail label="Joining date" value={formatDate(profile.joiningDate)} />
-          <Detail
-            label="Employment type"
-            value={profile.employmentType?.replace("_", " ")}
-          />
-          <Detail label="Address" value={profile.address} />
-        </dl>
-      </section>
+      <Section title="Professional information">
+        <Detail label="Designation" value={profile.designation} /><Detail label="Department" value={profile.department} /><Detail label="Highest qualification" value={profile.qualification} />
+        <Detail label="Subject specialization" value={profile.specialization} /><Detail label="Joining date" value={formatDate(profile.joiningDate)} /><Detail label="Employment type" value={profile.employmentType?.replace("_", " ")} />
+        <Detail label="Address" value={profile.address} />
+      </Section>
 
-      <section className="rounded-xl border border-slate-100 bg-white p-5 shadow-sm">
-        <h2 className="border-b border-slate-100 pb-3 text-base font-semibold text-slate-900">
-          Emergency contact
-        </h2>
-        <dl className="mt-4 grid gap-x-6 gap-y-5 sm:grid-cols-2 lg:grid-cols-3">
-          <Detail label="Contact name" value={profile.emergencyContactName} />
-          <Detail label="Contact phone" value={profile.emergencyContactPhone} />
-        </dl>
-      </section>
+      <Section title="Emergency contact">
+        <Detail label="Contact name" value={profile.emergencyContactName} /><Detail label="Contact phone" value={profile.emergencyContactPhone} />
+      </Section>
 
-      {editOpen && (
-        <TeacherFormModal
-          isOpen={editOpen}
-          onClose={() => setEditOpen(false)}
-          onSubmit={saveTeacher}
-          teacher={teacher}
-        />
-      )}
+      {editOpen && <TeacherFormModal key={teacher._id} isOpen={editOpen} onClose={() => setEditOpen(false)} onSubmit={saveTeacher} teacher={teacher} />}
     </section>
   );
 }

@@ -1,7 +1,8 @@
 import { useDispatch } from "react-redux";
 import { logout } from "../../features/auth/authSlice";
 import { useNavigate } from "react-router-dom";
-import { LuLogOut } from "react-icons/lu";
+import { FiLogOut } from "react-icons/fi";
+import IconButton from "../UI/IconButton";
 
 export default function Logout() {
   const dispatch = useDispatch();
@@ -13,7 +14,11 @@ export default function Logout() {
   };
 
   return (
-    <button onClick={handleLogout} className="flex-align"><LuLogOut />
-    </button>
+    <IconButton
+      icon={<FiLogOut aria-hidden="true" />}
+      aria-label="Log out"
+      variant="danger"
+      onClick={handleLogout}
+    />
   );
 }

@@ -1,12 +1,12 @@
 import { useEffect } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { FiBell } from "react-icons/fi";
-import toast from "react-hot-toast";
+import IconButton from "../UI/IconButton";
 import { increment, setCount } from "../../features/notification/notificationSlice";
 import socket from "../../socket";
 import API from "../../services/api";
 import notificationSound from "../../assets/notification.mp3";
-import Style from "../../layouts/Header/Header.module.css";
+import { notification } from "../UI/notification";
 
 export default function NotificationBell({ onClick }) {
   const dispatch = useDispatch();
@@ -21,7 +21,7 @@ export default function NotificationBell({ onClick }) {
       })
       .catch((error) => {
         if (active) {
-          toast.error(
+          notification.error(
             error.response?.data?.message || "Unable to load unread notifications",
           );
         }
@@ -43,20 +43,14 @@ export default function NotificationBell({ onClick }) {
 
   return (
     <div className="relative">
-      <button
-        type="button"
+      <IconButton
+        icon={<FiBell />}
         aria-label={`Notifications${count ? `, ${count} unread` : ""}`}
         aria-haspopup="dialog"
         onClick={onClick}
-        className={"flex-align " + Style.iconBtn}
-      >
-        <span className={Style.icon}><FiBell /></span>
-      </button>
-      {count > 0 && (
-        <span className={"flex-align " + Style.bellAlert}>
-          {count > 99 ? "99+" : count}
-        </span>
-      )}
+        badge={count || undefined}
+        className="shrink-0"
+      />
     </div>
   );
 }

@@ -1,179 +1,185 @@
+import { useEffect, useRef, useState } from "react";
 import { useFormik } from "formik";
-import { useState, useEffect, useRef } from "react";
 import * as Yup from "yup";
+import { FaArrowLeft, FaEnvelope, FaLock } from "react-icons/fa";
+import { FiEye, FiEyeOff } from "react-icons/fi";
+import { useDispatch } from "react-redux";
+import { Link, useNavigate } from "react-router-dom";
 import API from "../../../services/api.js";
-import AuthLayout from "../../AuthLayout.jsx";
-import { useDispatch, useSelector } from "react-redux";
 import { loginSuccess } from "../../../features/auth/authSlice.js";
-import { useNavigate, Link } from "react-router-dom";
-import Style from "./Login.module.css";
-import Logo from '../../../assets/images/school-logo.png';
-//Screen
+import { notification } from "../../UI/notification.js";
+import IconButton from "../../UI/IconButton.jsx";
+import AuthLayout from "../../AuthLayout.jsx";
 import ForgotPassword from "./ForgotPassword.jsx";
-//Icon
-import { IoEye, IoEyeOff  } from "react-icons/io5";
-import { IoIosArrowBack } from "react-icons/io";
-
+import styles from "../../AuthLayout.module.css";
 
 export default function Login() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const user = useSelector((state) => state.auth.user);
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [remember, setRemember] = useState(false);
+  const rememberedEmail = localStorage.getItem("rememberEmail") || "";
+  const [remember, setRemember] = useState(Boolean(rememberedEmail));
   const [error, setError] = useState("");
-  const [errors, setErrors] = useState({});
   const [showPassword, setShowPassword] = useState(false);
   const [showForgotPassword, setShowForgotPassword] = useState(false);
   const emailRef = useRef(null);
+
+  const formik = useFormik({
+    initialValues: { email: rememberedEmail, password: "" },
+    validationSchema: Yup.object({
+      email: Yup.string().email("Enter a valid email address").required("Email is required"),
+      password: Yup.string().required("Password is required"),
+    }),
+    onSubmit: async (values) => {
+      setError("");
+      try {
+        const res = await API.post("/auth/login", values);
+        dispatch(loginSuccess(res.data));
+        notification.success("You are signed in.");
+
+        const loggedUser = res.data.user;
+        if (["admin", "teacher", "student", "parent"].includes(loggedUser.role)) {
+          navigate("/dashboard");
+        }
+      } catch (err) {
+        const message = err.response?.data?.message || "Unable to sign in. Check your email and password.";
+        setError(message);
+        notification.error(message, "Sign in failed");
+      }
+    },
+  });
 
   useEffect(() => {
     emailRef.current?.focus();
   }, []);
 
-  // Load saved email
-  useEffect(() => {
-  const savedEmail = localStorage.getItem("rememberEmail");
-    if (savedEmail) {
-      formik.setFieldValue("email", savedEmail);
-      setRemember(true);
+  const handleRememberChange = (event) => {
+    const checked = event.target.checked;
+    setRemember(checked);
+    if (checked) {
+      localStorage.setItem("rememberEmail", formik.values.email);
+    } else {
+      localStorage.removeItem("rememberEmail");
     }
-  }, []);
+  };
 
-  const togglePasswordVisibility = () => {
-    setShowPassword((prev) => !prev);
-  }
-
-  const formik = useFormik({
-     initialValues: { email: "", password: "",},
-    validationSchema: Yup.object({
-      email: Yup.string().email().required("Please enter your username or email"),
-      password: Yup.string().required("Please enter your password"),
-    }),
-    onSubmit: async (values) => {
-      try {
-        const res = await API.post("/auth/login", values);
-        dispatch(loginSuccess(res.data));
-        //navigate("/dashboard");
-        const loggedUser = res.data.user;
-        if (loggedUser.role === "admin") navigate("/dashboard");
-        else if (loggedUser.role === "teacher") navigate("/dashboard");
-        else if (loggedUser.role === "student") navigate("/dashboard");
-        else if (loggedUser.role === "parent") navigate("/dashboard");
-        console.log(res.data)
-      } catch(err) {
-        setError(err?.res?.data?.message || "Invalid credentials" )
-      }
-    },
-  });
+  const handleEmailChange = (event) => {
+    formik.handleChange(event);
+    if (error) setError("");
+    if (remember) localStorage.setItem("rememberEmail", event.target.value);
+  };
 
   return (
-    <AuthLayout>
-      <div className={Style.loginWrap}>
-        <div className={Style.loginContainer}>
-          <div className={Style.loginBox}>
-            <div className={Style.schoolLogo}>
-              <img src={Logo} alt="School Logo" className={Style.logo} />
-              {showForgotPassword && (
-                <button className={Style.backButton} onClick={() => setShowForgotPassword(false)}>
-                  <IoIosArrowBack />
-                </button>
-              )}
+    <AuthLayout
+      title={showForgotPassword ? "" : "Welcome back"}
+      subtitle={showForgotPassword ? "" : "Sign in to continue to your school workspace."}
+      footer={
+        showForgotPassword ? (
+          <button
+            type="button"
+            className={styles.textButton}
+            onClick={() => setShowForgotPassword(false)}
+          >
+            <FaArrowLeft aria-hidden="true" /> Back to sign in
+          </button>
+        ) : (
+          <p className={styles.formFooterText}>
+            New to the school portal?{" "}
+            <Link className={styles.textLink} to="/register">Create an account</Link>
+          </p>
+        )
+      }
+    >
+      {showForgotPassword ? (
+        <ForgotPassword />
+      ) : (
+        <form className={styles.form} onSubmit={formik.handleSubmit} noValidate>
+          {error && (
+            <div className={styles.inlineError} role="alert">
+              {error}
             </div>
-            {!showForgotPassword ? (
-              <>
-                <h2>School management</h2>
-                {error && <div style={{ color: "red" }}>{error}</div>}
-                <form  onSubmit={formik.handleSubmit}>
-                  <div className={Style.formGroup}>
-                    <input 
-                      ref={emailRef}
-                      type="text"
-                      name="email"
-                      value={formik.values.email}
-                      onChange={(e)=>{
-                        formik.handleChange(e);
-                        if (formik.errors.email) {
-                          formik.setFieldError("email", "");
-                        }
-                        if (remember) { // save only if remember checked
-                          localStorage.setItem("rememberEmail", e.target.value);
-                        }
-                      }}
-                      onBlur={formik.handleBlur}
-                      placeholder="Enter the name of school" 
-                      className={formik.touched.email && formik.errors.email ? Style.inputError : ""}
-                    />
-                    {formik.touched.email && formik.errors.email && (
-                      <span className={Style.errorMsg}>
-                        {formik.errors.email}
-                      </span>
-                    )}
+          )}
 
-                  </div>
-                  <div className={Style.formGroup}>
-                    <input 
-                      type={showPassword ? "text" : "password"} 
-                      name="password"
-                      value={formik.values.password}
-                      onChange={(e)=>{
-                        formik.handleChange(e);
-                        
-                         if (formik.errors.password) {
-                            formik.setFieldError("password", "");
-                          }
-                      }}
-                      onBlur={formik.handleBlur}
-                      placeholder="Enter password" 
-                      className={formik.touched.password && formik.errors.password ? Style.inputError : ""}
-                    />
-                    <span className={Style.passwordToggle} onClick={togglePasswordVisibility}>
-                      {showPassword ? <IoEyeOff /> : <IoEye />}
-                    </span>
-                    {formik.touched.password && formik.errors.password && (
-                      <span className={Style.errorMsg}>
-                        {formik.errors.password}
-                      </span>
-                    )}
-                  </div>
-                  <div className={Style.rememberForgot}>
-                    <label>
-                      <input
-                        type="checkbox"
-                        checked={remember}
-                        onChange={(e) => {
-                          const checked = e.target.checked;
-                          setRemember(checked);
-                          if (!checked) {
-                            localStorage.removeItem("rememberEmail");
-                          } else {
-                            localStorage.setItem(
-                              "rememberEmail",
-                              formik.values.email
-                            );
-                          }
-                        }}
-                      /> Remember me
-                    </label>
-                    <button type="button" onClick={() => setShowForgotPassword(true)} className={Style.forgotButton}>
-                      Forgot password?
-                    </button>
-                  </div>
-                  <button type="submit" className={Style.loginButton}>
-                    Login
-                  </button>
-                </form>
-              </>
-            ) : (
-              <ForgotPassword />
+          <div className={styles.field}>
+            <label className={styles.label} htmlFor="login-email">Email address</label>
+            <div className={styles.inputWrap}>
+              <span className={styles.inputIcon} aria-hidden="true"><FaEnvelope /></span>
+              <input
+                ref={emailRef}
+                id="login-email"
+                name="email"
+                type="email"
+                autoComplete="email"
+                placeholder="you@school.edu"
+                className={styles.input}
+                aria-invalid={Boolean(formik.touched.email && formik.errors.email)}
+                aria-describedby={formik.touched.email && formik.errors.email ? "login-email-error" : undefined}
+                {...formik.getFieldProps("email")}
+                onChange={handleEmailChange}
+              />
+            </div>
+            {formik.touched.email && formik.errors.email && (
+              <span id="login-email-error" className={styles.fieldError}>{formik.errors.email}</span>
             )}
           </div>
-        </div>
-        <div className={Style.pictureContainer}>
 
-        </div>
-      </div>
+          <div className={styles.field}>
+            <label className={styles.label} htmlFor="login-password">Password</label>
+            <div className={styles.inputWrap}>
+              <span className={styles.inputIcon} aria-hidden="true"><FaLock /></span>
+              <input
+                id="login-password"
+                name="password"
+                type={showPassword ? "text" : "password"}
+                autoComplete="current-password"
+                placeholder="Enter your password"
+                className={`${styles.input} ${styles.inputWithAction}`}
+                aria-invalid={Boolean(formik.touched.password && formik.errors.password)}
+                aria-describedby={formik.touched.password && formik.errors.password ? "login-password-error" : undefined}
+                {...formik.getFieldProps("password")}
+                onChange={(event) => {
+                  formik.handleChange(event);
+                  if (error) setError("");
+                }}
+              />
+              <IconButton
+                icon={showPassword ? <FiEyeOff aria-hidden="true" /> : <FiEye aria-hidden="true" />}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                variant="default"
+                size="sm"
+                className={`${styles.passwordToggle} auth-password-toggle`}
+                aria-pressed={showPassword}
+                onClick={() => setShowPassword((visible) => !visible)}
+              />
+            </div>
+            {formik.touched.password && formik.errors.password && (
+              <span id="login-password-error" className={styles.fieldError}>{formik.errors.password}</span>
+            )}
+          </div>
+
+          <div className={styles.formOptions}>
+            <label className={styles.rememberLabel}>
+              <input
+                type="checkbox"
+                className={styles.checkbox}
+                checked={remember}
+                onChange={handleRememberChange}
+              />
+              Remember me
+            </label>
+            <button
+              type="button"
+              className={styles.textButton}
+              onClick={() => setShowForgotPassword(true)}
+            >
+              Forgot password?
+            </button>
+          </div>
+
+          <button type="submit" className={styles.primaryButton} disabled={formik.isSubmitting}>
+            {formik.isSubmitting ? "Signing in..." : "Sign in"}
+          </button>
+        </form>
+      )}
     </AuthLayout>
   );
 }

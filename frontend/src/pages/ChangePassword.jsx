@@ -1,39 +1,39 @@
 import { useState } from "react";
 import API from "../services/api";
-import toast from "react-hot-toast";
+import Card from "../components/UI/Card";
+import Input from "../components/UI/Input";
+import Button from "../components/UI/Button";
+import { notification } from "../components/UI/notification";
 
 export default function ChangePassword() {
-  const [form, setForm] = useState({
-    oldPassword: "",
-    newPassword: "",
-  });
+  const [form, setForm] = useState({ oldPassword: "", newPassword: "" });
+  const [saving, setSaving] = useState(false);
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    setSaving(true);
     try {
       await API.post("/auth/change-password", form);
-      toast.success("Password updated");
-    } catch (err) {
-      toast.error(err.response?.data?.message);
+      notification.success("Password updated");
+      setForm({ oldPassword: "", newPassword: "" });
+    } catch (error) {
+      notification.error(error.response?.data?.message || "Unable to update password");
+    } finally {
+      setSaving(false);
     }
   };
 
   return (
-    <div className="p-4">
-      <h2>Change Password</h2>
-
-      <input
-        type="password"
-        placeholder="Old Password"
-        onChange={(e) => setForm({ ...form, oldPassword: e.target.value })}
-      />
-
-      <input
-        type="password"
-        placeholder="New Password"
-        onChange={(e) => setForm({ ...form, newPassword: e.target.value })}
-      />
-
-      <button onClick={handleSubmit}>Update</button>
-    </div>
+    <section className="min-h-full bg-slate-50 p-4 sm:p-6 lg:p-8 dark:bg-slate-950">
+      <Card as="form" onSubmit={handleSubmit} className="mx-auto max-w-lg p-5 sm:p-6">
+        <h1 className="text-page-title font-bold text-slate-950 dark:text-white">Change password</h1>
+        <p className="mt-1 text-sm text-slate-500">Update the password for your account.</p>
+        <div className="mt-5 space-y-4">
+          <Input label="Current password" type="password" required value={form.oldPassword} onChange={(event) => setForm((current) => ({ ...current, oldPassword: event.target.value }))} />
+          <Input label="New password" type="password" required value={form.newPassword} onChange={(event) => setForm((current) => ({ ...current, newPassword: event.target.value }))} />
+        </div>
+        <div className="mt-5 flex justify-end"><Button type="submit" loading={saving}>{saving ? "Updating..." : "Update password"}</Button></div>
+      </Card>
+    </section>
   );
 }

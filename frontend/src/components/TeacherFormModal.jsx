@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { FaCamera, FaUserCircle } from "react-icons/fa";
-import toast from "react-hot-toast";
 import API from "../services/api";
+import FormDialog from "./UI/FormDialog";
+import Input from "./UI/Input";
+import Select from "./UI/Select";
+import { notification } from "./UI/notification";
 
 const emptyProfile = {
   employeeId: "",
@@ -19,8 +22,7 @@ const emptyProfile = {
   emergencyContactPhone: "",
 };
 
-const formatDate = (value) =>
-  value ? new Date(value).toISOString().slice(0, 10) : "";
+const formatDate = (value) => value ? new Date(value).toISOString().slice(0, 10) : "";
 
 const formForTeacher = (teacher) => {
   const { photo: _photo, ...profile } = teacher?.teacherProfile || {};
@@ -36,12 +38,7 @@ const formForTeacher = (teacher) => {
   };
 };
 
-export default function TeacherFormModal({
-  isOpen,
-  onClose,
-  onSubmit,
-  teacher,
-}) {
+export default function TeacherFormModal({ isOpen, onClose, onSubmit, teacher }) {
   const [form, setForm] = useState(() => formForTeacher(teacher));
   const [saving, setSaving] = useState(false);
   const [photoFile, setPhotoFile] = useState(null);
@@ -50,8 +47,7 @@ export default function TeacherFormModal({
   const photoFileRef = useRef(null);
 
   useEffect(() => {
-    if (!teacher?.teacherProfile?.photo) return undefined;
-
+    if (!isOpen || !teacher?.teacherProfile?.photo) return undefined;
     let active = true;
     let createdUrl;
     API.get(`/teachers/${teacher._id}/photo`, { responseType: "blob" })
@@ -63,12 +59,9 @@ export default function TeacherFormModal({
       })
       .catch((error) => {
         if (active && error.response?.status !== 404) {
-          toast.error(
-            error.response?.data?.message || "Unable to load teacher photo",
-          );
+          notification.error(error.response?.data?.message || "Unable to load teacher photo");
         }
       });
-
     return () => {
       active = false;
       if (createdUrl) {
@@ -76,7 +69,7 @@ export default function TeacherFormModal({
         if (photoUrl.current === createdUrl) photoUrl.current = null;
       }
     };
-  }, [teacher]);
+  }, [teacher, isOpen]);
 
   useEffect(
     () => () => {
@@ -84,8 +77,6 @@ export default function TeacherFormModal({
     },
     [],
   );
-
-  if (!isOpen) return null;
 
   const updateProfile = (event) => {
     const { name, value } = event.target;
@@ -99,7 +90,7 @@ export default function TeacherFormModal({
     event.preventDefault();
     setSaving(true);
     try {
-      await onSubmit({
+      return await onSubmit({
         name: form.name.trim(),
         email: form.email.trim(),
         teacherProfile: {
@@ -107,8 +98,6 @@ export default function TeacherFormModal({
           employeeId: form.teacherProfile.employeeId.trim().toUpperCase(),
         },
       }, photoFile);
-    } catch {
-      return;
     } finally {
       setSaving(false);
     }
@@ -118,15 +107,10 @@ export default function TeacherFormModal({
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
-
-    if (
-      !["image/jpeg", "image/png", "image/webp"].includes(file.type) ||
-      file.size > 2 * 1024 * 1024
-    ) {
-      toast.error("Choose a JPG, PNG, or WebP image up to 2 MB");
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 2 * 1024 * 1024) {
+      notification.error("Choose a JPG, PNG, or WebP image up to 2 MB");
       return;
     }
-
     if (photoUrl.current) URL.revokeObjectURL(photoUrl.current);
     const preview = URL.createObjectURL(file);
     photoUrl.current = preview;
@@ -135,182 +119,72 @@ export default function TeacherFormModal({
     setPhotoPreview(preview);
   };
 
-  const inputClass =
-    "mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100";
-  const fields = [
-    ["designation", "Designation", "text"],
-    ["department", "Department", "text"],
-    ["qualification", "Highest qualification", "text"],
-    ["specialization", "Subject specialization", "text"],
-    ["phone", "Phone number", "tel"],
-    ["dateOfBirth", "Date of birth", "date"],
-    ["joiningDate", "Joining date", "date"],
-    ["address", "Address", "text"],
-    ["emergencyContactName", "Emergency contact name", "text"],
-    ["emergencyContactPhone", "Emergency contact phone", "tel"],
-  ];
-
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4">
-      <form
-        onSubmit={handleSubmit}
-        className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl"
-      >
-        <header className="shrink-0 border-b border-slate-100 px-5 py-4 sm:px-6">
-          <h2 className="text-lg font-bold text-slate-900">
-            {teacher ? "Edit teacher profile" : "Add teacher"}
-          </h2>
-          <p className="mt-1 text-xs text-slate-500">
-            {teacher
-              ? "Update staff and employment information."
-              : "Create a staff profile and email secure login credentials to the teacher."}
-          </p>
-        </header>
+    <FormDialog
+      visible={isOpen}
+      onHide={onClose}
+      title={teacher ? "Edit teacher profile" : "Add teacher"}
+      subtitle="Manage contact details and professional information."
+      size="lg"
+      onSubmit={handleSubmit}
+      saving={saving}
+      submitLabel={teacher ? "Save changes" : "Create teacher"}
+    >
+        <section className="space-y-4 md:col-span-2">
+          <div className="grid gap-4 sm:grid-cols-[104px_minmax(0,1fr)]">
+            <label className="premium-file-dropzone flex cursor-pointer flex-col items-center gap-2 text-center">
+              <span className="flex h-20 w-20 items-center justify-center overflow-hidden rounded-2xl border border-[var(--color-form-border)] bg-[var(--color-app-bg)] text-4xl text-[var(--color-muted)]">
+                {photoPreview ? <img src={photoPreview} alt="Teacher profile preview" className="h-full w-full object-cover" /> : <FaUserCircle />}
+              </span>
+              <span className="inline-flex items-center gap-1 text-[var(--color-primary)]"><FaCamera /> {photoPreview ? "Change photo" : "Upload photo"}</span>
+              <span className="text-xs font-normal text-[var(--color-muted)]">JPG, PNG, WebP · Max 2 MB</span>
+              <input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={handlePhotoChange} />
+            </label>
 
-        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 sm:px-6">
-          <section className="space-y-3">
-            <h3 className="border-b border-slate-100 pb-2 text-sm font-semibold text-slate-800">
-              Account details
-            </h3>
-            <div className="grid gap-4 sm:grid-cols-[104px_minmax(0,1fr)]">
-              <label className="flex cursor-pointer flex-col items-center gap-1.5 text-center text-xs font-medium text-slate-600">
-                <span className="flex h-20 w-20 items-center justify-center overflow-hidden rounded-full border border-slate-200 bg-slate-50 text-4xl text-slate-300">
-                  {photoPreview ? (
-                    <img
-                      src={photoPreview}
-                      alt="Teacher profile preview"
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    <FaUserCircle />
-                  )}
-                </span>
-                <span className="inline-flex items-center gap-1 text-indigo-600">
-                  <FaCamera /> {photoPreview ? "Change photo" : "Upload photo"}
-                </span>
-                <span className="text-[10px] font-normal text-slate-400">
-                  JPG, PNG, WebP · Max 2 MB
-                </span>
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  className="sr-only"
-                  onChange={handlePhotoChange}
-                />
-              </label>
-
-              <div className="grid gap-x-4 gap-y-2.5 sm:grid-cols-2">
-                <label className="block text-xs font-medium text-slate-700">
-                  Full name *
-                  <input
-                    required
-                    maxLength={50}
-                    value={form.name}
-                    onChange={(event) =>
-                      setForm((current) => ({ ...current, name: event.target.value }))
-                    }
-                    className={inputClass}
-                  />
-                </label>
-                <label className="block text-xs font-medium text-slate-700">
-                  Work email *
-                  <input
-                    required
-                    type="email"
-                    value={form.email}
-                    onChange={(event) =>
-                      setForm((current) => ({ ...current, email: event.target.value }))
-                    }
-                    className={inputClass}
-                  />
-                </label>
-                <label className="block text-xs font-medium text-slate-700">
-                  Employee ID *
-                  <input
-                    required
-                    maxLength={30}
-                    value={form.teacherProfile.employeeId}
-                    onChange={updateProfile}
-                    name="employeeId"
-                    className={inputClass}
-                  />
-                </label>
-                <label className="block text-xs font-medium text-slate-700">
-                  Gender *
-                  <select
-                    required
-                    value={form.teacherProfile.gender}
-                    onChange={updateProfile}
-                    name="gender"
-                    className={inputClass}
-                  >
-                    <option value="">Select gender</option>
-                    <option value="female">Female</option>
-                    <option value="male">Male</option>
-                    <option value="other">Other</option>
-                  </select>
-                </label>
-              </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Input label="Full name *" required maxLength={50} value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} />
+              <Input label="Work email *" required type="email" value={form.email} onChange={(event) => setForm((current) => ({ ...current, email: event.target.value }))} />
+              <Input label="Employee ID *" required maxLength={30} value={form.teacherProfile.employeeId} onChange={updateProfile} name="employeeId" />
+              <Select label="Gender *" required value={form.teacherProfile.gender} onChange={updateProfile} name="gender">
+                <option value="">Select gender</option><option value="female">Female</option><option value="male">Male</option><option value="other">Other</option>
+              </Select>
             </div>
-          </section>
+          </div>
+        </section>
 
-          <section className="space-y-3">
-            <h3 className="border-b border-slate-100 pb-2 text-sm font-semibold text-slate-800">
-              Professional information
-            </h3>
-            <div className="grid gap-x-3 gap-y-2.5 sm:grid-cols-2 lg:grid-cols-3">
-              {fields.map(([name, label, type]) => (
-                <label
-                  key={name}
-                  className="block text-xs font-medium text-slate-700"
-                >
-                  {label} *
-                  <input
-                    required
-                    type={type}
-                    name={name}
-                    value={form.teacherProfile[name]}
-                    onChange={updateProfile}
-                    maxLength={name === "address" ? 500 : undefined}
-                    className={inputClass}
-                  />
-                </label>
-              ))}
-              <label className="block text-xs font-medium text-slate-700">
-                Employment type *
-                <select
-                  required
-                  name="employmentType"
-                  value={form.teacherProfile.employmentType}
-                  onChange={updateProfile}
-                  className={inputClass}
-                >
-                  <option value="full_time">Full-time</option>
-                  <option value="part_time">Part-time</option>
-                  <option value="contract">Contract</option>
-                </select>
-              </label>
-            </div>
-          </section>
-        </div>
-
-        <footer className="flex shrink-0 justify-end gap-2 border-t border-slate-100 bg-white px-5 py-3 sm:px-6">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={saving}
-            className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
-          >
-            {saving ? "Saving..." : teacher ? "Save changes" : "Create teacher"}
-          </button>
-        </footer>
-      </form>
-    </div>
+        <section className="border-t border-[var(--color-border)] pt-6 md:col-span-2">
+          <h3 className="mb-4 text-[var(--font-size-section-title)] font-semibold text-[var(--color-text)]">Professional information</h3>
+          <div className="grid gap-4 md:grid-cols-2 md:gap-6">
+            {[
+              ["designation", "Designation", "text"],
+              ["department", "Department", "text"],
+              ["qualification", "Highest qualification", "text"],
+              ["specialization", "Subject specialization", "text"],
+              ["phone", "Phone number", "tel"],
+              ["dateOfBirth", "Date of birth", "date"],
+              ["joiningDate", "Joining date", "date"],
+              ["emergencyContactName", "Emergency contact name", "text"],
+              ["emergencyContactPhone", "Emergency contact phone", "tel"],
+            ].map(([name, label, type]) => (
+              <Input key={name} label={`${label} *`} required type={type} name={name} value={form.teacherProfile[name]} onChange={updateProfile} maxLength={name === "address" ? 500 : undefined} />
+            ))}
+            <Select label="Employment type *" required name="employmentType" value={form.teacherProfile.employmentType} onChange={updateProfile}>
+              <option value="full_time">Full-time</option><option value="part_time">Part-time</option><option value="contract">Contract</option>
+            </Select>
+            <label className="premium-field block md:col-span-2">
+              <span className="premium-field-label mb-1.5 block">Address <span className="premium-required-marker">*</span></span>
+              <textarea
+                name="address"
+                value={form.teacherProfile.address}
+                onChange={updateProfile}
+                maxLength={500}
+                rows={3}
+                required
+                className="premium-form-control mt-1.5 w-full resize-y rounded-[var(--radius-control)] border px-3.5 py-2.5 text-sm"
+              />
+            </label>
+          </div>
+        </section>
+    </FormDialog>
   );
 }
