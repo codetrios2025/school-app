@@ -7,8 +7,9 @@ const SchoolSettings = require("../models/SchoolSettings");
 const Student = require("../models/Student");
 const TeacherAssignment = require("../models/TeacherAssignment");
 const User = require("../models/User");
+const StudentEnrollment = require("../models/StudentEnrollment");
 
-exports.getAdminDashboard = async (_req, res) => {
+exports.getAdminDashboard = async (req, res) => {
   try {
     const today = new Date().toISOString().slice(0, 10);
     const [
@@ -22,12 +23,15 @@ exports.getAdminDashboard = async (_req, res) => {
       notifications,
       schoolSettings,
     ] = await Promise.all([
-      Student.countDocuments({ status: "active" }),
+      StudentEnrollment.countDocuments({
+        academicYearId: req.academicYear._id,
+        status: { $in: ["enrolled", "repeated"] },
+      }),
       User.countDocuments({ role: "teacher", status: "active" }),
       Class.countDocuments(),
-      Attendance.countDocuments({ date: today }),
+      Attendance.countDocuments({ date: today, academicYearId: req.academicYear._id }),
       Attendance.aggregate([
-        { $match: { date: today } },
+        { $match: { date: today, academicYearId: req.academicYear._id } },
         { $unwind: "$records" },
         {
           $group: {
@@ -42,6 +46,7 @@ exports.getAdminDashboard = async (_req, res) => {
         },
       ]),
       Fee.aggregate([
+        { $match: { academicYearId: req.academicYear._id } },
         {
           $project: {
             amount: 1,
@@ -61,7 +66,7 @@ exports.getAdminDashboard = async (_req, res) => {
           },
         },
       ]),
-      Attendance.find({ date: { $lte: today } })
+      Attendance.find({ date: { $lte: today }, academicYearId: req.academicYear._id })
         .populate("classId", "className section")
         .populate("subjectId", "name")
         .sort({ date: -1, createdAt: -1 })
@@ -79,6 +84,7 @@ exports.getAdminDashboard = async (_req, res) => {
       success: true,
       data: {
         today,
+        academicYear: req.academicYear,
         schoolName: schoolSettings?.schoolName || "",
         summary: {
           students,
@@ -127,7 +133,7 @@ exports.getTeacherDashboard = async (req, res) => {
     const [teacher, assignments, classTeacherClasses, notifications, unreadNotifications] =
       await Promise.all([
         User.findById(req.user.id).select("name email teacherProfile status"),
-        TeacherAssignment.find({ teacherId: req.user.id })
+        TeacherAssignment.find({ teacherId: req.user.id, academicYearId: req.academicYear._id })
           .populate("classId", "className section")
           .populate("subjectId", "name")
           .sort({ createdAt: -1 }),
@@ -163,13 +169,9 @@ exports.getTeacherDashboard = async (req, res) => {
             Student.aggregate([
               {
                 $match: {
-                  classId: {
-                    $in: classIds.map((id) => new mongoose.Types.ObjectId(id)),
-                  },
-                  $or: [
-                    { status: "active" },
-                    { status: { $exists: false } },
-                  ],
+                  classId: { $in: classIds.map((id) => new mongoose.Types.ObjectId(id)) },
+                  academicYearId: req.academicYear._id,
+                  status: { $in: ["enrolled", "repeated"] },
                 },
               },
               { $group: { _id: "$classId", count: { $sum: 1 } } },
@@ -178,10 +180,12 @@ exports.getTeacherDashboard = async (req, res) => {
               teacherId: req.user.id,
               classId: { $in: classIds },
               date: today,
+              academicYearId: req.academicYear._id,
             }).select("classId subjectId date records"),
             Attendance.find({
               teacherId: req.user.id,
               classId: { $in: classIds },
+              academicYearId: req.academicYear._id,
             })
               .populate("classId", "className section")
               .populate("subjectId", "name")
@@ -211,6 +215,7 @@ exports.getTeacherDashboard = async (req, res) => {
       data: {
         teacher,
         today,
+        academicYear: req.academicYear,
         summary: {
           classes: classes.length,
           students: classes.reduce((sum, item) => sum + item.studentCount, 0),

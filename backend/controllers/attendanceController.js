@@ -6,6 +6,8 @@ const Class = require("../models/Class");
 const Subject = require("../models/Subject");
 const User = require("../models/User");
 const TeacherAssignment = require("../models/TeacherAssignment");
+const StudentEnrollment = require("../models/StudentEnrollment");
+const { getPortalChildren } = require("../services/portalAccess");
 const { sendEmail } = require("../utils/sendEmail");
 const { sendWhatsApp } = require("../utils/sendWhatsApp");
 
@@ -15,20 +17,6 @@ const isValidCalendarDate = (date) => {
   if (!isValidDate(date)) return false;
   const parsed = new Date(`${date}T00:00:00.000Z`);
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
-};
-
-const getStudentsForUser = async (user) => {
-  if (user.role === "student") {
-    return Student.find({ userId: user.id });
-  }
-  if (user.role === "parent") {
-    const account = await User.findById(user.id).select("email");
-    if (!account?.email) return [];
-    return Student.find({
-      parentEmail: account.email,
-    });
-  }
-  return [];
 };
 
 const ensureTeacherAssignment = async (user, classId, subjectId) => {
@@ -158,7 +146,7 @@ exports.getAttendanceClasses = async (req, res) => {
       }));
     } else {
       const [assignments, classTeacherClasses] = await Promise.all([
-        TeacherAssignment.find({ teacherId: req.user.id })
+        TeacherAssignment.find({ teacherId: req.user.id, academicYearId: req.academicYear?._id })
           .populate("classId", "className section")
           .populate("subjectId", "name")
           .sort({ createdAt: -1 })
@@ -241,6 +229,16 @@ exports.markAttendance = async (req, res) => {
         message: "Enter a valid attendance date",
       });
     }
+    if (
+      req.academicYear &&
+      (parsedDate < req.academicYear.startDate ||
+        parsedDate > req.academicYear.endDate)
+    ) {
+      return res.status(400).json({
+        success: false,
+        message: "Attendance date must fall within the selected academic year",
+      });
+    }
     const [schoolClass, subject, permitted] = await Promise.all([
       Class.findById(classId),
       Subject.findById(subjectId),
@@ -273,28 +271,33 @@ exports.markAttendance = async (req, res) => {
       });
     }
 
-    const activeStudentFilter = {
+    const activeEnrollments = await StudentEnrollment.find({
       classId,
-      $or: [{ status: "active" }, { status: { $exists: false } }],
-    };
-    const [students, activeClassStudentCount] = await Promise.all([
-      Student.find({
-        _id: { $in: studentIds },
-        ...activeStudentFilter,
-      }).populate("userId", "name"),
-      Student.countDocuments(activeStudentFilter),
-    ]);
-    if (
-      students.length !== studentIds.length ||
-      students.length !== activeClassStudentCount
-    ) {
+      academicYearId: req.academicYear?._id,
+      status: { $in: ["enrolled", "repeated", "promoted"] },
+    }).select("studentId");
+    const activeStudentIds = await Student.find({
+      _id: { $in: activeEnrollments.map((enrollment) => enrollment.studentId) },
+      status: { $ne: "inactive" },
+    }).distinct("_id");
+    const activeIdSet = new Set(activeStudentIds.map(String));
+    if (studentIds.length !== activeIdSet.size || studentIds.some((id) => !activeIdSet.has(id))) {
       return res.status(400).json({
         success: false,
         message: "Attendance must include every active student in the selected class",
       });
     }
+    const students = await Student.find({ _id: { $in: studentIds } })
+      .populate("userId", "name");
 
-    const existing = await Attendance.findOne({ classId, subjectId, date });
+    const attendanceKey = {
+      classId,
+      subjectId,
+      date,
+      ...(req.academicYear && { academicYearId: req.academicYear._id }),
+      schoolId: req.academicYear?.schoolId || req.user.schoolId || null,
+    };
+    const existing = await Attendance.findOne(attendanceKey);
     const oldStatuses = new Map(
       (existing?.records || []).map((record) => [
         record.studentId.toString(),
@@ -310,12 +313,14 @@ exports.markAttendance = async (req, res) => {
       .map((record) => String(record.studentId));
 
     const attendance = await Attendance.findOneAndUpdate(
-      { classId, subjectId, date },
+      attendanceKey,
       {
         $set: {
           classId,
           subjectId,
           date,
+          ...(req.academicYear && { academicYearId: req.academicYear._id }),
+          schoolId: req.academicYear?.schoolId || req.user.schoolId || null,
           teacherId: req.user.id,
           records,
         },
@@ -371,12 +376,17 @@ exports.getStudentsByClass = async (req, res) => {
     if (!(await canAccessTeacherClass(req.user, classId))) {
       return res.status(403).json({ success: false, message: "Forbidden" });
     }
-    const students = await Student.find({
+    const enrollments = await StudentEnrollment.find({
       classId,
-      $or: [{ status: "active" }, { status: { $exists: false } }],
+      academicYearId: req.academicYear?._id,
+      status: { $in: ["enrolled", "repeated", "promoted"] },
     })
-      .populate("userId", "name")
-      .sort({ rollNumber: 1 });
+      .populate({ path: "studentId", match: { status: { $ne: "inactive" } }, populate: { path: "userId", select: "name" } })
+      .sort({ rollNumber: 1 })
+      .lean();
+    const students = enrollments
+      .filter((enrollment) => enrollment.studentId)
+      .map((enrollment) => ({ ...enrollment.studentId, rollNumber: enrollment.rollNumber }));
     return res.json({ success: true, data: students });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
@@ -395,7 +405,11 @@ exports.getAttendanceByDate = async (req, res) => {
     if (!(await canAccessTeacherClass(req.user, classId))) {
       return res.status(403).json({ success: false, message: "Forbidden" });
     }
-    const data = await Attendance.find({ classId, date })
+    const data = await Attendance.find({
+      classId,
+      date,
+      ...(req.academicYear && { academicYearId: req.academicYear._id }),
+    })
       .populate("classId", "className section")
       .populate("subjectId", "name")
       .populate("teacherId", "name");
@@ -417,7 +431,12 @@ exports.getAttendanceByClassDate = async (req, res) => {
     if (!(await ensureTeacherAssignment(req.user, classId, subjectId))) {
       return res.status(403).json({ success: false, message: "Forbidden" });
     }
-    const data = await Attendance.findOne({ classId, subjectId, date });
+    const data = await Attendance.findOne({
+      classId,
+      subjectId,
+      date,
+      ...(req.academicYear && { academicYearId: req.academicYear._id }),
+    });
     return res.json({ success: true, data });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
@@ -426,10 +445,15 @@ exports.getAttendanceByClassDate = async (req, res) => {
 
 exports.getMyAttendance = async (req, res) => {
   try {
-    const students = await getStudentsForUser(req.user);
+    const linkedChildren = await getPortalChildren(req);
+    const students = linkedChildren.map(({ student }) => student);
     if (!students.length) return res.json({ success: true, data: [], summary: null });
     const studentIds = students.map((student) => student._id);
-    const filter = { "records.studentId": { $in: studentIds } };
+    const filter = {
+      "records.studentId": { $in: studentIds },
+      academicYearId: req.academicYear._id,
+      schoolId: req.academicYear.schoolId || null,
+    };
     const month = req.query.month ? Number(req.query.month) : null;
     const year = req.query.year ? Number(req.query.year) : null;
     if (req.query.month || req.query.year) {
@@ -561,6 +585,7 @@ exports.getClassReport = async (req, res) => {
     const attendanceFilter = {
       classId,
       date: { $gte: startDate, $lte: endDate },
+      ...(req.academicYear && { academicYearId: req.academicYear._id }),
     };
     if (subjectId) attendanceFilter.subjectId = subjectId;
     const [attendanceRecords, roster] = await Promise.all([
@@ -568,19 +593,23 @@ exports.getClassReport = async (req, res) => {
       .populate("subjectId", "name")
       .populate("records.studentId", "rollNumber userId")
       .sort({ date: 1, subjectId: 1 }),
-      Student.find({ classId })
-      .populate("userId", "name")
-      .sort({ rollNumber: 1 })
-      .lean(),
+      StudentEnrollment.find({
+        classId,
+        academicYearId: req.academicYear?._id,
+        status: { $in: ["enrolled", "repeated", "promoted"] },
+      })
+        .populate({ path: "studentId", select: "rollNumber userId", populate: { path: "userId", select: "name" } })
+        .sort({ rollNumber: 1 })
+        .lean(),
     ]);
 
     const studentSummary = new Map(
-      roster.map((student) => [
+      roster.filter((item) => item.studentId).map(({ studentId: student, rollNumber }) => [
         student._id.toString(),
         {
           studentId: student._id,
           studentName: student.userId?.name || "Student",
-          rollNumber: student.rollNumber || "",
+          rollNumber: rollNumber || student.rollNumber || "",
           total: 0,
           present: 0,
           absent: 0,

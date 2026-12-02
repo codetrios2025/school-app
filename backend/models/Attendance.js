@@ -7,6 +7,12 @@ const attendanceSchema = new mongoose.Schema(
       ref: "Class",
       required: true,
     },
+    academicYearId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "AcademicYear",
+      index: true,
+    },
+    schoolId: { type: mongoose.Schema.Types.ObjectId, default: null, index: true },
 
     subjectId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -42,7 +48,10 @@ const attendanceSchema = new mongoose.Schema(
   { timestamps: true },
 );
 
-attendanceSchema.index({ classId: 1, subjectId: 1, date: 1 }, { unique: true });
+attendanceSchema.index(
+  { classId: 1, subjectId: 1, date: 1, academicYearId: 1 },
+  { unique: true },
+);
 attendanceSchema.index({ "records.studentId": 1, date: -1 });
 
 module.exports = mongoose.model("Attendance", attendanceSchema);

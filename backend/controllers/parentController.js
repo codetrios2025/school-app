@@ -3,6 +3,7 @@ const Attendance = require("../models/Attendance");
 const Fee = require("../models/Fee");
 const Notification = require("../models/Notification");
 const Student = require("../models/Student");
+const StudentEnrollment = require("../models/StudentEnrollment");
 const User = require("../models/User");
 
 const serializeFee = (fee) => {
@@ -74,23 +75,49 @@ exports.getParentDashboard = async (req, res) => {
       });
     }
 
-    const studentIds = students.map((student) => student._id);
+    const enrollments = await StudentEnrollment.find({
+      studentId: { $in: students.map((student) => student._id) },
+      academicYearId: req.academicYear?._id,
+      status: { $in: ["enrolled", "repeated"] },
+    })
+      .populate("classId", "className section")
+      .lean();
+    const enrollmentByStudent = new Map(
+      enrollments.map((enrollment) => [String(enrollment.studentId), enrollment]),
+    );
+    const currentStudents = students.filter((student) =>
+      enrollmentByStudent.has(String(student._id)),
+    );
+    if (currentStudents.length === 0) {
+      return res.json({
+        success: true,
+        data: { students: [], notifications: [], summary: null },
+      });
+    }
+
+    const studentIds = currentStudents.map((student) => student._id);
     const studentUserIds = students
       .map((student) => student.userId?._id)
       .filter(Boolean);
     const classIds = [
       ...new Set(
-        students
-          .map((student) => student.classId?._id?.toString())
+        enrollments
+          .map((enrollment) => enrollment.classId?._id?.toString())
           .filter(Boolean),
       ),
     ];
     const [attendanceRecords, feeRecords, notifications] = await Promise.all([
-      Attendance.find({ "records.studentId": { $in: studentIds } })
+      Attendance.find({
+        "records.studentId": { $in: studentIds },
+        academicYearId: req.academicYear?._id,
+      })
         .populate("subjectId", "name")
         .sort({ date: -1 })
         .limit(100),
-      Fee.find({ studentId: { $in: studentIds } }).sort({ dueDate: 1 }),
+      Fee.find({
+        studentId: { $in: studentIds },
+        academicYearId: req.academicYear?._id,
+      }).sort({ dueDate: 1 }),
       Notification.find({
         $or: [
           { recipients: { $in: [user._id, ...studentUserIds] } },
@@ -104,7 +131,8 @@ exports.getParentDashboard = async (req, res) => {
         .populate("sender", "name"),
     ]);
 
-    const childData = students.map((student) => {
+    const childData = currentStudents.map((student) => {
+      const enrollment = enrollmentByStudent.get(String(student._id));
       const childAttendance = attendanceRecords
         .map((attendance) => {
           const record = attendance.records.find(
@@ -134,10 +162,10 @@ exports.getParentDashboard = async (req, res) => {
         name: student.userId?.name || "Student",
         email: student.userId?.email || "",
         admissionNo: student.admissionNo || "",
-        rollNumber: student.rollNumber,
+        rollNumber: enrollment.rollNumber,
         status: student.status,
-        className: student.classId?.className || "",
-        section: student.classId?.section || "",
+        className: enrollment.classId?.className || "",
+        section: enrollment.classId?.section || "",
         attendance: {
           total: totalAttendance,
           present: presentCount,

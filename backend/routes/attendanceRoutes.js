@@ -14,42 +14,75 @@ const {
 } = require("../controllers/attendanceController");
 
 const { protect, authorize } = require("../middleware/authMiddleware");
+const { resolveAcademicYear, requireWritableAcademicYear } = require("../middleware/academicYear");
 
 // ➕ Mark Attendance (Teacher/Admin)
-router.post("/", protect, authorize("teacher", "admin"), markAttendance);
+router.post(
+  "/",
+  protect,
+  authorize("attendance", "create", {
+    requireAll: [{ module: "attendance", action: "edit" }],
+  }),
+  resolveAcademicYear,
+  requireWritableAcademicYear,
+  markAttendance,
+);
 
 router.get(
   "/settings/notifications",
   protect,
-  authorize("admin"),
+  authorize("attendance", "view", { legacyRoles: ["admin"] }),
   getNotificationSettings,
 );
 router.put(
   "/settings/notifications",
   protect,
-  authorize("admin"),
+  authorize("attendance", "edit", { legacyRoles: ["admin"] }),
   updateNotificationSettings,
 );
 router.get(
   "/classes",
   protect,
-  authorize("admin", "teacher"),
+  authorize("attendance", "view", { legacyRoles: ["admin", "teacher"] }),
+  resolveAcademicYear,
   getAttendanceClasses,
 );
-router.get("/students/:classId", protect, authorize("admin", "teacher"), getStudentsByClass);
-router.get("/my", protect, authorize("student", "parent"), getMyAttendance);
+router.get(
+  "/students/:classId",
+  protect,
+  authorize("attendance", "view", { legacyRoles: ["admin", "teacher"] }),
+  resolveAcademicYear,
+  getStudentsByClass,
+);
+router.get(
+  "/my",
+  protect,
+  authorize("portal", "view", { legacyRoles: ["student", "parent"] }),
+  resolveAcademicYear,
+  getMyAttendance,
+);
 router.get(
   "/report",
   protect,
-  authorize("admin", "teacher"),
+  authorize("attendance_reports", "view", {
+    legacyRoles: ["admin", "teacher"],
+  }),
+  resolveAcademicYear,
   getClassReport,
 );
 router.get(
   "/by-date",
   protect,
-  authorize("admin", "teacher"),
+  authorize("attendance", "view", { legacyRoles: ["admin", "teacher"] }),
+  resolveAcademicYear,
   getAttendanceByClassDate,
 );
-router.get("/", protect, authorize("admin", "teacher"), getAttendanceByDate);
+router.get(
+  "/",
+  protect,
+  authorize("attendance", "view", { legacyRoles: ["admin", "teacher"] }),
+  resolveAcademicYear,
+  getAttendanceByDate,
+);
 
 module.exports = router;

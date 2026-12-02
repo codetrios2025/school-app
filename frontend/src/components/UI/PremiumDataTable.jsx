@@ -10,6 +10,7 @@ import SearchInput from "./SearchInput";
 import SecondaryButton from "./SecondaryButton";
 import SkeletonLoader from "./SkeletonLoader";
 import { ActionCell } from "./tableTemplates";
+import { usePermission } from "../../features/auth/permissions";
 
 function TableSkeleton({ columns, rows, hasActions, selectableRows }) {
   const count = columns.length + Number(hasActions) + Number(selectableRows);
@@ -74,13 +75,33 @@ export default function PremiumDataTable({
   dataKey = "_id",
   globalFilterFields,
   addIcon = <FiPlus aria-hidden="true" />,
+  permissionModule,
 }) {
   const dataTableRef = useRef(null);
   const [localSearch, setLocalSearch] = useState("");
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const canCreate = usePermission(permissionModule, "create");
+  const canView = usePermission(
+    permissionModule,
+    rowActions?.permissionActions?.view || "view",
+  );
+  const canEdit = usePermission(
+    permissionModule,
+    rowActions?.permissionActions?.edit || "edit",
+  );
+  const canDelete = usePermission(
+    permissionModule,
+    rowActions?.permissionActions?.delete || "delete",
+  );
+  const canExport = usePermission(permissionModule, "export");
+  const showAdd = onAdd && (!permissionModule || canCreate);
   const search = searchValue ?? localSearch;
-  const hasActions = Boolean(rowActions?.view || rowActions?.edit || rowActions?.delete);
+  const hasActions = Boolean(
+    (rowActions?.view && (!permissionModule || canView)) ||
+    (rowActions?.edit && (!permissionModule || canEdit)) ||
+    (rowActions?.delete && (!permissionModule || canDelete)),
+  );
   const resolvedFilterFields = useMemo(
     () => globalFilterFields || columns.map((column) => column.filterField || column.field).filter(Boolean),
     [columns, globalFilterFields],
@@ -120,7 +141,7 @@ export default function PremiumDataTable({
             {title && <h2 className="premium-heading text-section-title font-semibold text-[var(--color-text)]">{title}</h2>}
             {subtitle && <p className="mt-1 text-muted-copy text-muted">{subtitle}</p>}
           </div>
-          {onAdd && <PrimaryButton onClick={onAdd} icon={addIcon}>{addLabel}</PrimaryButton>}
+          {showAdd && <PrimaryButton onClick={onAdd} icon={addIcon}>{addLabel}</PrimaryButton>}
         </div>
         <div className="flex min-w-0 flex-col gap-3 2xl:flex-row 2xl:items-center 2xl:justify-between">
           <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center xl:flex-nowrap xl:gap-1">
@@ -135,7 +156,9 @@ export default function PremiumDataTable({
           </div>
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
             {toolbarActions}
-            <SecondaryButton className="premium-toolbar-control" onClick={exportRows} icon={<FiDownload aria-hidden="true" />}>Export</SecondaryButton>
+            {(!permissionModule || canExport) && (
+              <SecondaryButton className="premium-toolbar-control" onClick={exportRows} icon={<FiDownload aria-hidden="true" />}>Export</SecondaryButton>
+            )}
           </div>
         </div>
       </div>
@@ -156,7 +179,7 @@ export default function PremiumDataTable({
           icon={<FiUsers />}
           title={emptyTitle}
           description={emptyMessage}
-          action={onAdd && <PrimaryButton onClick={onAdd} icon={addIcon}>{addLabel}</PrimaryButton>}
+          action={showAdd && <PrimaryButton onClick={onAdd} icon={addIcon}>{addLabel}</PrimaryButton>}
         />
       ) : (
         <div className="min-w-0">
@@ -194,7 +217,7 @@ export default function PremiumDataTable({
                 icon={<FiUsers />}
                 title={emptyTitle}
                 description={emptyMessage}
-                action={onAdd && <PrimaryButton onClick={onAdd} icon={addIcon}>{addLabel}</PrimaryButton>}
+                action={showAdd && <PrimaryButton onClick={onAdd} icon={addIcon}>{addLabel}</PrimaryButton>}
               />
             )}
             className="premium-data-table"
@@ -225,10 +248,26 @@ export default function PremiumDataTable({
                   <ActionCell
                     rowData={rowData}
                     rowLabel={rowActions.getLabel?.(rowData) || "record"}
-                    onView={rowActions.view}
-                    onEdit={rowActions.edit}
-                    onDeleteRequest={rowActions.delete ? setDeleteTarget : undefined}
-                    moreActions={rowActions.moreActions?.(rowData)}
+                    onView={
+                      (!permissionModule || canView) &&
+                      rowActions.canView?.(rowData) !== false
+                        ? rowActions.view
+                        : undefined
+                    }
+                    onEdit={
+                      (!permissionModule || canEdit) &&
+                      rowActions.canEdit?.(rowData) !== false
+                        ? rowActions.edit
+                        : undefined
+                    }
+                    onDeleteRequest={
+                      (!permissionModule || canDelete) &&
+                      rowActions.canDelete?.(rowData) !== false &&
+                      rowActions.delete
+                        ? setDeleteTarget
+                        : undefined
+                    }
+                    moreActions={(!permissionModule || canEdit) ? rowActions.moreActions?.(rowData) : []}
                   />
                 )}
                 sortable={false}

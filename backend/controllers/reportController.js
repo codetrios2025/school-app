@@ -1,4 +1,7 @@
+const mongoose = require("mongoose");
 const Attendance = require("../models/Attendance");
+const Student = require("../models/Student");
+const User = require("../models/User");
 
 // 📊 Class Report (date range)
 exports.getClassReport = async (req, res) => {
@@ -8,6 +11,7 @@ exports.getClassReport = async (req, res) => {
     const data = await Attendance.find({
       classId,
       date: { $gte: fromDate, $lte: toDate },
+      academicYearId: req.academicYear?._id,
     }).populate("records.studentId", "name");
 
     res.json({ success: true, data });
@@ -20,6 +24,47 @@ exports.getClassReport = async (req, res) => {
 exports.getStudentReport = async (req, res) => {
   try {
     const { studentId, month } = req.query;
+    if (!mongoose.Types.ObjectId.isValid(studentId)) {
+      return res.status(400).json({
+        success: false,
+        message: "Invalid student ID",
+      });
+    }
+
+    const isStaff = ["admin", "teacher"].includes(req.user.role);
+    if (!isStaff) {
+      if (!["student", "parent"].includes(req.user.role)) {
+        return res.status(403).json({
+          success: false,
+          message: "You cannot view student attendance reports",
+        });
+      }
+
+      const studentFilter = { _id: studentId };
+      if (req.user.role === "student") {
+        studentFilter.userId = req.user.id;
+      } else {
+        const parent = await User.findById(req.user.id).select("email");
+        if (!parent?.email) {
+          return res.status(403).json({
+            success: false,
+            message: "You cannot view student attendance reports",
+          });
+        }
+        studentFilter.parentEmail = new RegExp(
+          `^${parent.email.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
+          "i",
+        );
+      }
+
+      const ownedStudent = await Student.exists(studentFilter);
+      if (!ownedStudent) {
+        return res.status(403).json({
+          success: false,
+          message: "You cannot view this student's attendance report",
+        });
+      }
+    }
 
     const start = `${month}-01`;
     const end = `${month}-31`;
@@ -27,6 +72,7 @@ exports.getStudentReport = async (req, res) => {
     const records = await Attendance.find({
       date: { $gte: start, $lte: end },
       "records.studentId": studentId,
+      academicYearId: req.academicYear?._id,
     });
 
     let present = 0;

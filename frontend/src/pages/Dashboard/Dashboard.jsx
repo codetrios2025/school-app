@@ -1,6 +1,6 @@
 import { useSelector } from "react-redux";
 import AdminDashboard from "../AdminDashboard";
-import ParentDashboard from "../ParentDashboard";
+import { Navigate } from "react-router-dom";
 import TeacherDashboard from "../TeacherDashboard";
 
 export default function Dashboard() {
@@ -11,7 +11,7 @@ export default function Dashboard() {
   if (user.role === "admin") return <AdminDashboard />;
   if (user.role === "teacher") return <TeacherDashboard />;
   if (user.role === "parent" || user.role === "student")
-    return <ParentDashboard />;
+    return <Navigate to="/portal/dashboard" replace />;
 
   return <div>No dashboard available</div>;
 }

@@ -9,10 +9,12 @@ import StatCard from "../components/UI/StatCard";
 import StatusBadgePrimitive from "../components/UI/StatusBadge";
 import { DateCell, PersonCell } from "../components/UI/tableTemplates";
 import { notify } from "../utils/toast.jsx";
+import { usePermission } from "../features/auth/permissions";
 
 const PAGE_SIZE = 6;
 
 export default function ClassPage() {
+  const canEditClasses = usePermission("classes", "edit");
   const [classes, setClasses] = useState([]);
   const [teachers, setTeachers] = useState([]);
   const [search, setSearch] = useState("");
@@ -54,6 +56,7 @@ export default function ClassPage() {
 
   useEffect(() => {
     let active = true;
+    if (!canEditClasses) return undefined;
     API.get("/teachers", { params: { page: 1, limit: 100, status: "active" } })
       .then((response) => {
         if (active) setTeachers(response.data.data || []);
@@ -64,7 +67,7 @@ export default function ClassPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [canEditClasses]);
 
   const handleSubmit = async (form) => {
     try {
@@ -222,6 +225,7 @@ export default function ClassPage() {
       </div>
 
       <PremiumDataTable
+        permissionModule="classes"
         columns={columns}
         data={classes}
         loading={loading}

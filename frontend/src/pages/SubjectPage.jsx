@@ -157,6 +157,7 @@ export default function SubjectPage() {
       </div>
 
       <PremiumDataTable
+        permissionModule="subjects"
         columns={columns}
         data={subjects}
         loading={loading}

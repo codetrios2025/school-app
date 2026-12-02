@@ -18,6 +18,9 @@ import Badge from "../components/ui/Badge";
 import EmptyState from "../components/ui/EmptyState";
 import { Skeleton } from "../components/ui/Skeleton";
 import PageHeader from "../components/UI/PageHeader";
+import Can from "../components/Can";
+import UpcomingExamsCard from "../components/UpcomingExamsCard";
+import TodayScheduleCard from "../components/TodayScheduleCard";
 
 const dateLabel = (date) =>
   new Date(`${date}T00:00:00`).toLocaleDateString(undefined, {
@@ -93,11 +96,11 @@ export default function TeacherDashboard() {
     <section className="min-h-full animate-fade-in space-y-6 p-4 sm:p-6 lg:p-8">
       <PageHeader
         title="Dashboard"
-        subtitle={`${dateLabel(data.today)} · Teaching overview`}
+        subtitle={`${data.academicYear?.name ? `${data.academicYear.name} · ` : ""}${dateLabel(data.today)} · Teaching overview`}
         breadcrumbs={["School Management", "Dashboard"]}
         actions={<div className="flex flex-wrap gap-2">
-          <Link to="/attendance"><Button><FaCalendarCheck /> Take attendance</Button></Link>
-          <Link to="/assignments"><Button variant="outline"><FaBookOpen /> Assignments</Button></Link>
+          <Can module="attendance" action="edit"><Link to="/attendance"><Button><FaCalendarCheck /> Take attendance</Button></Link></Can>
+          <Can module="assignments" action="view"><Link to="/assignments"><Button variant="outline"><FaBookOpen /> Assignments</Button></Link></Can>
         </div>}
       />
       <Card className="px-5 py-4 sm:px-6">
@@ -120,17 +123,20 @@ export default function TeacherDashboard() {
         ))}
       </div>
 
+      <UpcomingExamsCard />
+      <TodayScheduleCard />
+
       <Card className="overflow-hidden">
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4 dark:border-slate-800 sm:px-6">
           <div><h2 className="font-bold text-slate-950 dark:text-white">My classes</h2><p className="mt-1 text-sm text-slate-500">Teaching allocations and class-teacher responsibilities</p></div>
-          <Link to="/attendance" className="inline-flex items-center gap-1.5 text-sm font-semibold text-primary-700 dark:text-primary-300">Open attendance <FaArrowRight className="text-xs" /></Link>
+          <Can module="attendance" action="edit"><Link to="/attendance" className="inline-flex items-center gap-1.5 text-sm font-semibold text-primary-700 dark:text-primary-300">Open attendance <FaArrowRight className="text-xs" /></Link></Can>
         </header>
         {classes.length === 0 ? (
           <EmptyState
             icon={<FaBookOpen />}
             title="No classes linked"
             description="Ask your administrator to assign a class or teaching subject."
-            action={<Link to="/assignments"><Button>View assignments</Button></Link>}
+            action={<Can module="assignments" action="view"><Link to="/assignments"><Button>View assignments</Button></Link></Can>}
           />
         ) : (
           <div className="grid gap-4 p-5 sm:grid-cols-2 sm:p-6 xl:grid-cols-3">
@@ -160,7 +166,7 @@ export default function TeacherDashboard() {
         <Card className="overflow-hidden">
           <header className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800 sm:px-6">
             <div><h2 className="font-bold text-slate-950 dark:text-white">Recent attendance</h2><p className="mt-1 text-sm text-slate-500">Latest registers recorded</p></div>
-            <Link to="/attendance-history" className="text-sm font-semibold text-primary-700 dark:text-primary-300">View reports</Link>
+            <Can module="attendance_reports" action="view"><Link to="/attendance-history" className="text-sm font-semibold text-primary-700 dark:text-primary-300">View reports</Link></Can>
           </header>
           {recentAttendance.length === 0 ? <EmptyState title="No attendance recorded" /> : (
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -177,7 +183,7 @@ export default function TeacherDashboard() {
         <Card className="overflow-hidden">
           <header className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800 sm:px-6">
             <div><h2 className="font-bold text-slate-950 dark:text-white">Teaching assignments</h2><p className="mt-1 text-sm text-slate-500">Assigned subjects and classes</p></div>
-            <Link to="/assignments" className="text-sm font-semibold text-primary-700 dark:text-primary-300">View all</Link>
+            <Can module="assignments" action="view"><Link to="/assignments" className="text-sm font-semibold text-primary-700 dark:text-primary-300">View all</Link></Can>
           </header>
           {assignments.length === 0 ? <EmptyState title="No assignments" /> : (
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -195,7 +201,7 @@ export default function TeacherDashboard() {
       <Card className="overflow-hidden">
         <header className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800 sm:px-6">
           <div><h2 className="font-bold text-slate-950 dark:text-white">School notifications</h2><p className="mt-1 text-sm text-slate-500">Recent updates</p></div>
-          <Link to="/notification-inbox" className="text-sm font-semibold text-primary-700 dark:text-primary-300">Open inbox</Link>
+          <Can module="notifications" action="view"><Link to="/notification-inbox" className="text-sm font-semibold text-primary-700 dark:text-primary-300">Open inbox</Link></Can>
         </header>
         {notifications.length === 0 ? <EmptyState title="No recent notifications" /> : (
           <div className="grid md:grid-cols-2">

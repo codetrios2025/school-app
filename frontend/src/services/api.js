@@ -9,6 +9,10 @@ API.interceptors.request.use((req) => {
   if (token) {
     req.headers.Authorization = `Bearer ${token}`;
   }
+  const academicYearId = localStorage.getItem("academicYearId");
+  if (academicYearId) {
+    req.headers["X-Academic-Year-Id"] = academicYearId;
+  }
   return req;
 });
 

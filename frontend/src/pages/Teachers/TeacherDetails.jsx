@@ -10,6 +10,7 @@ import EmptyState from "../../components/UI/EmptyState";
 import { Skeleton } from "../../components/UI/Skeleton";
 import PageHeader from "../../components/UI/PageHeader";
 import { notify } from "../../utils/toast.jsx";
+import Can from "../../components/Can";
 
 const showValue = (value) => value || "—";
 const formatDate = (value) => value ? new Date(value).toLocaleDateString() : "—";
@@ -123,7 +124,7 @@ export default function TeacherDetails() {
         title="Teacher details"
         subtitle="Professional, employment, and account information."
         breadcrumbs={[{ label: "Dashboard", to: "/dashboard" }, { label: "Teachers", to: "/teachers" }, teacher.name]}
-        actions={<Button onClick={() => setEditOpen(true)}><FaEdit /> Edit teacher</Button>}
+        actions={<Can module="teachers" action="edit"><Button onClick={() => setEditOpen(true)}><FaEdit /> Edit teacher</Button></Can>}
       />
 
       <Card className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:p-6">

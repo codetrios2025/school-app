@@ -4,12 +4,14 @@ const router = express.Router();
 const {
   createFee,
   getFees,
+  getFeeStudents,
   importFees,
   recordPayment,
   reviewPaymentSubmission,
   submitPayment,
 } = require("../controllers/feeController");
 const { protect, authorize } = require("../middleware/authMiddleware");
+const { resolveAcademicYear, requireWritableAcademicYear } = require("../middleware/academicYear");
 const validate = require("../middleware/validate");
 const {
   createFeeValidator,
@@ -23,15 +25,28 @@ const {
 router.post(
   "/import",
   protect,
-  authorize("admin"),
+  authorize("fees", "create", {
+    legacyRoles: ["admin"],
+    requireAll: [{ module: "fees", action: "edit" }],
+  }),
+  resolveAcademicYear,
+  requireWritableAcademicYear,
   importFeesValidator,
   validate,
   importFees,
 );
 router.get(
+  "/students",
+  protect,
+  authorize("fees", "create", { legacyRoles: ["admin"] }),
+  resolveAcademicYear,
+  getFeeStudents,
+);
+router.get(
   "/",
   protect,
-  authorize("admin", "student", "parent"),
+  authorize("fees", "view", { legacyRoles: ["admin"] }),
+  resolveAcademicYear,
   getFeesValidator,
   validate,
   getFees,
@@ -39,7 +54,9 @@ router.get(
 router.post(
   "/",
   protect,
-  authorize("admin"),
+  authorize("fees", "create", { legacyRoles: ["admin"] }),
+  resolveAcademicYear,
+  requireWritableAcademicYear,
   createFeeValidator,
   validate,
   createFee,
@@ -47,7 +64,9 @@ router.post(
 router.post(
   "/:id/payments",
   protect,
-  authorize("admin"),
+  authorize("fees", "edit"),
+  resolveAcademicYear,
+  requireWritableAcademicYear,
   recordPaymentValidator,
   validate,
   recordPayment,
@@ -55,7 +74,9 @@ router.post(
 router.post(
   "/:id/submissions",
   protect,
-  authorize("student", "parent"),
+  authorize("fees", "create", { legacyRoles: [] }),
+  resolveAcademicYear,
+  requireWritableAcademicYear,
   submitPaymentValidator,
   validate,
   submitPayment,
@@ -63,7 +84,9 @@ router.post(
 router.put(
   "/:id/submissions/:submissionId/review",
   protect,
-  authorize("admin"),
+  authorize("fees", "edit"),
+  resolveAcademicYear,
+  requireWritableAcademicYear,
   reviewPaymentSubmissionValidator,
   validate,
   reviewPaymentSubmission,

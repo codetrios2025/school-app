@@ -3,6 +3,8 @@ const jwt = require("jsonwebtoken");
 const sanitize = require("../utils/sanitize");
 const crypto = require("crypto");
 const { sendEmail } = require("../utils/sendEmail");
+const { getSystemRoleId } = require("../utils/systemRole");
+const { LEGACY_ROLE_TO_SYSTEM_ROLE } = require("../constants/rolePermissions");
 
 exports.register = async (req, res) => {
   try {
@@ -11,12 +13,14 @@ exports.register = async (req, res) => {
     const email = sanitize(req.body.email);
     const password = req.body.password; // ❗ don't sanitize password
     const role = req.body.role;
+    const roleId = await getSystemRoleId(role);
 
     const user = await User.create({
       name,
       email,
       password,
       role,
+      roleId,
     });
 
     res.status(201).json({
@@ -36,7 +40,9 @@ exports.login = async (req, res) => {
     const email = sanitize(req.body.email);
     const password = req.body.password;
     //console.log(email, password);
-    const user = await User.findOne({ email }).select("+password");
+    const user = await User.findOne({ email })
+      .select("+password")
+      .populate("roleId", "name");
     //console.log(user);
     if (!user || !(await user.comparePassword(password))) {
       return res.status(401).json({
@@ -65,6 +71,9 @@ exports.login = async (req, res) => {
         name: user.name,
         email: user.email,
         role: user.role,
+        roleId: user.roleId?._id || null,
+        roleName: user.roleId?.name || LEGACY_ROLE_TO_SYSTEM_ROLE[user.role],
+        mustChangePassword: Boolean(user.mustChangePassword),
       },
     });
   } catch (err) {
@@ -127,6 +136,12 @@ exports.updatePassword = async (req, res) => {
 exports.changePassword = async (req, res) => {
   try {
     const user = await User.findById(req.user.id).select("+password");
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: "Account not found",
+      });
+    }
 
     const { oldPassword, newPassword } = req.body;
 
@@ -140,6 +155,7 @@ exports.changePassword = async (req, res) => {
     }
 
     user.password = newPassword;
+    user.mustChangePassword = false;
     await user.save();
 
     res.json({ success: true, message: "Password updated successfully" });
@@ -153,12 +169,14 @@ exports.changePassword = async (req, res) => {
 exports.createTeacher = async (req, res) => {
   try {
     const { name, email, password } = req.body;
+    const roleId = await getSystemRoleId("teacher");
 
     const user = await User.create({
       name,
       email,
       password,
       role: "teacher",
+      roleId,
     });
 
     res.status(201).json({

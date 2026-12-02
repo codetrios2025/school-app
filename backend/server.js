@@ -91,6 +91,12 @@ app.set("io", io);
 // ROUTES
 // ==============================
 app.use("/api/auth", require("./routes/authRoutes"));
+app.use("/api/roles", require("./routes/roleRoutes"));
+app.use("/api/portal", require("./routes/portalRoutes"));
+app.use("/api/academic-years", require("./routes/academicYearRoutes"));
+app.use("/api/exams", require("./routes/examRoutes"));
+app.use("/api/results", require("./routes/resultRoutes"));
+app.use("/api/timetable", require("./routes/timetableRoutes"));
 app.use("/api/classes", require("./routes/classRoutes"));
 app.use("/api/subjects", require("./routes/subjectRoutes"));
 app.use("/api/students", require("./routes/studentRoutes"));

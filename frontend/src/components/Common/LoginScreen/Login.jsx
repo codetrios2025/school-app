@@ -45,7 +45,7 @@ export default function Login() {
 
         const loggedUser = res.data.user;
         if (["admin", "teacher", "student", "parent"].includes(loggedUser.role)) {
-          navigate("/dashboard");
+          navigate(loggedUser.mustChangePassword ? "/change-password" : "/dashboard");
         }
       } catch (err) {
         const message = err.response?.data?.message || "Unable to sign in. Check your email and password.";

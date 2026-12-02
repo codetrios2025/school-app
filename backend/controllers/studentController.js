@@ -4,12 +4,57 @@ const crypto = require("crypto");
 const Student = require("../models/Student");
 const User = require("../models/User");
 const Class = require("../models/Class");
+const StudentEnrollment = require("../models/StudentEnrollment");
+const ParentStudentLink = require("../models/ParentStudentLink");
 const {
   removeUploadedFiles,
   uploadDirectory,
 } = require("../middleware/studentUpload");
 const { sendEmail } = require("../utils/sendEmail");
 const { userWelcomeTemplate } = require("../utils/emailTemplates");
+const { getSystemRoleId } = require("../utils/systemRole");
+
+const credentialEmailFailureReason = (error) => {
+  if (String(error.message || "").startsWith("SMTP configuration is incomplete")) {
+    return "Email was not sent because server SMTP settings are incomplete.";
+  }
+  if (error.message === "Email recipient is missing") {
+    return "Email was not sent because the account has no recipient email address.";
+  }
+  if (error.code === "EAUTH") return "Email was not sent because SMTP authentication failed.";
+  if (error.code === "EENVELOPE") return "Email was not sent because the recipient address was rejected.";
+  if (error.code) return `Email delivery failed (${error.code}).`;
+  return "Email delivery failed. Check the server SMTP logs.";
+};
+
+const logCredentialEmailError = (context, error) => {
+  console.error(context, {
+    code: error.code,
+    command: error.command,
+    responseCode: error.responseCode,
+    message: error.message,
+  });
+};
+
+const saveStudentEnrollment = async (student, academicYear, schoolId) => {
+  if (!academicYear) return;
+  await StudentEnrollment.findOneAndUpdate(
+    { studentId: student._id, academicYearId: academicYear._id },
+    {
+      $set: {
+        classId: student.classId,
+        rollNumber: student.rollNumber,
+        status: student.status === "inactive" ? "left" : "enrolled",
+        schoolId: schoolId || null,
+      },
+      $setOnInsert: {
+        studentId: student._id,
+        academicYearId: academicYear._id,
+      },
+    },
+    { upsert: true, new: true, runValidators: true },
+  );
+};
 
 const fileDetails = (file) => ({
   originalName: path.basename(file.originalname.replace(/\\/g, "/")).slice(0, 255),
@@ -181,12 +226,16 @@ exports.createStudent = async (req, res) => {
     }
 
     const password = crypto.randomBytes(9).toString("base64url");
+    const roleId = await getSystemRoleId("student");
     user = await User.create({
       name: data.name,
       email: data.email,
       password,
       role: "student",
+      roleId,
       classId: data.classId,
+      schoolId: req.academicYear.schoolId || req.user.schoolId || null,
+      mustChangePassword: true,
     });
 
     student = new Student({ userId: user._id });
@@ -197,6 +246,11 @@ exports.createStudent = async (req, res) => {
     if (uploadedPhoto) student.photo = fileDetails(uploadedPhoto);
     student.documents = (req.files?.documents || []).map(fileDetails);
     await student.save();
+    await saveStudentEnrollment(
+      student,
+      req.academicYear,
+      req.academicYear.schoolId || req.user.schoolId,
+    );
 
     let emailSent = true;
     try {
@@ -289,6 +343,23 @@ exports.getStudents = async (req, res) => {
       ];
     }
 
+    const enrollmentFilter = {
+      academicYearId: req.academicYear?._id,
+      ...(filter.classId && { classId: filter.classId }),
+    };
+    const enrollments = req.academicYear
+      ? await StudentEnrollment.find(enrollmentFilter)
+        .populate("classId", "className section")
+        .lean()
+      : [];
+    const enrollmentByStudent = new Map(
+      enrollments.map((enrollment) => [String(enrollment.studentId), enrollment]),
+    );
+    if (req.academicYear) {
+      filter._id = { $in: enrollments.map((enrollment) => enrollment.studentId) };
+      delete filter.classId;
+    }
+
     const [total, data, activeCount] = await Promise.all([
       Student.countDocuments(filter),
       populateStudent(
@@ -314,7 +385,11 @@ exports.getStudents = async (req, res) => {
 
     return res.json({
       success: true,
-      data,
+      data: data.map((student) => ({
+        ...student.toObject(),
+        classId: enrollmentByStudent.get(String(student._id))?.classId || student.classId,
+        enrollment: enrollmentByStudent.get(String(student._id)) || null,
+      })),
       total,
       activeCount,
       page,
@@ -336,6 +411,7 @@ exports.importStudents = async (req, res) => {
 
   const result = { created: 0, updated: 0, failed: 0, emailWarnings: 0, errors: [] };
   const credentialEmails = [];
+  const studentRoleId = await getSystemRoleId("student");
 
   for (const [index, rawRow] of rows.entries()) {
     const rowNumber =
@@ -396,6 +472,11 @@ exports.importStudents = async (req, res) => {
         assignStudentFields(student, { ...data, address });
         if (!student.parentName) student.parentName = data.fatherName;
         await student.save();
+        await saveStudentEnrollment(
+          student,
+          req.academicYear,
+          req.academicYear.schoolId || req.user.schoolId,
+        );
         await user.save();
         result.updated += 1;
       } else {
@@ -406,13 +487,21 @@ exports.importStudents = async (req, res) => {
           email: data.email,
           password,
           role: "student",
+          roleId: studentRoleId,
           classId: data.classId,
+          schoolId: req.academicYear.schoolId || req.user.schoolId || null,
+          mustChangePassword: true,
         });
         try {
           const createdStudent = new Student({ userId: user._id });
           assignStudentFields(createdStudent, { ...data, address });
           if (!createdStudent.parentName) createdStudent.parentName = data.fatherName;
           await createdStudent.save();
+          await saveStudentEnrollment(
+            createdStudent,
+            req.academicYear,
+            req.academicYear.schoolId || req.user.schoolId,
+          );
         } catch (error) {
           await User.findByIdAndDelete(user._id);
           throw error;
@@ -465,6 +554,304 @@ exports.importStudents = async (req, res) => {
   });
 };
 
+exports.createPortalAccounts = async (req, res) => {
+  const schoolId = req.academicYear.schoolId || req.user.schoolId || null;
+  const enrollmentScope = {
+    classId: req.body.classId,
+    academicYearId: req.academicYear._id,
+    schoolId,
+    ...(req.body.studentIds?.length
+      ? { studentId: { $in: req.body.studentIds } }
+      : {}),
+  };
+  const enrollments = await StudentEnrollment.find(enrollmentScope)
+    .select("studentId status")
+    .lean();
+  const enrollmentByStudent = new Map(
+    enrollments.map((enrollment) => [String(enrollment.studentId), enrollment]),
+  );
+  const studentIds = [...new Set((req.body.studentIds || []).map(String))];
+  const candidateIds = studentIds.length
+    ? studentIds
+    : enrollments.map((enrollment) => String(enrollment.studentId));
+  const students = await Student.find({ _id: { $in: candidateIds } })
+    .populate("userId", "name email role");
+  const studentsById = new Map(students.map((student) => [String(student._id), student]));
+  const studentRoleId = await getSystemRoleId("student");
+  const parentRoleId = await getSystemRoleId("parent");
+  const result = {
+    created: 0,
+    alreadyExisted: 0,
+    skipped: [],
+    failed: [],
+    results: [],
+    emailWarnings: [],
+    credentials: [],
+  };
+  const welcomeEmails = [];
+
+  for (const studentId of candidateIds) {
+    const student = studentsById.get(String(studentId));
+    const studentName = student?.userId?.name || student?.parentName || "Unknown student";
+    const studentResult = {
+      studentId: String(studentId),
+      student: studentName,
+      status: "",
+      reason: "",
+    };
+    const skipStudent = (reason) => {
+      studentResult.status = "Skipped";
+      studentResult.reason = reason;
+      result.skipped.push({ student: studentName, studentId: String(studentId), reason });
+      result.results.push(studentResult);
+    };
+    const failStudent = (reason) => {
+      studentResult.status = "Failed";
+      studentResult.reason = reason;
+      result.failed.push({ student: studentName, studentId: String(studentId), reason });
+      result.results.push(studentResult);
+    };
+
+    if (!student) {
+      failStudent("Student record not found");
+      continue;
+    }
+    if (student.status !== "active") {
+      skipStudent("Student is inactive");
+      continue;
+    }
+    const enrollment = enrollmentByStudent.get(String(student._id));
+    if (!enrollment || !["enrolled", "repeated", "promoted"].includes(enrollment.status)) {
+      skipStudent("Student is not enrolled in this class for the selected academic year");
+      continue;
+    }
+    const parentEmail = String(student.parentEmail || "").trim().toLowerCase();
+    if (!parentEmail) {
+      skipStudent("Parent email missing");
+      continue;
+    }
+    if (!emailPattern.test(parentEmail)) {
+      skipStudent("Parent email is invalid");
+      continue;
+    }
+    if (!student.userId || student.userId.role !== "student") {
+      skipStudent("Student login account is unavailable");
+      continue;
+    }
+
+    let newlyCreatedParent = null;
+    let existingParentAccount = false;
+    try {
+      let parent = await User.findOne({ email: parentEmail });
+      let password;
+      if (parent && parent.role !== "parent") {
+        failStudent("Parent email is already used by a non-parent account");
+        continue;
+      }
+      if (parent?.schoolId && schoolId && String(parent.schoolId) !== String(schoolId)) {
+        failStudent("Parent account belongs to a different school");
+        continue;
+      }
+      if (parent?.status === "inactive") {
+        failStudent("Parent account is inactive");
+        continue;
+      }
+      if (!parent) {
+        password = crypto.randomBytes(18).toString("base64url");
+        parent = await User.create({
+          name: student.parentName || student.fatherName || student.motherName || student.guardianName || parentEmail.split("@")[0],
+          email: parentEmail,
+          password,
+          role: "parent",
+          roleId: parentRoleId,
+          schoolId,
+          mustChangePassword: true,
+        });
+        newlyCreatedParent = parent;
+        result.created += 1;
+      } else {
+        existingParentAccount = true;
+        result.alreadyExisted += 1;
+        let changed = false;
+        if (!parent.roleId) {
+          parent.roleId = parentRoleId;
+          changed = true;
+        }
+        if (!parent.schoolId && schoolId) {
+          parent.schoolId = schoolId;
+          changed = true;
+        }
+        if (changed) await parent.save();
+      }
+
+      const alreadyLinked = await ParentStudentLink.exists({
+        schoolId,
+        parentUserId: parent._id,
+        studentId: student._id,
+      });
+      await ParentStudentLink.deleteMany({
+        schoolId,
+        studentId: student._id,
+        parentUserId: { $ne: parent._id },
+      });
+      await ParentStudentLink.findOneAndUpdate(
+        { schoolId, parentUserId: parent._id, studentId: student._id },
+        {
+          $setOnInsert: {
+            schoolId,
+            parentUserId: parent._id,
+            studentId: student._id,
+            relation: student.guardianRelation || "Parent",
+          },
+        },
+        { upsert: true, new: true, setDefaultsOnInsert: true },
+      );
+      if (password) {
+        result.credentials.push({
+          student: studentName,
+          loginId: parent.email,
+          temporaryPassword: password,
+          accountType: "Parent",
+        });
+        welcomeEmails.push({
+          student: studentName,
+          name: parent.name,
+          email: parent.email,
+          password,
+        });
+      }
+      studentResult.status = password ? "Created" : "Already existed";
+      studentResult.reason = alreadyLinked
+        ? "Parent account already exists and is already linked"
+        : password
+          ? "Parent portal account created and linked"
+          : "Parent account already exists; student linked";
+      result.results.push(studentResult);
+    } catch (error) {
+      if (newlyCreatedParent) {
+        await User.findByIdAndDelete(newlyCreatedParent._id);
+        result.created -= 1;
+      }
+      if (existingParentAccount) result.alreadyExisted -= 1;
+      failStudent(error.message || "Unable to create or link the parent account");
+    }
+  }
+
+  for (const account of welcomeEmails) {
+    try {
+      await sendEmail({
+        to: account.email,
+        subject: "Your School Parent Portal Account",
+        html: userWelcomeTemplate({
+          name: account.name,
+          email: account.email,
+          password: account.password,
+          role: "Parent",
+          loginUrl: `${process.env.FRONTEND_URL || ""}/`,
+        }),
+      });
+    } catch (error) {
+      logCredentialEmailError("Unable to send parent portal credentials:", error);
+      result.emailWarnings.push({
+        student: account.student,
+        reason: credentialEmailFailureReason(error),
+      });
+    }
+  }
+
+  return res.json({
+    success: true,
+    data: result,
+  });
+};
+
+exports.resetPortalPassword = async (req, res) => {
+  const schoolId = req.academicYear.schoolId || req.user.schoolId || null;
+  const enrollment = await StudentEnrollment.exists({
+    studentId: req.params.id,
+    academicYearId: req.academicYear._id,
+    schoolId,
+    status: { $in: ["enrolled", "repeated", "promoted"] },
+  });
+  if (!enrollment) {
+    return res.status(404).json({ success: false, message: "Student not found for the selected academic year" });
+  }
+  const student = await Student.findOne({ _id: req.params.id, status: "active" })
+    .populate("userId", "name");
+  if (!student) {
+    return res.status(404).json({ success: false, message: "Active student not found" });
+  }
+
+  let users;
+  if (req.body.accountType === "student") {
+    const user = await User.findOne({
+      _id: student.userId?._id || student.userId,
+      role: "student",
+      status: "active",
+    });
+    users = user ? [user] : [];
+  } else {
+    const parentIds = await ParentStudentLink.find({
+      schoolId,
+      studentId: student._id,
+    }).distinct("parentUserId");
+    users = await User.find({
+      _id: { $in: parentIds },
+      role: "parent",
+      status: "active",
+    });
+  }
+  if (!users.length) {
+    return res.status(404).json({
+      success: false,
+      message: `No active ${req.body.accountType} portal account is linked to this student`,
+    });
+  }
+
+  const emailWarnings = [];
+  const credentials = [];
+  for (const user of users) {
+    const password = crypto.randomBytes(18).toString("base64url");
+    user.password = password;
+    user.mustChangePassword = true;
+    await user.save();
+    credentials.push({
+      student: student.userId?.name || student.parentName || "Student",
+      loginId: user.email,
+      temporaryPassword: password,
+      accountType: req.body.accountType === "student" ? "Student" : "Parent",
+    });
+    try {
+      if (!user.email) throw new Error("Email recipient is missing");
+      await sendEmail({
+        to: user.email,
+        subject: "Your School Portal Password Was Reset",
+        html: userWelcomeTemplate({
+          name: user.name,
+          email: user.email,
+          password,
+          role: req.body.accountType === "student" ? "Student" : "Parent",
+          loginUrl: `${process.env.FRONTEND_URL || ""}/`,
+        }),
+      });
+    } catch (error) {
+      logCredentialEmailError("Unable to send reset portal credentials:", error);
+      emailWarnings.push({
+        student: student.userId?.name || student.parentName || "Student",
+        loginId: user.email || "Unavailable",
+        reason: credentialEmailFailureReason(error),
+      });
+    }
+  }
+  return res.json({
+    success: true,
+    message: emailWarnings.length
+      ? "Portal password reset. Review email delivery details and save the temporary credentials now."
+      : "Portal password reset and credentials sent. Save the temporary credentials now.",
+    data: { accountsReset: users.length, emailWarnings, credentials },
+  });
+};
+
 exports.getStudent = async (req, res) => {
   try {
     const student = await populateStudent(
@@ -474,7 +861,18 @@ exports.getStudent = async (req, res) => {
       return res.status(404).json({ success: false, message: "Student not found" });
     }
 
-    return res.json({ success: true, data: student });
+    const enrollment = req.academicYear
+      ? await StudentEnrollment.findOne({
+          studentId: student._id,
+          academicYearId: req.academicYear._id,
+        }).populate("classId", "className section")
+      : null;
+    return res.json({
+      success: true,
+      data: enrollment
+        ? { ...student.toObject(), classId: enrollment.classId, rollNumber: enrollment.rollNumber, enrollment }
+        : student,
+    });
   } catch (error) {
     return res.status(400).json({ success: false, message: "Invalid student ID" });
   }
@@ -522,6 +920,7 @@ exports.updateStudent = async (req, res) => {
     }
 
     const previousPhoto = student.photo?.filename;
+    const previousParentEmail = student.parentEmail;
     user.name = req.body.name;
     user.email = email;
     user.classId = req.body.classId;
@@ -536,6 +935,17 @@ exports.updateStudent = async (req, res) => {
 
     await user.save();
     await student.save();
+    await saveStudentEnrollment(
+      student,
+      req.academicYear,
+      req.academicYear.schoolId || req.user.schoolId,
+    );
+    if (previousParentEmail && previousParentEmail !== student.parentEmail) {
+      await ParentStudentLink.deleteMany({
+        studentId: student._id,
+        schoolId: req.academicYear.schoolId || req.user.schoolId || null,
+      });
+    }
     if (uploadedPhoto) removeStoredFile(previousPhoto);
 
     const populated = await populateStudent(
@@ -591,6 +1001,7 @@ exports.deleteStudent = async (req, res) => {
     await Promise.all([
       Student.deleteOne({ _id: student._id }),
       User.deleteOne({ _id: student.userId, role: "student" }),
+      ParentStudentLink.deleteMany({ studentId: student._id }),
     ]);
     removeStoredFile(student.photo?.filename);
     student.documents.forEach((document) =>

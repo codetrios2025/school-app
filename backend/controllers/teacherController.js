@@ -10,6 +10,7 @@ const {
 } = require("../middleware/teacherUpload");
 const { sendEmail } = require("../utils/sendEmail");
 const { userWelcomeTemplate } = require("../utils/emailTemplates");
+const { getSystemRoleId } = require("../utils/systemRole");
 const emailPattern = /^\S+@\S+\.\S+$/;
 const teacherProfileImportFields = [
   "employeeId",
@@ -214,11 +215,13 @@ exports.createTeacher = async (req, res) => {
     }
 
     const password = makeTemporaryPassword();
+    const roleId = await getSystemRoleId("teacher");
     const teacher = await User.create({
       name: req.body.name,
       email,
       password,
       role: "teacher",
+      roleId,
       status: "active",
       teacherProfile: Object.fromEntries(
         editableTeacherProfile(req.body.teacherProfile).map(([field, value]) => [
@@ -345,6 +348,7 @@ exports.importTeachers = async (req, res) => {
 
   const result = { created: 0, updated: 0, failed: 0, emailWarnings: 0, errors: [] };
   const credentialEmails = [];
+  const teacherRoleId = await getSystemRoleId("teacher");
 
   for (const [index, rawRow] of rows.entries()) {
     const rowNumber =
@@ -408,6 +412,7 @@ exports.importTeachers = async (req, res) => {
           email: data.email,
           password,
           role: "teacher",
+          roleId: teacherRoleId,
           status: data.status || "active",
           teacherProfile: profile,
         });

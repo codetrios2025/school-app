@@ -16,6 +16,7 @@ import PrimaryButton from "../components/UI/PrimaryButton";
 import SecondaryButton from "../components/UI/SecondaryButton";
 import { notify } from "../utils/toast.jsx";
 import { Table, TableHead, TableBody, TableRow, TableCell, TableSkeleton } from "../components/UI";
+import { usePermission } from "../features/auth/permissions";
 
 const methods = [
   { value: "cash", label: "Cash" },
@@ -31,7 +32,15 @@ const initialFeeForm = () => ({ studentId: "", title: "", academicYear: "", amou
 
 export default function FeePage() {
   const user = useSelector((state) => state.auth.user);
+  const canCreateFees = usePermission("fees", "create");
+  const canEditFees = usePermission("fees", "edit");
+  const canViewClasses = usePermission("classes", "view");
   const isAdmin = user?.role === "admin";
+  const canCreateFeeRecord = isAdmin && canCreateFees;
+  const canImportFees = canCreateFeeRecord && canEditFees;
+  const canRecordPayments = isAdmin && canEditFees;
+  const canSubmitPayments =
+    ["student", "parent"].includes(user?.role) && canCreateFees;
   const [fees, setFees] = useState([]);
   const [students, setStudents] = useState([]);
   const [classes, setClasses] = useState([]);
@@ -104,18 +113,18 @@ export default function FeePage() {
   }, [page, statusFilter, reviewStatusFilter, classFilter, academicYearFilter]);
 
   useEffect(() => {
-    if (!isAdmin) return;
-    API.get("/students", { params: { page: 1, limit: 100 } })
+    if (!canCreateFeeRecord) return;
+    API.get("/fees/students", { params: { limit: 500 } })
       .then((response) => setStudents(response.data.data || []))
       .catch((error) => notify.error(error.response?.data?.message || "Failed to load students"));
-  }, [isAdmin]);
+  }, [canCreateFeeRecord]);
 
   useEffect(() => {
-    if (!isAdmin) return;
+    if (!isAdmin || !canViewClasses) return;
     API.get("/classes", { params: { page: 1, limit: 100 } })
       .then((response) => setClasses(response.data.data || []))
       .catch((error) => notify.error(error.response?.data?.message || "Failed to load classes"));
-  }, [isAdmin]);
+  }, [isAdmin, canViewClasses]);
 
   const submitFee = async (event) => {
     event.preventDefault();
@@ -153,14 +162,14 @@ export default function FeePage() {
     const pendingAmount = (fee.paymentSubmissions || [])
       .filter((submission) => submission.status === "pending")
       .reduce((sum, submission) => sum + Number(submission.amount || 0), 0);
-    setPaymentForm({ amount: Math.max(0, fee.balance - (isAdmin ? 0 : pendingAmount)).toFixed(2), method: "cash", reference: "" });
+    setPaymentForm({ amount: Math.max(0, fee.balance - (canRecordPayments ? 0 : pendingAmount)).toFixed(2), method: "cash", reference: "" });
   };
 
   const submitPayment = async (event) => {
     event.preventDefault();
     setSavingPayment(true);
     try {
-      const isManualSubmission = !isAdmin;
+      const isManualSubmission = !canRecordPayments;
       await notify.promise(
         API.post(`/fees/${paymentFee._id}/${isManualSubmission ? "submissions" : "payments"}`, paymentForm),
         {
@@ -216,7 +225,7 @@ export default function FeePage() {
   };
 
   const paymentMaximum = paymentFee
-    ? Math.max(0, paymentFee.balance - (isAdmin ? 0 : (paymentFee.paymentSubmissions || []).filter((submission) => submission.status === "pending").reduce((sum, submission) => sum + Number(submission.amount || 0), 0)))
+    ? Math.max(0, paymentFee.balance - (canRecordPayments ? 0 : (paymentFee.paymentSubmissions || []).filter((submission) => submission.status === "pending").reduce((sum, submission) => sum + Number(submission.amount || 0), 0)))
     : 0;
   const expandedFee = fees.find((fee) => fee._id === expandedFeeId);
 
@@ -226,9 +235,9 @@ export default function FeePage() {
         title="Fees"
         subtitle="Track fee charges, due dates, balances, and payments."
         breadcrumbs={[{ label: "Dashboard", to: "/dashboard" }, "Fees"]}
-        actions={isAdmin && (
+        actions={canCreateFeeRecord && (
           <div className="flex flex-wrap gap-2">
-            <Button variant="outline" onClick={() => setImportOpen(true)}><FaFileImport /> Import fees</Button>
+            {canImportFees && <Button variant="outline" onClick={() => setImportOpen(true)}><FaFileImport /> Import fees</Button>}
             <Button onClick={() => setFeeModalOpen(true)}><FaPlus /> Add fee</Button>
           </div>
         )}
@@ -237,7 +246,7 @@ export default function FeePage() {
       <Card className="p-5">
         <div className="mb-4 flex items-center gap-3">
           <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary-50 text-primary-600 dark:bg-primary-950 dark:text-primary-300"><FaReceipt /></span>
-          <div><p className="font-bold text-slate-950 dark:text-white">Fee records</p><p className="text-sm text-slate-500">{isAdmin ? "Filter charges and review manual payments." : "View balances and track submitted payments."}</p></div>
+          <div><p className="font-bold text-slate-950 dark:text-white">Fee records</p><p className="text-sm text-slate-500">{canEditFees ? "Filter charges and review manual payments." : "View balances and track submitted payments."}</p></div>
         </div>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Select label="Fee status" value={statusFilter} onChange={(event) => { setLoading(true); setStatusFilter(event.target.value); setPage(1); }}>
@@ -246,7 +255,7 @@ export default function FeePage() {
           <Select label="Payment review" value={reviewStatusFilter} onChange={(event) => { setLoading(true); setReviewStatusFilter(event.target.value); setPage(1); }}>
             <option value="all">All submissions</option><option value="pending">Awaiting review</option><option value="approved">Approved</option><option value="rejected">Rejected</option>
           </Select>
-          {isAdmin && (
+          {isAdmin && canViewClasses && (
             <Select label="Class" value={classFilter} onChange={(event) => { setLoading(true); setClassFilter(event.target.value); setPage(1); }}>
               <option value="">All classes</option>{classes.map((schoolClass) => <option key={schoolClass._id} value={schoolClass._id}>{schoolClass.className} - {schoolClass.section}</option>)}
             </Select>
@@ -281,11 +290,11 @@ export default function FeePage() {
                     <TableCell><Badge variant={fee.status === "paid" ? "success" : fee.status === "overdue" ? "danger" : fee.status === "partial" ? "warning" : "neutral"}>{fee.status}</Badge>{pendingSubmissions.length > 0 && <p className="mt-1 text-xs text-amber-700">{pendingSubmissions.length} awaiting review</p>}</TableCell>
                     <TableCell>
                       <div className="flex flex-col items-end gap-1.5">
-                        {isAdmin && pendingSubmissions.length > 0 && <Button size="sm" variant="outline" onClick={() => setExpandedFeeId(fee._id)}>Review {pendingSubmissions.length}</Button>}
-                        {isAdmin && fee.balance > 0 && <Button size="sm" variant="outline" onClick={() => openPaymentForm(fee)}>Record payment</Button>}
-                        {!isAdmin && fee.balance > pendingAmount && <Button size="sm" variant="outline" onClick={() => openPaymentForm(fee)}>Submit payment</Button>}
+                        {canRecordPayments && pendingSubmissions.length > 0 && <Button size="sm" variant="outline" onClick={() => setExpandedFeeId(fee._id)}>Review {pendingSubmissions.length}</Button>}
+                        {canRecordPayments && fee.balance > 0 && <Button size="sm" variant="outline" onClick={() => openPaymentForm(fee)}>Record payment</Button>}
+                        {canSubmitPayments && fee.balance > pendingAmount && <Button size="sm" variant="outline" onClick={() => openPaymentForm(fee)}>Submit payment</Button>}
                         {fee.balance <= 0 && <span className="text-xs text-slate-400">Settled</span>}
-                        {!isAdmin && fee.balance > 0 && pendingAmount >= fee.balance && <span className="text-xs text-amber-700">Under review</span>}
+                        {canSubmitPayments && fee.balance > 0 && pendingAmount >= fee.balance && <span className="text-xs text-amber-700">Under review</span>}
                       </div>
                     </TableCell>
                   </TableRow>
@@ -331,21 +340,21 @@ export default function FeePage() {
           </label>
       </FormDialog>
 
-      {importOpen && <FeeImportModal classes={classes} onClose={() => setImportOpen(false)} onComplete={async () => { setImportOpen(false); setLoading(true); setPage(1); await fetchFees(); }} />}
+      {importOpen && canImportFees && <FeeImportModal classes={classes} onClose={() => setImportOpen(false)} onComplete={async () => { setImportOpen(false); setLoading(true); setPage(1); await fetchFees(); }} />}
 
       <FormDialog
         visible={Boolean(paymentFee)}
         onHide={closePaymentDialog}
-        title={isAdmin ? "Record payment" : "Submit manual payment"}
+        title={canRecordPayments ? "Record payment" : "Submit manual payment"}
         subtitle={paymentFee ? `${paymentFee.title} · Available ${money(paymentMaximum, paymentFee.currency)}` : ""}
         size="sm"
         onSubmit={submitPayment}
         saving={savingPayment}
-        submitLabel={isAdmin ? "Save payment" : "Submit for review"}
+        submitLabel={canRecordPayments ? "Save payment" : "Submit for review"}
       >
         {paymentFee && (
           <>
-            {!isAdmin && <p className="rounded-[var(--radius-control)] border border-[var(--color-warning)] bg-[rgb(var(--color-warning-soft-rgb))] p-3 text-sm text-[rgb(var(--color-warning-text-rgb))] md:col-span-2">Your payment details will be reviewed by the administrator before the balance changes.</p>}
+            {!canRecordPayments && <p className="rounded-[var(--radius-control)] border border-[var(--color-warning)] bg-[rgb(var(--color-warning-soft-rgb))] p-3 text-sm text-[rgb(var(--color-warning-text-rgb))] md:col-span-2">Your payment details will be reviewed by the administrator before the balance changes.</p>}
             <Input label="Payment amount" required type="number" min="0.01" max={paymentMaximum} step="0.01" value={paymentForm.amount} onChange={(event) => setPaymentForm({ ...paymentForm, amount: event.target.value })} />
             <Select label="Payment method" value={paymentForm.method} onChange={(event) => setPaymentForm({ ...paymentForm, method: event.target.value })}>{methods.map((method) => <option key={method.value} value={method.value}>{method.label}</option>)}</Select>
             <Input label="Reference" maxLength={100} value={paymentForm.reference} onChange={(event) => setPaymentForm({ ...paymentForm, reference: event.target.value })} placeholder="Receipt, cheque, or transaction number" />
@@ -424,7 +433,7 @@ export default function FeePage() {
                     <Badge variant={submission.status === "approved" ? "success" : submission.status === "rejected" ? "danger" : "warning"}>{submission.status}</Badge>
                   </div>
                   <p className="mt-1 text-[var(--font-size-muted)] text-[var(--color-muted)]">{submission.reference ? `Ref: ${submission.reference}` : "No reference"} · {new Date(submission.submittedAt).toLocaleString()}</p>
-                  {isAdmin && submission.status === "pending" && (
+                  {canRecordPayments && submission.status === "pending" && (
                     <Button className="mt-3" size="sm" variant="outline" onClick={() => {
                       setExpandedFeeId(null);
                       setReviewSubmission({ fee: expandedFee, submission });

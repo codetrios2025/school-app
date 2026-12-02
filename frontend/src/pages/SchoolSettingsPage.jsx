@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { FaCamera, FaMapMarkerAlt, FaSave, FaSchool } from "react-icons/fa";
+import { FiMail } from "react-icons/fi";
 import API from "../services/api";
 import Card from "../components/UI/Card";
 import Button from "../components/UI/Button";
@@ -8,6 +9,7 @@ import Badge from "../components/UI/Badge";
 import { Skeleton } from "../components/UI/Skeleton";
 import PageHeader from "../components/UI/PageHeader";
 import { notify } from "../utils/toast.jsx";
+import { usePermission } from "../features/auth/permissions";
 
 const initialForm = {
   schoolName: "",
@@ -37,6 +39,7 @@ const fields = [
 ];
 
 export default function SchoolSettingsPage() {
+  const canEditSettings = usePermission("settings", "edit");
   const [form, setForm] = useState(initialForm);
   const [logoFile, setLogoFile] = useState(null);
   const [logoPreview, setLogoPreview] = useState("");
@@ -44,6 +47,8 @@ export default function SchoolSettingsPage() {
   const [whatsappConfigured, setWhatsappConfigured] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [testingEmail, setTestingEmail] = useState(false);
+  const [emailTestMessage, setEmailTestMessage] = useState("");
   const previewRef = useRef("");
 
   useEffect(() => {
@@ -116,6 +121,7 @@ export default function SchoolSettingsPage() {
 
   const saveSettings = async (event) => {
     event.preventDefault();
+    if (!canEditSettings) return;
     if (saving) return;
     setSaving(true);
     try {
@@ -148,6 +154,28 @@ export default function SchoolSettingsPage() {
       notify.error(error.response?.data?.message || "Unable to save school settings");
     } finally {
       setSaving(false);
+    }
+  };
+
+  const sendTestEmail = async () => {
+    if (testingEmail || !canEditSettings) return;
+    setTestingEmail(true);
+    setEmailTestMessage("");
+    try {
+      const response = await notify.promise(
+        API.post("/school-settings/test-email"),
+        {
+          loading: "Sending SMTP test email...",
+          success: (result) => result.data.message || "SMTP test email sent",
+          error: (requestError) => requestError.response?.data?.message || "Unable to send SMTP test email",
+        },
+      );
+      setEmailTestMessage(response.data.message || "Test email sent.");
+    } catch (error) {
+      const message = error.response?.data?.message || "SMTP test email failed. Check server configuration.";
+      setEmailTestMessage(message);
+    } finally {
+      setTestingEmail(false);
     }
   };
 
@@ -187,7 +215,7 @@ export default function SchoolSettingsPage() {
               </span>
               <span className="inline-flex items-center gap-1 text-[var(--color-primary)]"><FaCamera /> {hasLogo ? "Change logo" : "Upload logo"}</span>
               <span className="text-xs text-[var(--color-muted)]">JPG, PNG, WebP · Max 2 MB</span>
-              <input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={selectLogo} />
+              <input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={selectLogo} disabled={!canEditSettings} />
             </label>
             <div className="grid gap-4 sm:grid-cols-2">
               {fields.slice(0, 4).map(([field, label, required]) => (
@@ -195,9 +223,11 @@ export default function SchoolSettingsPage() {
                   key={field}
                   label={`${label}${required ? " *" : ""}`}
                   required={required}
+                  disabled={!canEditSettings}
                   maxLength={field === "schoolName" ? 120 : 300}
                   type={field === "email" ? "email" : field === "website" ? "url" : "text"}
                   value={form[field]}
+                  disabled={!canEditSettings}
                   onChange={(event) => setForm((current) => ({ ...current, [field]: event.target.value }))}
                 />
               ))}
@@ -228,6 +258,7 @@ export default function SchoolSettingsPage() {
             <span className="premium-field-label">Street address</span>
             <textarea
               value={form.address}
+              disabled={!canEditSettings}
               onChange={(event) => setForm((current) => ({ ...current, address: event.target.value }))}
               maxLength={500}
               rows={3}
@@ -243,7 +274,7 @@ export default function SchoolSettingsPage() {
             <Badge variant={whatsappConfigured ? "success" : "warning"}>{whatsappConfigured ? "Twilio configured" : "Twilio not configured"}</Badge>
           </div>
           <label className="mt-4 flex items-start gap-3">
-            <input type="checkbox" checked={form.whatsappNotificationsEnabled} disabled={!whatsappConfigured && !form.whatsappNotificationsEnabled} onChange={(event) => setForm((current) => ({ ...current, whatsappNotificationsEnabled: event.target.checked }))} className="mt-1 h-4 w-4 rounded border-slate-300 accent-primary-600 disabled:cursor-not-allowed disabled:opacity-50" />
+            <input type="checkbox" checked={form.whatsappNotificationsEnabled} disabled={!canEditSettings || (!whatsappConfigured && !form.whatsappNotificationsEnabled)} onChange={(event) => setForm((current) => ({ ...current, whatsappNotificationsEnabled: event.target.checked }))} className="mt-1 h-4 w-4 rounded border-slate-300 accent-primary-600 disabled:cursor-not-allowed disabled:opacity-50" />
             <span><span className="block text-sm font-bold text-slate-800 dark:text-slate-200">Allow WhatsApp notifications</span><span className="mt-1 block text-sm text-slate-500">{!whatsappConfigured ? "Twilio credentials are not configured on the server." : "Authorized staff may select WhatsApp as an additional delivery channel."}</span></span>
           </label>
           {!whatsappConfigured && form.whatsappNotificationsEnabled && (
@@ -251,8 +282,26 @@ export default function SchoolSettingsPage() {
           )}
         </Card>
 
+        <Card className="p-5 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary-50 text-primary-600 dark:bg-primary-950 dark:text-primary-300"><FiMail aria-hidden="true" /></span>
+              <div>
+                <h2 className="font-bold text-slate-950 dark:text-white">Email delivery</h2>
+                <p className="mt-1 text-sm text-slate-500">Send a test message to the email address on your administrator account. SMTP credentials are configured on the server.</p>
+                {emailTestMessage && <p role="status" className="mt-2 text-sm text-[var(--color-text)]">{emailTestMessage}</p>}
+              </div>
+            </div>
+            {canEditSettings && (
+              <Button type="button" onClick={sendTestEmail} loading={testingEmail} disabled={testingEmail}>
+                <FiMail aria-hidden="true" /> Send test email
+              </Button>
+            )}
+          </div>
+        </Card>
+
         <div className="flex justify-end">
-          <Button type="submit" loading={saving}><FaSave /> {saving ? "Saving..." : "Save school settings"}</Button>
+          {canEditSettings && <Button type="submit" loading={saving}><FaSave /> {saving ? "Saving..." : "Save school settings"}</Button>}
         </div>
       </form>
     </section>

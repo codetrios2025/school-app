@@ -13,6 +13,7 @@ import Select from "../components/UI/Select";
 import StatCard from "../components/UI/StatCard";
 import { DateCell, PersonCell, StatusBadge } from "../components/UI/tableTemplates";
 import { notify } from "../utils/toast.jsx";
+import { usePermission } from "../features/auth/permissions";
 
 const EMPTY_FORM = {
   title: "",
@@ -29,6 +30,9 @@ const optionData = (response) =>
 export default function AssignmentPage() {
   const user = useSelector((state) => state.auth.user);
   const isAdmin = user?.role === "admin";
+  const canCreateAssignments = usePermission("assignments", "create");
+  const canEditAssignments = usePermission("assignments", "edit");
+  const canEditClasses = usePermission("classes", "edit");
   const [assignments, setAssignments] = useState([]);
   const [teachers, setTeachers] = useState([]);
   const [classes, setClasses] = useState([]);
@@ -48,6 +52,15 @@ export default function AssignmentPage() {
   const [pageError, setPageError] = useState("");
   const [optionsError, setOptionsError] = useState("");
   const [savingAssignment, setSavingAssignment] = useState(false);
+  const [classworkOpen, setClassworkOpen] = useState(false);
+  const [classworkSaving, setClassworkSaving] = useState(false);
+  const [classworkForm, setClassworkForm] = useState({
+    title: "",
+    description: "",
+    classId: "",
+    subjectId: "",
+    dueDate: "",
+  });
 
   const [selectedClassId, setSelectedClassId] = useState("");
   const [selectedTeacherId, setSelectedTeacherId] = useState("");
@@ -60,7 +73,7 @@ export default function AssignmentPage() {
       API.get("/classes", { params: { page: 1, limit: 100 } }),
       API.get("/subjects", { params: { limit: 100 } }),
     ];
-    if (isAdmin) {
+    if (isAdmin && (canCreateAssignments || canEditAssignments || canEditClasses)) {
       requests.push(API.get("/teachers", { params: { page: 1, limit: 100, status: "active" } }));
     }
 
@@ -69,7 +82,7 @@ export default function AssignmentPage() {
         if (!active) return;
         setClasses(optionData(classResponse));
         setSubjects(optionData(subjectResponse));
-        if (isAdmin) setTeachers(optionData(teacherResponse));
+        if (teacherResponse) setTeachers(optionData(teacherResponse));
         setOptionsError("");
       })
       .catch((error) => {
@@ -85,7 +98,7 @@ export default function AssignmentPage() {
     return () => {
       active = false;
     };
-  }, [isAdmin, optionsRefresh]);
+  }, [isAdmin, canCreateAssignments, canEditAssignments, canEditClasses, optionsRefresh]);
 
   useEffect(() => {
     let active = true;
@@ -329,6 +342,36 @@ export default function AssignmentPage() {
     }
   };
 
+  const handleClassworkSubmit = async () => {
+    if (!classworkForm.title.trim() || !classworkForm.classId || !classworkForm.subjectId || !classworkForm.dueDate) {
+      notify.warning("Enter a title, class, subject, and due date");
+      return false;
+    }
+    setClassworkSaving(true);
+    try {
+      await notify.promise(
+        API.post("/portal/assignments", {
+          ...classworkForm,
+          title: classworkForm.title.trim(),
+          description: classworkForm.description.trim(),
+        }),
+        {
+          loading: "Publishing classwork...",
+          success: "Classwork published to the student portal",
+          error: (requestError) => requestError.response?.data?.message || "Unable to publish classwork",
+        },
+      );
+      setClassworkOpen(false);
+      setClassworkForm({ title: "", description: "", classId: "", subjectId: "", dueDate: "" });
+      return true;
+    } catch (error) {
+      notify.error(error.response?.data?.message || "Unable to publish classwork");
+      return false;
+    } finally {
+      setClassworkSaving(false);
+    }
+  };
+
   const handleDelete = async (assignment) => {
     try {
       await notify.promise(
@@ -489,14 +532,23 @@ export default function AssignmentPage() {
         title="Teacher Assignments"
         subtitle="Allocate teachers to classes and subjects."
         breadcrumbs={[{ label: "Dashboard", to: "/dashboard" }, "Teacher Assignments"]}
-        actions={isAdmin && (
-          <PrimaryButton
-            onClick={openCreateDialog}
-            icon={<FiPlus aria-hidden="true" />}
-            disabled={optionsLoading || Boolean(optionsError)}
-          >
-            Assign Teacher
-          </PrimaryButton>
+        actions={canCreateAssignments && (
+          <>
+            <PrimaryButton
+              onClick={() => setClassworkOpen(true)}
+              icon={<FiPlus aria-hidden="true" />}
+              disabled={optionsLoading || Boolean(optionsError)}
+            >
+              Add Classwork
+            </PrimaryButton>
+            {isAdmin && <PrimaryButton
+                onClick={openCreateDialog}
+                icon={<FiPlus aria-hidden="true" />}
+                disabled={optionsLoading || Boolean(optionsError)}
+              >
+                Assign Teacher
+              </PrimaryButton>}
+          </>
         )}
       />
 
@@ -541,6 +593,7 @@ export default function AssignmentPage() {
       )}
 
       <PremiumDataTable
+        permissionModule="assignments"
         columns={assignmentColumns}
         data={filteredAssignments}
         loading={loading}
@@ -576,7 +629,7 @@ export default function AssignmentPage() {
         ]}
       />
 
-      {isAdmin && (
+      {isAdmin && canEditClasses && (
         <PremiumCard>
           <div className="mb-5">
             <h2 className="premium-heading text-section-title font-semibold text-[var(--color-text)]">
@@ -624,6 +677,7 @@ export default function AssignmentPage() {
               </form>
 
               <PremiumDataTable
+                permissionModule="classes"
                 key={classTeacherFilter}
                 columns={classTeacherColumns}
                 data={filteredClasses}
@@ -635,6 +689,7 @@ export default function AssignmentPage() {
                 rowActions={{
                   edit: editClassTeacher,
                   delete: removeClassTeacher,
+                  permissionActions: { delete: "edit" },
                   getLabel: classLabel,
                 }}
                 emptyTitle="No classes match"
@@ -654,7 +709,7 @@ export default function AssignmentPage() {
         </PremiumCard>
       )}
 
-      {isAdmin && (
+      {isAdmin && (canCreateAssignments || canEditAssignments) && (
         <FormDialog
           visible={modalOpen}
           onHide={closeDialog}
@@ -741,6 +796,70 @@ export default function AssignmentPage() {
                 {formErrors.description}
               </span>
             )}
+          </label>
+        </FormDialog>
+      )}
+      {canCreateAssignments && (
+        <FormDialog
+          visible={classworkOpen}
+          onHide={() => setClassworkOpen(false)}
+          title="Add classwork"
+          subtitle="Publish an assignment with a due date to a class portal."
+          onSubmit={handleClassworkSubmit}
+          saving={classworkSaving}
+          submitLabel="Publish classwork"
+          className="sm:max-w-3xl"
+        >
+          <div className="sm:col-span-2">
+            <Input
+              label="Title *"
+              name="classwork-title"
+              maxLength={160}
+              required
+              value={classworkForm.title}
+              onChange={(event) => setClassworkForm((current) => ({ ...current, title: event.target.value }))}
+            />
+          </div>
+          <Select
+            label="Class *"
+            name="classwork-class"
+            required
+            value={classworkForm.classId}
+            disabled={optionsLoading}
+            onChange={(event) => setClassworkForm((current) => ({ ...current, classId: event.target.value, subjectId: "" }))}
+          >
+            <option value="">Select class</option>
+            {classes.map((schoolClass) => <option key={schoolClass._id} value={schoolClass._id}>{classLabel(schoolClass)}</option>)}
+          </Select>
+          <Select
+            label="Subject *"
+            name="classwork-subject"
+            required
+            value={classworkForm.subjectId}
+            disabled={!classworkForm.classId || optionsLoading}
+            onChange={(event) => setClassworkForm((current) => ({ ...current, subjectId: event.target.value }))}
+          >
+            <option value="">Select subject</option>
+            {subjects.map((subject) => <option key={subject._id} value={subject._id}>{subject.name}</option>)}
+          </Select>
+          <Input
+            label="Due date *"
+            name="classwork-due-date"
+            type="date"
+            required
+            value={classworkForm.dueDate}
+            onChange={(event) => setClassworkForm((current) => ({ ...current, dueDate: event.target.value }))}
+          />
+          <label className="premium-field block md:col-span-2" htmlFor="classwork-description">
+            <span className="premium-field-label mb-1.5 block">Instructions</span>
+            <textarea
+              id="classwork-description"
+              value={classworkForm.description}
+              maxLength={4000}
+              rows={4}
+              className="premium-form-control mt-1.5 w-full resize-y rounded-[var(--radius-control)] border px-3.5 py-2.5 text-sm"
+              onChange={(event) => setClassworkForm((current) => ({ ...current, description: event.target.value }))}
+            />
           </label>
         </FormDialog>
       )}

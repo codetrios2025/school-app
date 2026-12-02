@@ -15,12 +15,12 @@ export default function Register() {
   const [showPassword, setShowPassword] = useState(false);
 
   const formik = useFormik({
-    initialValues: { name: "", email: "", password: "", role: "" },
+    initialValues: { name: "", email: "", password: "", role: "teacher" },
     validationSchema: Yup.object({
       name: Yup.string().required("Name is required"),
       email: Yup.string().email("Enter a valid email address").required("Email is required"),
       password: Yup.string().min(6, "Use at least 6 characters").required("Password is required"),
-      role: Yup.string().required("Select your role"),
+      role: Yup.string().oneOf(["teacher"], "Portal accounts are created by the school").required(),
     }),
     onSubmit: async (values) => {
       setError("");
@@ -145,30 +145,7 @@ export default function Register() {
             )}
           </div>
 
-          <div className={styles.field}>
-            <label className={styles.label} htmlFor="register-role">Your role <span className={styles.requiredMarker}>*</span></label>
-            <div className={styles.inputWrap}>
-              <span className={styles.inputIcon} aria-hidden="true"><FaUser /></span>
-              <select
-                id="register-role"
-                className={`${styles.input} ${styles.select}`}
-                aria-invalid={Boolean(fieldError("role"))}
-                aria-describedby={fieldError("role")}
-                {...formik.getFieldProps("role")}
-              >
-                <option value="">Select role</option>
-                <option value="student">Student</option>
-                <option value="teacher">Teacher</option>
-                <option value="parent">Parent</option>
-              </select>
-              <span className={`${styles.inputIcon} ${styles.selectIcon}`} aria-hidden="true">
-                <FaChevronDown />
-              </span>
-            </div>
-            {fieldError("role") && (
-              <span id="role-error" className={styles.fieldError}>{formik.errors.role}</span>
-            )}
-          </div>
+          <p className="text-sm text-slate-500">Public registration is for teachers. Student and parent portal accounts are created by the school.</p>
         </div>
 
         <button type="submit" className={styles.primaryButton} disabled={formik.isSubmitting}>

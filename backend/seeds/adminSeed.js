@@ -3,6 +3,8 @@ const mongoose = require("mongoose");
 const bcrypt = require("bcryptjs");
 
 const User = require("../models/User");
+const Role = require("../models/Role");
+const { seedSystemRoles } = require("./roleSeed");
 
 // 🔗 DB Connection
 const connectDB = async () => {
@@ -18,10 +20,21 @@ const connectDB = async () => {
 // 🌱 Seed Admin
 const seedAdmin = async () => {
   try {
+    await seedSystemRoles();
+    const superAdminRole = await Role.findOne({
+      name: "Super Admin",
+      schoolId: null,
+      isSystem: true,
+    });
     const existingAdmin = await User.findOne({ email: "admin@gmail.com" });
 
     if (existingAdmin) {
-      console.log("⚠️ Admin already exists");
+      if (existingAdmin.role !== "admin") {
+        throw new Error("admin@gmail.com must have the legacy admin role");
+      }
+      existingAdmin.roleId = superAdminRole._id;
+      await existingAdmin.save();
+      console.log("✅ Existing admin linked to the Super Admin role");
       process.exit();
     }
 
@@ -32,6 +45,7 @@ const seedAdmin = async () => {
       email: "admin@gmail.com",
       password: "Admin@123",
       role: "admin",
+      roleId: superAdminRole._id,
     });
 
     await admin.save();

@@ -37,16 +37,24 @@ const validateTeacherRequest = (req, res, next) => {
 router.get(
   "/",
   protect,
-  authorize("admin"),
+  authorize("teachers", "view", { legacyRoles: ["admin"] }),
   teacherListValidator,
   validate,
   getTeachers,
 );
-router.post("/import", protect, authorize("admin"), importTeachers);
+router.post(
+  "/import",
+  protect,
+  authorize("teachers", "create", {
+    legacyRoles: ["admin"],
+    requireAll: [{ module: "teachers", action: "edit" }],
+  }),
+  importTeachers,
+);
 router.get(
   "/:id",
   protect,
-  authorize("admin"),
+  authorize("teachers", "view", { legacyRoles: ["admin"] }),
   teacherIdValidator,
   validate,
   getTeacher,
@@ -54,7 +62,7 @@ router.get(
 router.post(
   "/",
   protect,
-  authorize("admin"),
+  authorize("teachers", "create"),
   teacherUpload,
   teacherValidator,
   validateTeacherRequest,
@@ -63,7 +71,7 @@ router.post(
 router.post(
   "/:id/send-credentials",
   protect,
-  authorize("admin"),
+  authorize("teachers", "edit"),
   teacherIdValidator,
   validate,
   sendTeacherCredentials,
@@ -71,7 +79,7 @@ router.post(
 router.patch(
   "/:id/status",
   protect,
-  authorize("admin"),
+  authorize("teachers", "edit"),
   teacherStatusValidator,
   validate,
   updateTeacherStatus,
@@ -79,7 +87,7 @@ router.patch(
 router.get(
   "/:id/photo",
   protect,
-  authorize("admin", "teacher"),
+  authorize("teachers", "view", { legacyRoles: ["admin", "teacher"] }),
   teacherIdValidator,
   validate,
   getTeacherPhoto,
@@ -87,7 +95,7 @@ router.get(
 router.put(
   "/:id",
   protect,
-  authorize("admin"),
+  authorize("teachers", "edit"),
   teacherUpload,
   teacherIdValidator,
   teacherValidator,
@@ -97,7 +105,7 @@ router.put(
 router.delete(
   "/:id",
   protect,
-  authorize("admin"),
+  authorize("teachers", "delete"),
   teacherIdValidator,
   validate,
   deleteTeacher,

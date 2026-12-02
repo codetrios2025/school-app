@@ -3,6 +3,7 @@ const router = express.Router();
 
 const {
   createStudent,
+  createPortalAccounts,
   deleteStudent,
   downloadStudentFile,
   getStudent,
@@ -10,6 +11,7 @@ const {
   importStudents,
   updateStudent,
   updateStudentStatus,
+  resetPortalPassword,
 } = require("../controllers/studentController");
 const studentUpload = require("../middleware/studentUpload");
 const { parseStudentData } = require("../middleware/studentUpload");
@@ -21,6 +23,40 @@ const {
 } = require("../validators/studentValidator");
 const { body, param, validationResult } = require("express-validator");
 const { removeUploadedFiles } = require("../middleware/studentUpload");
+const { resolveAcademicYear, requireWritableAcademicYear } = require("../middleware/academicYear");
+
+router.post(
+  "/portal-accounts",
+  protect,
+  authorize("students", "create", { legacyRoles: ["admin"] }),
+  resolveAcademicYear,
+  requireWritableAcademicYear,
+  [
+    body("classId").isMongoId().withMessage("Select a valid class"),
+    body("studentIds")
+      .optional()
+      .isArray({ min: 1, max: 100 })
+      .withMessage("Select between 1 and 100 students"),
+    body("studentIds.*")
+      .if(body("studentIds").exists())
+      .isMongoId()
+      .withMessage("A selected student ID is invalid"),
+  ],
+  validate,
+  createPortalAccounts,
+);
+router.post(
+  "/:id/portal/reset-password",
+  protect,
+  authorize("students", "edit", { legacyRoles: ["admin"] }),
+  resolveAcademicYear,
+  [
+    param("id").isMongoId().withMessage("Invalid student ID"),
+    body("accountType").isIn(["student", "parent"]).withMessage("Select a student or parent account"),
+  ],
+  validate,
+  resetPortalPassword,
+);
 
 const validateStudentRequest = (req, res, next) => {
   const errors = validationResult(req);
@@ -36,16 +72,26 @@ const validateStudentRequest = (req, res, next) => {
 router.get(
   "/",
   protect,
-  authorize("admin", "teacher"),
+  authorize("students", "view", { legacyRoles: ["admin", "teacher"] }),
+  resolveAcademicYear,
   getStudentsValidator,
   validate,
   getStudents,
 );
-router.post("/import", protect, authorize("admin"), importStudents);
+router.post(
+  "/import",
+  protect,
+  authorize("students", "create", {
+    requireAll: [{ module: "students", action: "edit" }],
+  }),
+  resolveAcademicYear,
+  requireWritableAcademicYear,
+  importStudents,
+);
 router.get(
   "/:id/files/:fileId",
   protect,
-  authorize("admin", "student", "parent"),
+  authorize("students", "view", { legacyRoles: ["admin"] }),
   [
     param("id").isMongoId().withMessage("Invalid student ID"),
     param("fileId")
@@ -58,7 +104,8 @@ router.get(
 router.get(
   "/:id",
   protect,
-  authorize("admin"),
+  authorize("students", "view", { legacyRoles: ["admin"] }),
+  resolveAcademicYear,
   [param("id").isMongoId().withMessage("Invalid student ID")],
   validate,
   getStudent,
@@ -66,7 +113,9 @@ router.get(
 router.post(
   "/",
   protect,
-  authorize("admin"),
+  authorize("students", "create"),
+  resolveAcademicYear,
+  requireWritableAcademicYear,
   studentUpload,
   parseStudentData,
   studentValidator,
@@ -76,7 +125,9 @@ router.post(
 router.put(
   "/:id",
   protect,
-  authorize("admin"),
+  authorize("students", "edit"),
+  resolveAcademicYear,
+  requireWritableAcademicYear,
   studentUpload,
   parseStudentData,
   studentValidator,
@@ -86,7 +137,9 @@ router.put(
 router.patch(
   "/:id/status",
   protect,
-  authorize("admin"),
+  authorize("students", "edit"),
+  resolveAcademicYear,
+  requireWritableAcademicYear,
   [
     param("id").isMongoId().withMessage("Invalid student ID"),
     body("status")
@@ -99,7 +152,9 @@ router.patch(
 router.delete(
   "/:id",
   protect,
-  authorize("admin"),
+  authorize("students", "delete"),
+  resolveAcademicYear,
+  requireWritableAcademicYear,
   [param("id").isMongoId().withMessage("Invalid student ID")],
   validate,
   deleteStudent,

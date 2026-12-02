@@ -84,6 +84,12 @@ const feeSchema = new mongoose.Schema(
       trim: true,
       maxlength: 20,
     },
+    academicYearId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "AcademicYear",
+      index: true,
+    },
+    schoolId: { type: mongoose.Schema.Types.ObjectId, default: null, index: true },
     amount: {
       type: Number,
       required: true,

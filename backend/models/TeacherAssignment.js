@@ -22,6 +22,11 @@ const teacherAssignmentSchema = new mongoose.Schema(
       ref: "Class",
       required: true,
     },
+    academicYearId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "AcademicYear",
+      index: true,
+    },
 
     subjectId: {
       type: mongoose.Schema.Types.ObjectId,
@@ -34,7 +39,7 @@ const teacherAssignmentSchema = new mongoose.Schema(
 
 // ❗ Prevent duplicate assignment
 teacherAssignmentSchema.index(
-  { teacherId: 1, classId: 1, subjectId: 1 },
+  { teacherId: 1, classId: 1, subjectId: 1, academicYearId: 1 },
   { unique: true },
 );
 

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { FaFileImport, FaUsers } from "react-icons/fa";
+import { FaFileImport, FaKey, FaUsers } from "react-icons/fa";
 import API from "../../services/api";
 import DataImportModal from "../../components/DataImportModal";
 import PageHeader from "../../components/UI/PageHeader";
@@ -8,8 +8,11 @@ import PremiumDataTable from "../../components/UI/PremiumDataTable";
 import SecondaryButton from "../../components/UI/SecondaryButton";
 import Select from "../../components/UI/Select";
 import StatCard from "../../components/UI/StatCard";
+import PortalAccountsResultDialog from "../../components/PortalAccountsResultDialog";
 import { notify } from "../../utils/toast.jsx";
 import { PersonCell, StatusBadge } from "../../components/UI/tableTemplates";
+import Can from "../../components/Can";
+import { usePermission } from "../../features/auth/permissions";
 
 const studentImportColumns = [
   "admissionNo", "name", "email", "className", "section", "rollNumber",
@@ -39,6 +42,7 @@ const studentImportSample = [
 
 export default function StudentList() {
   const navigate = useNavigate();
+  const canCreatePortalAccounts = usePermission("students", "create");
   const [students, setStudents] = useState([]);
   const [classes, setClasses] = useState([]);
   const [search, setSearch] = useState("");
@@ -58,6 +62,9 @@ export default function StudentList() {
   const [summaryRefresh, setSummaryRefresh] = useState(0);
   const [photoUrls, setPhotoUrls] = useState({});
   const [importOpen, setImportOpen] = useState(false);
+  const [portalAccountsLoading, setPortalAccountsLoading] = useState(false);
+  const [selectedStudents, setSelectedStudents] = useState([]);
+  const [portalResult, setPortalResult] = useState(null);
 
   useEffect(() => {
     let active = true;
@@ -158,6 +165,7 @@ export default function StudentList() {
   const resetFilters = () => {
     setSearch("");
     setClassId("");
+    setSelectedStudents([]);
     setGender("");
     setStatus("");
     setPage(1);
@@ -206,6 +214,66 @@ export default function StudentList() {
       setSummaryRefresh((current) => current + 1);
     } catch (error) {
       notify.error(error.response?.data?.message || "Failed to update student status");
+    }
+  };
+
+  const handleCreatePortalAccounts = async () => {
+    if (!classId) {
+      notify.warning("Select a class before creating portal accounts");
+      return;
+    }
+    setPortalAccountsLoading(true);
+    try {
+      const response = await notify.promise(
+        API.post("/students/portal-accounts", {
+          classId,
+          ...(selectedStudents.length && {
+            studentIds: selectedStudents.map((student) => student._id),
+          }),
+        }),
+        {
+          loading: "Creating parent portal accounts...",
+          success: "Portal account setup complete",
+          error: (requestError) => requestError.response?.data?.message || "Unable to create portal accounts",
+        },
+      );
+      setPortalResult(response.data.data);
+      setSelectedStudents([]);
+    } catch {
+      // The promise toast displays the API error.
+    } finally {
+      setPortalAccountsLoading(false);
+    }
+  };
+
+  const handleResetPortalPassword = async (student, accountType) => {
+    try {
+      const response = await notify.promise(
+        API.post(`/students/${student._id}/portal/reset-password`, { accountType }),
+        {
+          loading: `Resetting ${accountType} portal password...`,
+          success: (response) => response.data.message,
+          error: (requestError) => requestError.response?.data?.message || "Unable to reset portal password",
+        },
+      );
+      const resetData = response.data.data || {};
+      setPortalResult({
+        created: 0,
+        alreadyExisted: resetData.accountsReset || 0,
+        skipped: [],
+        failed: [],
+        emailWarnings: resetData.emailWarnings || [],
+        credentials: resetData.credentials || [],
+        results: (resetData.credentials || []).map((credential) => ({
+          student: credential.student,
+          studentId: student._id,
+          loginId: credential.loginId,
+          status: "Reset",
+          reason: `${credential.accountType} password reset; password change is required at next login`,
+        })),
+      });
+    } catch {
+      // The promise toast displays the API error.
     }
   };
 
@@ -272,10 +340,20 @@ export default function StudentList() {
     edit: (student) => navigate(`/students/${student._id}/edit`),
     delete: handleDelete,
     getLabel: (student) => student.userId?.name || "student",
-    moreActions: (student) => [{
-      label: student.status === "inactive" ? "Activate" : "Deactivate",
-      onSelect: () => handleStatusChange(student),
-    }],
+    moreActions: (student) => [
+      {
+        label: "Reset student portal password",
+        onSelect: () => handleResetPortalPassword(student, "student"),
+      },
+      ...(student.parentEmail ? [{
+        label: "Reset parent portal password",
+        onSelect: () => handleResetPortalPassword(student, "parent"),
+      }] : []),
+      {
+        label: student.status === "inactive" ? "Activate" : "Deactivate",
+        onSelect: () => handleStatusChange(student),
+      },
+    ],
   };
 
   const filterSlot = (
@@ -286,7 +364,7 @@ export default function StudentList() {
           name="class-filter"
           aria-label="Filter by class"
           value={classId}
-          onChange={(event) => { setClassId(event.target.value); setPage(1); setPageError(""); setLoading(true); }}
+          onChange={(event) => { setClassId(event.target.value); setSelectedStudents([]); setPage(1); setPageError(""); setLoading(true); }}
         >
           <option value="">All classes</option>
           {classes.map((schoolClass) => <option key={schoolClass._id} value={schoolClass._id}>{schoolClass.className} - {schoolClass.section}</option>)}
@@ -357,10 +435,34 @@ export default function StudentList() {
         }}
         filters={filterSlot}
         toolbarActions={(
-          <SecondaryButton className="premium-toolbar-control" onClick={() => setImportOpen(true)} icon={<FaFileImport aria-hidden="true" />}>
-            Import
-          </SecondaryButton>
+          <Can module="students" action="create">
+            <SecondaryButton
+              className="premium-toolbar-control"
+              onClick={handleCreatePortalAccounts}
+              disabled={!classId || portalAccountsLoading}
+              icon={<FaKey aria-hidden="true" />}
+            >
+              {selectedStudents.length
+                ? `Create portal accounts (${selectedStudents.length} selected)`
+                : "Create portal accounts"}
+            </SecondaryButton>
+            <Can module="students" action="edit">
+              <SecondaryButton className="premium-toolbar-control" onClick={() => setImportOpen(true)} icon={<FaFileImport aria-hidden="true" />}>
+                Import
+              </SecondaryButton>
+            </Can>
+          </Can>
         )}
+        permissionModule="students"
+        selectableRows={canCreatePortalAccounts}
+        selection={selectedStudents}
+        onSelectionChange={(event) => {
+          const visibleIds = new Set(students.map((student) => student._id));
+          setSelectedStudents((current) => [
+            ...current.filter((student) => !visibleIds.has(student._id)),
+            ...event.value,
+          ]);
+        }}
         onAdd={() => navigate("/students/add-student")}
         addLabel="Add Student"
         rowActions={rowActions}
@@ -413,6 +515,11 @@ export default function StudentList() {
           onClose={() => setImportOpen(false)}
         />
       )}
+      <PortalAccountsResultDialog
+        visible={Boolean(portalResult)}
+        result={portalResult}
+        onHide={() => setPortalResult(null)}
+      />
     </section>
   );
 }

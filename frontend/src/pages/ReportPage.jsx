@@ -12,6 +12,7 @@ import EmptyState from "../components/UI/EmptyState";
 import { Table, TableHead, TableBody, TableRow, TableCell, TableSkeleton } from "../components/UI";
 import PageHeader from "../components/UI/PageHeader";
 import { notify } from "../utils/toast.jsx";
+import Can from "../components/Can";
 
 const today = () => {
   const date = new Date();
@@ -92,8 +93,10 @@ export default function ReportPage() {
         subtitle="Filter attendance by class, date range, subject, and status."
         breadcrumbs={[{ label: "Dashboard", to: "/dashboard" }, "Attendance reports"]}
         actions={<div className="flex flex-wrap gap-2">
-          <Link to="/attendance"><Button variant="outline">Take attendance <FaArrowRight /></Button></Link>
-          <Button onClick={exportReport} disabled={reportLoading || !detailRows.length}><FaDownload /> Export Excel</Button>
+          <Can module="attendance" action="edit"><Link to="/attendance"><Button variant="outline">Take attendance <FaArrowRight /></Button></Link></Can>
+          <Can module="attendance_reports" action="export">
+            <Button onClick={exportReport} disabled={reportLoading || !detailRows.length}><FaDownload /> Export Excel</Button>
+          </Can>
         </div>}
       />
 
@@ -143,7 +146,9 @@ export default function ReportPage() {
           <Card className="overflow-hidden">
             <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4 dark:border-slate-800">
               <div><h2 className="font-bold text-slate-950 dark:text-white">Attendance details</h2><p className="mt-1 text-sm text-slate-500">{detailRows.length.toLocaleString()} matching entries</p></div>
-              <Button variant="outline" size="sm" onClick={exportReport} disabled={!detailRows.length}><FaDownload /> Export details</Button>
+              <Can module="attendance_reports" action="export">
+                <Button variant="outline" size="sm" onClick={exportReport} disabled={!detailRows.length}><FaDownload /> Export details</Button>
+              </Can>
             </header>
             {reportLoading ? <TableSkeleton rows={6} columns={5} /> : (
               <Table className="min-w-[720px]">

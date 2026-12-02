@@ -12,6 +12,7 @@ import Select from "../../components/UI/Select";
 import StatCard from "../../components/UI/StatCard";
 import { notify } from "../../utils/toast.jsx";
 import { DateCell, PersonCell, StatusBadge } from "../../components/UI/tableTemplates";
+import Can from "../../components/Can";
 
 const PAGE_SIZE = 10;
 
@@ -399,10 +400,15 @@ export default function TeacherList() {
           </>
         )}
         toolbarActions={(
-          <SecondaryButton onClick={() => setImportOpen(true)} icon={<FaFileImport aria-hidden="true" />}>
-            Import
-          </SecondaryButton>
+          <Can module="teachers" action="create">
+            <Can module="teachers" action="edit">
+              <SecondaryButton onClick={() => setImportOpen(true)} icon={<FaFileImport aria-hidden="true" />}>
+                Import
+              </SecondaryButton>
+            </Can>
+          </Can>
         )}
+        permissionModule="teachers"
         onAdd={() => {
           setEditTeacher(null);
           setModalOpen(true);

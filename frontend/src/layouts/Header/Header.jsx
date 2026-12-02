@@ -1,32 +1,45 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import { logout } from "../../features/auth/authSlice";
+import { selectAcademicYear, setAcademicYears } from "../../features/academicYear/academicYearSlice";
+import API from "../../services/api";
+import { notify } from "../../utils/toast.jsx";
 import UserImg from "../../assets/images/user.png";
 import NotificationBell from "../../components/Notifications/NotificationBell";
 import NotificationDropdown from "../../components/Notifications/NotificationDropdown";
 import IconButton from "../../components/UI/IconButton";
 import SearchInput from "../../components/ui/SearchInput";
-import { FiChevronDown, FiChevronLeft, FiLogOut, FiMenu, FiMoon, FiSearch, FiSettings, FiSun, FiUser, FiX } from "react-icons/fi";
+import { FiBell, FiChevronDown, FiChevronLeft, FiLogOut, FiMenu, FiMoon, FiSearch, FiSettings, FiSun, FiUser, FiX } from "react-icons/fi";
 import { setTheme } from "../../utils/theme";
+import { hasPermission, usePermission } from "../../features/auth/permissions";
+import {
+  portalChildrenFailed,
+  portalChildrenRequested,
+  selectPortalStudent,
+  setPortalChildren,
+} from "../../features/portal/portalSlice";
 
 const routeConfig = {
-  "/dashboard": { title: "Dashboard" },
-  "/organization": { title: "Organization" },
-  "/subjects": { title: "Subjects" },
-  "/students": { title: "Students" },
-  "/teachers": { title: "Teachers" },
-  "/classes": { title: "Classes" },
-  "/assignments": { title: "Assignments" },
-  "/attendance": { title: "Attendance" },
-  "/attendance-history": { title: "Attendance Reports" },
-  "/reports": { title: "Reports" },
-  "/my-attendance": { title: "My Attendance" },
-  "/fees": { title: "Fees" },
-  "/notification": { title: "Notifications" },
-  "/notification-history": { title: "Notification History" },
-  "/notification-inbox": { title: "Notification Inbox" },
-  "/school-settings": { title: "School Settings" },
+  "/dashboard": { title: "Dashboard", module: "dashboard", action: "view" },
+  "/subjects": { title: "Subjects", module: "subjects", action: "view" },
+  "/exams": { title: "Exams & Results", module: "exams", action: "view" },
+  "/students": { title: "Students", module: "students", action: "view", roles: ["admin", "teacher"] },
+  "/teachers": { title: "Teachers", module: "teachers", action: "view", roles: ["admin"] },
+  "/classes": { title: "Classes", module: "classes", action: "view" },
+  "/assignments": { title: "Assignments", module: "assignments", action: "view", roles: ["admin", "teacher"] },
+  "/attendance": { title: "Attendance", module: "attendance", action: "view", roles: ["admin", "teacher"] },
+  "/attendance-history": { title: "Attendance Reports", module: "attendance_reports", action: "view", roles: ["admin", "teacher"] },
+  "/reports": { title: "Reports", module: "attendance_reports", action: "view", roles: ["admin", "teacher"] },
+  "/my-attendance": { title: "My Attendance", module: "attendance", action: "view", roles: ["student", "parent"] },
+  "/fees": { title: "Fees", module: "fees", action: "view" },
+  "/notification": { title: "Notifications", module: "notifications", action: "create", roles: ["admin", "teacher"] },
+  "/notification-history": { title: "Notification History", module: "notifications", action: "view", roles: ["admin", "teacher"] },
+  "/notification-inbox": { title: "Notification Inbox", module: "notifications", action: "view" },
+  "/school-settings": { title: "School Settings", module: "settings", action: "view" },
+  "/roles": { title: "Roles & Permissions", module: "roles", action: "view" },
+  "/academic-years": { title: "Academic Years", module: "academic_year", action: "view" },
+  "/promotions": { title: "Student Promotion", module: "academic_year", action: "create" },
 };
 
 function SearchResults({ items, onSelect }) {
@@ -52,6 +65,12 @@ export default function Header({ onOpenMenu }) {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const user = useSelector((state) => state.auth.user);
+  const isPortalUser = ["parent", "student"].includes(user?.role);
+  const { children: portalChildren, selectedStudentId } = useSelector((state) => state.portal);
+  const { permissions, permissionsStatus } = useSelector((state) => state.auth);
+  const { years, selectedYearId, refreshVersion } = useSelector((state) => state.academicYear);
+  const canViewSettings = usePermission("settings", "view");
+  const canViewAcademicYear = usePermission("academic_year", "view");
   const [showNotif, setShowNotif] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
   const [showProfileDetails, setShowProfileDetails] = useState(false);
@@ -64,6 +83,44 @@ export default function Header({ onOpenMenu }) {
   const profileRef = useRef(null);
   const desktopSearchRef = useRef(null);
   const mobileSearchRef = useRef(null);
+  const selectedAcademicYear = useMemo(
+    () => years.find((year) => year._id === selectedYearId) || years.find((year) => year.isCurrent),
+    [years, selectedYearId],
+  );
+
+  useEffect(() => {
+    if (!user || !canViewAcademicYear) return undefined;
+    let active = true;
+    API.get("/academic-years")
+      .then((response) => {
+        if (active) dispatch(setAcademicYears(response.data.data || []));
+      })
+      .catch((error) => {
+        if (active) notify.error(error.response?.data?.message || "Unable to load academic years");
+      });
+    return () => {
+      active = false;
+    };
+  }, [canViewAcademicYear, dispatch, refreshVersion, user]);
+
+  useEffect(() => {
+    if (!isPortalUser) return undefined;
+    let active = true;
+    dispatch(portalChildrenRequested());
+    API.get("/portal/children")
+      .then((response) => {
+        if (active) dispatch(setPortalChildren(response.data.data || []));
+      })
+      .catch((error) => {
+        if (!active) return;
+        const message = error.response?.data?.message || "Unable to load linked students";
+        dispatch(portalChildrenFailed(message));
+        notify.error(message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [dispatch, isPortalUser, user?.id]);
 
   useEffect(() => {
     const handleClickOutside = (event) => {
@@ -105,6 +162,12 @@ export default function Header({ onOpenMenu }) {
 
   const searchItems = Object.entries(routeConfig)
     .map(([path, item]) => ({ path, title: item.title }))
+    .filter((item) => {
+      const config = routeConfig[item.path];
+      return permissionsStatus === "succeeded" &&
+        hasPermission(permissions, config.module, config.action) &&
+        (!config.roles || config.roles.includes(user.role));
+    })
     .filter((item) => search.trim() && item.title.toLowerCase().includes(search.trim().toLowerCase()))
     .slice(0, 6);
 
@@ -190,10 +253,60 @@ export default function Header({ onOpenMenu }) {
         className="shrink-0"
       />
 
-      <div ref={notifRef} className="relative shrink-0">
-        <NotificationBell onClick={() => setShowNotif((previous) => !previous)} />
-        {showNotif && <NotificationDropdown onNavigate={() => setShowNotif(false)} />}
-      </div>
+      {canViewAcademicYear && selectedAcademicYear && (
+        <div className="flex h-10 shrink-0 items-center gap-1.5 rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-card)] px-2">
+          <label htmlFor="academic-year-switcher" className="sr-only">Academic year</label>
+          <select
+            id="academic-year-switcher"
+            aria-label="Select academic year"
+            value={selectedAcademicYear._id}
+            onChange={(event) => dispatch(selectAcademicYear(event.target.value))}
+            className="h-full max-w-36 bg-transparent text-xs font-semibold text-[var(--color-text)] outline-none sm:max-w-44"
+          >
+            {years.map((year) => (
+              <option key={year._id} value={year._id}>{year.name}{year.isCurrent ? " · Current" : ""}</option>
+            ))}
+          </select>
+          {selectedAcademicYear.status === "closed" && (
+            <span className="hidden rounded-full bg-[var(--color-accent-soft)] px-2 py-1 text-[10px] font-semibold text-muted sm:inline">
+              Read only
+            </span>
+          )}
+        </div>
+      )}
+
+      {user.role === "parent" && portalChildren.length > 1 && (
+        <div className="flex h-10 max-w-36 shrink items-center rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-card)] px-2 sm:max-w-52">
+          <label htmlFor="portal-child-switcher" className="sr-only">Select child</label>
+          <select
+            id="portal-child-switcher"
+            aria-label="Select child"
+            value={selectedStudentId || ""}
+            onChange={(event) => dispatch(selectPortalStudent(event.target.value))}
+            className="min-w-0 bg-transparent text-xs font-semibold text-[var(--color-text)] outline-none"
+          >
+            {portalChildren.map((child) => (
+              <option key={child._id} value={child._id}>
+                {child.name} · {child.className} {child.section}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
+      {isPortalUser ? (
+        <IconButton
+          icon={<FiBell aria-hidden="true" />}
+          aria-label="Notifications"
+          onClick={() => navigate("/portal/notifications")}
+          className="shrink-0"
+        />
+      ) : (
+        <div ref={notifRef} className="relative shrink-0">
+          <NotificationBell onClick={() => setShowNotif((previous) => !previous)} />
+          {showNotif && <NotificationDropdown onNavigate={() => setShowNotif(false)} />}
+        </div>
+      )}
 
       <div ref={profileRef} className="relative shrink-0">
         <button
@@ -210,7 +323,7 @@ export default function Header({ onOpenMenu }) {
           <img src={UserImg} alt="" className="h-8 w-8 rounded-full object-cover" />
           <span className="hidden max-w-32 text-left lg:block">
             <span className="block truncate text-xs font-semibold text-[var(--color-text)]">{user.name || "User"}</span>
-            <span className="block truncate text-[10px] capitalize text-muted">{user.role}</span>
+            <span className="block truncate text-[10px] text-muted">{user.roleName || user.role}</span>
           </span>
           <FiChevronDown className="hidden text-xs text-muted lg:block" aria-hidden="true" />
         </button>
@@ -222,18 +335,32 @@ export default function Header({ onOpenMenu }) {
                   <img src={UserImg} alt="" className="h-10 w-10 rounded-full object-cover" />
                   <div className="min-w-0">
                     <p className="truncate text-sm font-semibold text-[var(--color-text)]">{user.name || "User"}</p>
-                    <p className="truncate text-xs capitalize text-muted">{user.role}</p>
+                    <p className="truncate text-xs text-muted">{user.roleName || user.role}</p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => setShowProfileDetails(true)}
-                  className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-sm text-[var(--color-text)] transition-colors hover:bg-[var(--color-app-bg)]"
-                >
-                  <FiUser aria-hidden="true" /> Profile
-                </button>
-                {user.role === "admin" && (
+                {isPortalUser ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setShowProfile(false);
+                      navigate("/portal/profile");
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-sm text-[var(--color-text)] transition-colors hover:bg-[var(--color-app-bg)]"
+                  >
+                    <FiUser aria-hidden="true" /> Profile
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => setShowProfileDetails(true)}
+                    className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-sm text-[var(--color-text)] transition-colors hover:bg-[var(--color-app-bg)]"
+                  >
+                    <FiUser aria-hidden="true" /> Profile
+                  </button>
+                )}
+                {canViewSettings && (
                   <button
                     type="button"
                     role="menuitem"
@@ -267,7 +394,7 @@ export default function Header({ onOpenMenu }) {
                 <div className="border-t border-[var(--color-border)] px-3 py-3 text-sm">
                   <p className="font-semibold text-[var(--color-text)]">{user.name || "User"}</p>
                   <p className="mt-1 break-all text-xs text-muted">{user.email || "School account"}</p>
-                  <p className="mt-2 text-xs capitalize text-muted">{user.role}</p>
+                  <p className="mt-2 text-xs text-muted">{user.roleName || user.role}</p>
                 </div>
               </>
             )}

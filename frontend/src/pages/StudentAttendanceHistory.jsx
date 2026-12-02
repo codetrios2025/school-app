@@ -12,6 +12,8 @@ import Badge from "../components/ui/Badge";
 import EmptyState from "../components/ui/EmptyState";
 import { Table, TableHead, TableBody, TableRow, TableCell, TableSkeleton } from "../components/ui";
 import PageHeader from "../components/UI/PageHeader";
+import Can from "../components/Can";
+import { usePermission } from "../features/auth/permissions";
 
 const currentPeriod = () => {
   const now = new Date();
@@ -21,6 +23,7 @@ const displayDate = (date) => new Date(`${date}T00:00:00`).toLocaleDateString(un
 
 export default function StudentAttendanceHistory() {
   const user = useSelector((state) => state.auth.user);
+  const canEditAttendance = usePermission("attendance", "edit");
   const [period, setPeriod] = useState(currentPeriod);
   const [classes, setClasses] = useState([]);
   const [classId, setClassId] = useState("");
@@ -138,8 +141,10 @@ export default function StudentAttendanceHistory() {
         subtitle="Review attendance history and monthly totals."
         breadcrumbs={[{ label: "Dashboard", to: "/dashboard" }, pageTitle]}
         actions={<div className="flex flex-wrap gap-2">
-          {user?.role === "teacher" && <Link to="/attendance"><Button>Take attendance</Button></Link>}
-          <Button variant="outline" onClick={exportRows} disabled={loading || !visibleRows.length}>Export Excel</Button>
+          {isStaff && canEditAttendance && <Link to="/attendance"><Button>Take attendance</Button></Link>}
+          <Can module="attendance_reports" action="export">
+            <Button variant="outline" onClick={exportRows} disabled={loading || !visibleRows.length}>Export Excel</Button>
+          </Can>
         </div>}
       />
 
@@ -151,7 +156,7 @@ export default function StudentAttendanceHistory() {
           </Select>
         )}
         <Input label="Month" type="month" value={period} onChange={(event) => setPeriod(event.target.value)} />
-        {user?.role === "admin" && (
+        {user?.role === "admin" && canEditAttendance && (
           <label className="flex items-end pb-2 text-sm font-semibold text-slate-700 dark:text-slate-200">
             <input type="checkbox" checked={mobileEnabled} disabled={savingSetting} onChange={(event) => updateMobileNotifications(event.target.checked)} className="mr-2 h-4 w-4 accent-primary-600" />
             Mobile absence alerts

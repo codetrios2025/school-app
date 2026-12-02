@@ -12,6 +12,7 @@ import EmptyState from "../components/UI/EmptyState";
 import PageHeader from "../components/UI/PageHeader";
 import { notify } from "../utils/toast.jsx";
 import { Table, TableHead, TableBody, TableRow, TableCell, TableSkeleton } from "../components/UI";
+import { usePermission } from "../features/auth/permissions";
 
 const today = () => {
   const date = new Date();
@@ -21,6 +22,10 @@ const today = () => {
 
 export default function AttendancePage() {
   const user = useSelector((state) => state.auth.user);
+  const canCreateAttendance = usePermission("attendance", "create");
+  const canEditAttendance = usePermission("attendance", "edit");
+  const canViewReports = usePermission("attendance_reports", "view");
+  const canSaveAttendance = canCreateAttendance && canEditAttendance;
   const [availableClasses, setAvailableClasses] = useState([]);
   const [students, setStudents] = useState([]);
   const [classId, setClassId] = useState("");
@@ -135,7 +140,7 @@ export default function AttendancePage() {
         title="Attendance"
         subtitle="Choose a class and subject, mark each student, then save the register."
         breadcrumbs={[{ label: "Dashboard", to: "/dashboard" }, "Attendance"]}
-        actions={<Link to="/attendance-history"><Button variant="outline">View attendance reports</Button></Link>}
+        actions={canViewReports && <Link to="/attendance-history"><Button variant="outline">View attendance reports</Button></Link>}
       />
 
       <Card className="p-5 sm:p-6">
@@ -181,8 +186,12 @@ export default function AttendancePage() {
           <Card className="overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-4 dark:border-slate-800">
               <div className="flex flex-wrap gap-2">
-                <Button variant="outline" size="sm" disabled={loading || studentsLoading || !selected.length} onClick={() => markSelected("present")}><FaCheck /> Mark present</Button>
-                <Button variant="danger" size="sm" disabled={loading || studentsLoading || !selected.length} onClick={() => markSelected("absent")}>Mark absent</Button>
+                {canSaveAttendance && (
+                  <>
+                    <Button variant="outline" size="sm" disabled={loading || studentsLoading || !selected.length} onClick={() => markSelected("present")}><FaCheck /> Mark present</Button>
+                    <Button variant="danger" size="sm" disabled={loading || studentsLoading || !selected.length} onClick={() => markSelected("absent")}>Mark absent</Button>
+                  </>
+                )}
               </div>
               <div className="relative w-full sm:w-72">
                 <FaSearch className="absolute left-3 top-1/2 z-10 -translate-y-1/2 text-slate-400" />
@@ -196,18 +205,18 @@ export default function AttendancePage() {
               <Table className="min-w-[620px]">
                 <TableHead>
                   <TableRow>
-                    <TableCell header><input type="checkbox" disabled={loading || studentsLoading} checked={selected.length === students.length && students.length > 0} onChange={toggleSelectAll} aria-label="Select all students" /></TableCell>
+                    <TableCell header><input type="checkbox" disabled={!canSaveAttendance || loading || studentsLoading} checked={selected.length === students.length && students.length > 0} onChange={toggleSelectAll} aria-label="Select all students" /></TableCell>
                     <TableCell header>Roll no.</TableCell><TableCell header>Student</TableCell><TableCell header className="text-right">Status</TableCell>
                   </TableRow>
                 </TableHead>
                 <TableBody>
                   {filteredStudents.map(({ student, index }) => (
                     <TableRow key={student._id}>
-                      <TableCell><input type="checkbox" disabled={loading || studentsLoading} checked={selected.includes(student._id)} onChange={() => toggleSelect(student._id)} aria-label={`Select ${student.userId?.name || "student"}`} /></TableCell>
+                      <TableCell><input type="checkbox" disabled={!canSaveAttendance || loading || studentsLoading} checked={selected.includes(student._id)} onChange={() => toggleSelect(student._id)} aria-label={`Select ${student.userId?.name || "student"}`} /></TableCell>
                       <TableCell>{student.rollNumber || "—"}</TableCell>
                       <TableCell><p className="font-semibold text-slate-900 dark:text-white">{student.userId?.name || "Student"}</p>{student.admissionNo && <p className="mt-0.5 text-xs text-slate-500">ID {student.admissionNo}</p>}</TableCell>
                       <TableCell className="text-right">
-                        <Select name={`status-${student._id}`} aria-label={`Attendance status for ${student.userId?.name || "student"}`} value={records[index]?.status || "present"} disabled={loading || studentsLoading} onChange={(event) => updateStatus(index, event.target.value)} className="ml-auto w-32">
+                        <Select name={`status-${student._id}`} aria-label={`Attendance status for ${student.userId?.name || "student"}`} value={records[index]?.status || "present"} disabled={!canSaveAttendance || loading || studentsLoading} onChange={(event) => updateStatus(index, event.target.value)} className="ml-auto w-32">
                           <option value="present">Present</option><option value="absent">Absent</option>
                         </Select>
                       </TableCell>
@@ -221,7 +230,7 @@ export default function AttendancePage() {
 
             <footer className="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 bg-white/95 px-4 py-3 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95">
               <p className="text-sm text-slate-500">{attendanceChanged ? "You have unsaved attendance changes." : "All changes are saved."}</p>
-              <Button disabled={loading || studentsLoading || !students.length || !attendanceChanged} loading={loading} onClick={handleSubmit}><FaCheck /> {loading ? "Saving register..." : "Save attendance"}</Button>
+              {canSaveAttendance && <Button disabled={loading || studentsLoading || !students.length || !attendanceChanged} loading={loading} onClick={handleSubmit}><FaCheck /> {loading ? "Saving register..." : "Save attendance"}</Button>}
             </footer>
           </Card>
         </>

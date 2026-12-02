@@ -1,15 +1,21 @@
 import { useState } from "react";
-import { Outlet, useLocation } from "react-router-dom";
+import { useSelector } from "react-redux";
+import { Navigate, Outlet, useLocation } from "react-router-dom";
 import Sidebar from "./Sidebar/Sidebar";
 import Header from "./Header/Header";
 import "./DashboardLayout.module.css";
 
 export default function DashboardLayout() {
   const location = useLocation();
+  const { token, user } = useSelector((state) => state.auth);
+  const selectedYearId = useSelector((state) => state.academicYear.selectedYearId);
   const [collapsed, setCollapsed] = useState(
     () => localStorage.getItem("school-app-sidebar-collapsed") === "true",
   );
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  if (!token) return <Navigate to="/" replace />;
+  if (user?.mustChangePassword) return <Navigate to="/change-password" replace />;
 
   const toggleCollapsed = () => {
     setCollapsed((current) => {
@@ -51,7 +57,7 @@ export default function DashboardLayout() {
         </div>
         <main className="h-full min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain bg-[var(--color-app-bg)] pt-[72px]">
           <div className="mx-auto min-h-full w-full max-w-[1680px]">
-            <div key={location.pathname} className="min-w-0 animate-fade-in">
+            <div key={`${location.pathname}:${selectedYearId || "current"}`} className="min-w-0 animate-fade-in">
               <Outlet />
             </div>
             <footer className="px-4 pb-5 pt-4 text-center text-xs text-muted sm:px-6 lg:px-8">

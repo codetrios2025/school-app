@@ -1,0 +1,147 @@
+const MODULES = [
+  "dashboard",
+  "portal",
+  "classes",
+  "subjects",
+  "students",
+  "teachers",
+  "assignments",
+  "attendance",
+  "attendance_reports",
+  "fees",
+  "academic_year",
+  "timetable",
+  "exams",
+  "results",
+  "notifications",
+  "settings",
+  "roles",
+];
+
+const ACTIONS = ["view", "create", "edit", "delete", "export"];
+
+const fullAccess = (modules) =>
+  modules.flatMap((module) =>
+    ACTIONS.map((action) => ({ module, action })),
+  );
+
+const permissionsFor = (grants) =>
+  Object.entries(grants).flatMap(([module, actions]) =>
+    actions.map((action) => ({ module, action })),
+  );
+
+const allModules = [...MODULES];
+const allSchoolModules = MODULES.filter((module) => module !== "roles");
+const leadershipModules = [
+  "dashboard",
+  "portal",
+  "classes",
+  "subjects",
+  "students",
+  "teachers",
+  "assignments",
+  "timetable",
+  "attendance",
+  "attendance_reports",
+  "exams",
+  "results",
+  "notifications",
+  "settings",
+];
+
+const SYSTEM_ROLE_DEFINITIONS = [
+  {
+    name: "Super Admin",
+    description: "Full access to every school module and permission.",
+    permissions: fullAccess(allModules),
+  },
+  {
+    name: "Admin",
+    description: "Full access to school modules, excluding role administration.",
+    permissions: fullAccess(allSchoolModules),
+  },
+  {
+    name: "Principal",
+    description: "Full academic and school operations access, with fee reporting.",
+    permissions: [
+      ...fullAccess(leadershipModules),
+      ...permissionsFor({ fees: ["view", "export"] }),
+      ...permissionsFor({ academic_year: ["view", "create", "edit"] }),
+    ],
+  },
+  {
+    name: "Teacher",
+    description: "Classroom, attendance, and notification access.",
+    permissions: permissionsFor({
+      dashboard: ["view"],
+      classes: ["view"],
+      subjects: ["view"],
+      students: ["view"],
+      teachers: ["view"],
+      assignments: ["view", "create", "edit"],
+      timetable: ["view", "export"],
+      attendance: ["view", "create", "edit"],
+      attendance_reports: ["view", "export"],
+      exams: ["view", "edit"],
+      results: ["view", "export"],
+      notifications: ["view", "create", "edit"],
+      academic_year: ["view"],
+    }),
+  },
+  {
+    name: "Accountant",
+    description: "Fee management and read-only academic year selection.",
+    permissions: permissionsFor({
+      fees: ["view", "create", "edit", "export"],
+      academic_year: ["view"],
+    }),
+  },
+  {
+    name: "Student",
+    description: "Student self-service access.",
+    permissions: permissionsFor({
+      dashboard: ["view"],
+      portal: ["view"],
+    }),
+  },
+  {
+    name: "Parent",
+    description: "Parent self-service access.",
+    permissions: permissionsFor({
+      dashboard: ["view"],
+      portal: ["view"],
+    }),
+  },
+];
+
+const LEGACY_ROLE_TO_SYSTEM_ROLE = {
+  admin: "Admin",
+  teacher: "Teacher",
+  student: "Student",
+  parent: "Parent",
+};
+
+const SYSTEM_ROLE_TO_LEGACY_ROLE = {
+  "Super Admin": "admin",
+  Admin: "admin",
+  Principal: "admin",
+  Teacher: "teacher",
+  Accountant: "admin",
+  Student: "student",
+  Parent: "parent",
+};
+
+const SYSTEM_ROLE_BY_NAME = new Map(
+  SYSTEM_ROLE_DEFINITIONS.map((role) => [role.name, role]),
+);
+const FULL_ACCESS_PERMISSIONS = fullAccess(MODULES);
+
+module.exports = {
+  ACTIONS,
+  FULL_ACCESS_PERMISSIONS,
+  LEGACY_ROLE_TO_SYSTEM_ROLE,
+  MODULES,
+  SYSTEM_ROLE_BY_NAME,
+  SYSTEM_ROLE_DEFINITIONS,
+  SYSTEM_ROLE_TO_LEGACY_ROLE,
+};

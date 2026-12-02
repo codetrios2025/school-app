@@ -1,6 +1,8 @@
 const fs = require("fs");
 const path = require("path");
 const SchoolSettings = require("../models/SchoolSettings");
+const User = require("../models/User");
+const { sendEmail } = require("../utils/sendEmail");
 const {
   removeUploadedFile,
   uploadDirectory,
@@ -150,6 +152,43 @@ exports.updateSchoolSettings = async (req, res) => {
   } catch (error) {
     if (!logoSaved) removeUploadedFile(req.file);
     return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+exports.sendTestEmail = async (req, res) => {
+  try {
+    const user = await User.findById(req.user.id).select("name email").lean();
+    if (!user?.email) {
+      return res.status(400).json({
+        success: false,
+        message: "Your account does not have a recipient email address",
+      });
+    }
+
+    await sendEmail({
+      to: user.email,
+      subject: "School App SMTP test",
+      html: `<p>Hello ${String(user.name || "Administrator").replace(/[&<>"']/g, "")},</p><p>This test confirms that the school app can send email through the configured SMTP server.</p>`,
+    });
+    return res.json({
+      success: true,
+      message: `Test email sent to ${user.email}`,
+    });
+  } catch (error) {
+    console.error("SMTP test email failed:", {
+      code: error.code,
+      command: error.command,
+      responseCode: error.responseCode,
+      message: error.message,
+    });
+    const message = String(error.message || "").startsWith("SMTP configuration is incomplete")
+      ? error.message
+      : error.code === "EAUTH"
+        ? "SMTP authentication failed. Check the SMTP username and password; Gmail requires an App Password."
+        : error.code === "EENVELOPE"
+          ? "The SMTP server rejected the test recipient address."
+          : "The SMTP test email could not be sent. Check the server logs and SMTP settings.";
+    return res.status(502).json({ success: false, message });
   }
 };
 

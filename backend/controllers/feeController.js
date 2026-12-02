@@ -3,6 +3,8 @@ const Student = require("../models/Student");
 const User = require("../models/User");
 const Notification = require("../models/Notification");
 const mongoose = require("mongoose");
+const AcademicYear = require("../models/AcademicYear");
+const StudentEnrollment = require("../models/StudentEnrollment");
 
 const toMinorUnits = (amount) => Math.round(Number(amount) * 100);
 
@@ -150,6 +152,18 @@ const feeStatusFilter = (status) => {
   return {};
 };
 
+const ensureFeeYearWritable = async (fee, selectedYearId) => {
+  if (selectedYearId && fee.academicYearId &&
+      String(fee.academicYearId) !== String(selectedYearId)) {
+    return "Select the academic year this fee belongs to before changing it";
+  }
+  if (!fee.academicYearId) return null;
+  const year = await AcademicYear.findById(fee.academicYearId).select("status");
+  return year?.status === "closed"
+    ? "This academic year is closed and its fees are read-only"
+    : null;
+};
+
 exports.getFees = async (req, res) => {
   try {
     let studentIds;
@@ -182,7 +196,9 @@ exports.getFees = async (req, res) => {
       100,
       Math.max(1, Number.parseInt(req.query.limit, 10) || 20),
     );
-    const filter = {};
+    const filter = req.academicYear
+      ? { academicYearId: req.academicYear._id }
+      : {};
     const scopedStudentIds = studentIds ? [...studentIds] : null;
 
     if (req.query.studentId && !mongoose.Types.ObjectId.isValid(req.query.studentId)) {
@@ -199,9 +215,10 @@ exports.getFees = async (req, res) => {
           message: "Invalid class",
         });
       }
-      const classStudents = await Student.find({
+      const classStudents = await StudentEnrollment.find({
         classId: req.query.classId,
-      }).distinct("_id");
+        ...(req.academicYear && { academicYearId: req.academicYear._id }),
+      }).distinct("studentId");
       if (scopedStudentIds) {
         const classStudentIds = new Set(classStudents.map(String));
         filter.studentId = {
@@ -262,6 +279,63 @@ exports.getFees = async (req, res) => {
   }
 };
 
+exports.getFeeStudents = async (req, res) => {
+  try {
+    const limit = Math.min(
+      500,
+      Math.max(1, Number.parseInt(req.query.limit, 10) || 100),
+    );
+    const enrollmentQuery = req.academicYear
+      ? { academicYearId: req.academicYear._id, status: { $in: ["enrolled", "repeated"] } }
+      : {};
+    const enrolledIds = await StudentEnrollment.find(enrollmentQuery).distinct("studentId");
+    const filter = { _id: { $in: enrolledIds }, status: "active" };
+    const search = String(req.query.search || "").trim();
+    if (search.length > 100) {
+      return res.status(400).json({
+        success: false,
+        message: "Search must be 100 characters or fewer",
+      });
+    }
+    if (search) {
+      const escapedSearch = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const matchingUsers = await User.find({
+        role: "student",
+        $or: [
+          { name: { $regex: escapedSearch, $options: "i" } },
+          { email: { $regex: escapedSearch, $options: "i" } },
+        ],
+      }).distinct("_id");
+      filter.$or = [
+        { userId: { $in: matchingUsers } },
+        { rollNumber: { $regex: escapedSearch, $options: "i" } },
+        { admissionNo: { $regex: escapedSearch, $options: "i" } },
+      ];
+    }
+
+    const students = await Student.find(filter)
+      .populate({
+        path: "userId",
+        select: "name email status",
+        match: { role: "student", status: "active" },
+      })
+      .populate("classId", "className section")
+      .sort({ admissionNo: 1, _id: 1 })
+      .limit(limit)
+      .lean();
+
+    return res.json({
+      success: true,
+      data: students.filter((student) => student.userId),
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: "Unable to load students for fee management",
+    });
+  }
+};
+
 exports.createFee = async (req, res) => {
   try {
     const { studentId, title, academicYear, amount, dueDate, description } =
@@ -278,7 +352,9 @@ exports.createFee = async (req, res) => {
     const fee = await Fee.create({
       studentId,
       title,
-      academicYear,
+      academicYear: req.academicYear?.name || academicYear,
+      academicYearId: req.academicYear?._id,
+      schoolId: req.academicYear?.schoolId || req.user.schoolId || null,
       amount: toMinorUnits(amount) / 100,
       dueDate,
       description,
@@ -323,12 +399,13 @@ exports.importFees = async (req, res) => {
   let processedRecords = 0;
   let classStudents;
   if (classId) {
-    classStudents = await Student.find({
+    const studentIds = await StudentEnrollment.find({
       classId,
-      status: { $ne: "inactive" },
-    })
-      .select("_id")
-      .lean();
+      academicYearId: req.academicYear?._id,
+      status: { $in: ["enrolled", "repeated"] },
+    }).distinct("studentId");
+    classStudents = await Student.find({ _id: { $in: studentIds }, status: { $ne: "inactive" } })
+      .select("_id").lean();
     if (!classStudents.length) {
       return res.status(400).json({
         success: false,
@@ -344,7 +421,8 @@ exports.importFees = async (req, res) => {
         throw new Error("Fee row must contain spreadsheet fields");
       }
       const title = String(row.title || "").trim();
-      const academicYear = String(row.academicYear || "").trim();
+      const submittedAcademicYear = String(row.academicYear || "").trim();
+      const academicYear = req.academicYear?.name || submittedAcademicYear;
       const amount = Number(row.amount);
       const dueDateText = String(row.dueDate || "").trim();
       const dueDate = new Date(`${dueDateText}T00:00:00.000Z`);
@@ -357,7 +435,7 @@ exports.importFees = async (req, res) => {
       if (!title || title.length > 100) {
         throw new Error("Fee title is required and must be 100 characters or fewer");
       }
-      if (!academicYear || academicYear.length > 20) {
+      if (!submittedAcademicYear || submittedAcademicYear.length > 20) {
         throw new Error("Academic year is required and must be 20 characters or fewer");
       }
       if (!Number.isFinite(amount) || amount <= 0 || !/^\d+(\.\d{1,2})?$/.test(String(row.amount).trim())) {
@@ -396,7 +474,15 @@ exports.importFees = async (req, res) => {
       } else {
         const studentFilter = {
           status: { $ne: "inactive" },
-          ...(classId && { classId }),
+          ...(classId && {
+            _id: {
+              $in: await StudentEnrollment.find({
+                classId,
+                academicYearId: req.academicYear?._id,
+                status: { $in: ["enrolled", "repeated"] },
+              }).distinct("studentId"),
+            },
+          }),
         };
         if (admissionNo) {
           studentFilter.admissionNo = new RegExp(
@@ -431,6 +517,7 @@ exports.importFees = async (req, res) => {
       const escapedYear = academicYear.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const existingFees = await Fee.find({
         studentId: { $in: targetIds },
+        academicYearId: req.academicYear?._id,
         title: new RegExp(`^${escapedTitle}$`, "i"),
         academicYear: new RegExp(`^${escapedYear}$`, "i"),
       });
@@ -454,6 +541,8 @@ exports.importFees = async (req, res) => {
           }
           existing.title = title;
           existing.academicYear = academicYear;
+          existing.academicYearId = req.academicYear?._id;
+          existing.schoolId = req.academicYear?.schoolId || req.user.schoolId || null;
           existing.amount = toMinorUnits(amount) / 100;
           existing.currency = currency;
           existing.dueDate = dueDate;
@@ -464,6 +553,8 @@ exports.importFees = async (req, res) => {
             studentId: target._id,
             title,
             academicYear,
+            academicYearId: req.academicYear?._id,
+            schoolId: req.academicYear?.schoolId || req.user.schoolId || null,
             amount: toMinorUnits(amount) / 100,
             currency,
             dueDate,
@@ -506,6 +597,10 @@ exports.recordPayment = async (req, res) => {
         success: false,
         message: "Fee record not found",
       });
+    }
+    const yearError = await ensureFeeYearWritable(fee, req.academicYear?._id);
+    if (yearError) {
+      return res.status(403).json({ success: false, message: yearError });
     }
 
     const paidMinor = fee.payments.reduce(
@@ -566,6 +661,10 @@ exports.submitPayment = async (req, res) => {
         success: false,
         message: "Fee record not found",
       });
+    }
+    const yearError = await ensureFeeYearWritable(fee, req.academicYear?._id);
+    if (yearError) {
+      return res.status(403).json({ success: false, message: yearError });
     }
     if (!(await isFeeVisibleToUser(fee, req.user))) {
       return res.status(403).json({
@@ -650,6 +749,10 @@ exports.reviewPaymentSubmission = async (req, res) => {
         success: false,
         message: "Fee record not found",
       });
+    }
+    const yearError = await ensureFeeYearWritable(fee, req.academicYear?._id);
+    if (yearError) {
+      return res.status(403).json({ success: false, message: yearError });
     }
     const submission = fee.paymentSubmissions.id(req.params.submissionId);
     if (!submission) {

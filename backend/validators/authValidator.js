@@ -6,7 +6,7 @@ exports.registerValidator = [
   body("password")
     .isLength({ min: 6 })
     .withMessage("Password must be 6+ chars"),
-  body("role").isIn(["admin", "teacher", "student", "parent"]),
+  body("role").isIn(["teacher"]).withMessage("Portal accounts are created by the school"),
 ];
 
 exports.loginValidator = [

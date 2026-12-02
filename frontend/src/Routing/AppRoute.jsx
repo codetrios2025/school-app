@@ -1,117 +1,311 @@
-import { Routes, Route, Navigate } from "react-router-dom";
-import { useSelector } from "react-redux";
-
-import PrivateRoute from "./PrivateRoute";
-import DashboardLayout from "../layouts/DashboardLayout";
-//Login or Registion
-import Login from "../components/Common/LoginScreen/Login";
-import Register from "../pages/Register";
-
-//Dashboard
-import Dashboard from "../pages/Dashboard/Dashboard";
-//Student Screens
-import StudentLayout from "../pages/Students/StudentLayout";
-import StudentList from "../pages/Students/StudentList";
-import AddStudent from "../pages/Students/AddStudent";
-import StudentDetails from "../pages/Students/StudentDetails";
-
-//Teacher Screens
-import TeacherLayout from "../pages/Teachers/TeacherLayout";
-import TeacherList from "../pages/Teachers/TeacherList";
-import TeacherDetails from "../pages/Teachers/TeacherDetails";
-
-import ClassPage from "../pages/ClassPage";
-import SubjectPage from "../pages/SubjectPage";
-import TeacherPage from "../pages/TeacherPage";
-import NotificationPage from "../pages/NotificationPage";
-import FeePage from "../pages/FeePage";
+import { useEffect } from "react";
+import { useDispatch, useSelector } from "react-redux";
+import { Navigate, Route, Routes } from "react-router-dom";
+import { fetchMyPermissions } from "../features/auth/authSlice";
 import AssignmentPage from "../pages/AssignmentPage";
 import AttendancePage from "../pages/AttendancePage";
-import StudentAttendanceHistory from "../pages/StudentAttendanceHistory";
-import ReportPage from "../pages/ReportPage";
+import ClassPage from "../pages/ClassPage";
+import Dashboard from "../pages/Dashboard/Dashboard";
+import FeePage from "../pages/FeePage";
+import Login from "../components/Common/LoginScreen/Login";
+import MyAttendance from "../pages/StudentAttendanceHistory";
+import NoAccessPage from "../pages/NoAccessPage";
 import NotificationHistory from "../pages/NotificationHistory";
 import NotificationInbox from "../pages/NotificationInbox";
+import NotificationPage from "../pages/NotificationPage";
+import Register from "../pages/Register";
+import ReportPage from "../pages/ReportPage";
 import SchoolSettingsPage from "../pages/SchoolSettingsPage";
+import StudentList from "../pages/Students/StudentList";
+import StudentLayout from "../pages/Students/StudentLayout";
+import AddStudent from "../pages/Students/AddStudent";
+import StudentDetails from "../pages/Students/StudentDetails";
+import StudentAttendanceHistory from "../pages/StudentAttendanceHistory";
+import SubjectPage from "../pages/SubjectPage";
+import TeacherDetails from "../pages/Teachers/TeacherDetails";
+import TeacherLayout from "../pages/Teachers/TeacherLayout";
+import TeacherList from "../pages/Teachers/TeacherList";
+import RolesPage from "../pages/RolesPage";
+import AcademicYearPage from "../pages/AcademicYearPage";
+import PromotionPage from "../pages/PromotionPage";
+import ExamsPage from "../pages/ExamsPage";
+import TimetablePage from "../pages/TimetablePage";
+import DashboardLayout from "../layouts/DashboardLayout";
+import PermissionRoute from "../components/PermissionRoute";
+import PrivateRoute from "../components/PrivateRoute";
+import ChangePassword from "../pages/ChangePassword";
+import PortalPage from "../pages/PortalPage";
 
+export default function AppRoutes() {
+  const dispatch = useDispatch();
+  const token = useSelector((state) => state.auth.token);
 
-export default function AppRoutes(){
-  const user = useSelector((state) => state.auth.user);
-  return(
+  useEffect(() => {
+    if (token) dispatch(fetchMyPermissions());
+  }, [dispatch, token]);
+
+  return (
     <Routes>
       <Route path="/" element={<Login />} />
       <Route path="/register" element={<Register />} />
+      <Route
+        path="/change-password"
+        element={<PrivateRoute><ChangePassword /></PrivateRoute>}
+      />
       <Route element={<DashboardLayout />}>
-        {/* Dashboard Module */}
-        <Route path="/dashboard" element={<PrivateRoute><Dashboard /></PrivateRoute>}/>
-
-        {/* Classes Module */}
-        <Route path="/classes" element={<PrivateRoute><ClassPage /></PrivateRoute>}/>
-
-        {/* Subjects Module */}
-        <Route path="/subjects" element={<PrivateRoute><SubjectPage /></PrivateRoute>}/>
-        
-        {/* Students Module */}
-        <Route path='/students' element={<PrivateRoute><StudentLayout /></PrivateRoute>}>
+        {[
+          ["dashboard", "Dashboard"],
+          ["attendance", "Attendance"],
+          ["timetable", "Timetable"],
+          ["assignments", "Assignments"],
+          ["results", "Results"],
+          ["fees", "Fees"],
+          ["notifications", "Notifications"],
+          ["profile", "Profile"],
+        ].map(([page, label]) => (
+          <Route
+            key={page}
+            path={`/portal/${page}`}
+            element={
+              <PermissionRoute module="portal" action="view" roles={["student", "parent"]}>
+                <PortalPage page={page} title={label} />
+              </PermissionRoute>
+            }
+          />
+        ))}
+      </Route>
+      <Route element={<DashboardLayout />}>
+        <Route
+          path="/dashboard"
+          element={
+            <PermissionRoute module="dashboard" action="view">
+              <Dashboard />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/classes"
+          element={
+            <PermissionRoute module="classes" action="view">
+              <ClassPage />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/subjects"
+          element={
+            <PermissionRoute module="subjects" action="view">
+              <SubjectPage />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/exams"
+          element={
+            <PermissionRoute module="exams" action="view">
+              <ExamsPage />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/timetable"
+          element={
+            <PermissionRoute module="timetable" action="view">
+              <TimetablePage />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/students"
+          element={
+            <PermissionRoute
+              module="students"
+              action="view"
+              roles={["admin", "teacher"]}
+            >
+              <StudentLayout />
+            </PermissionRoute>
+          }
+        >
           <Route index element={<StudentList />} />
-          <Route path="add-student" element={<AddStudent />} />
-          <Route path=":id" element={<StudentDetails />} />
-          <Route path=":id/edit" element={<AddStudent />} />
+          <Route
+            path="add-student"
+            element={
+              <PermissionRoute module="students" action="create" roles={["admin"]}>
+                <AddStudent />
+              </PermissionRoute>
+            }
+          />
+          <Route
+            path=":id"
+            element={
+              <PermissionRoute module="students" action="view" roles={["admin"]}>
+                <StudentDetails />
+              </PermissionRoute>
+            }
+          />
+          <Route
+            path=":id/edit"
+            element={
+              <PermissionRoute module="students" action="edit" roles={["admin"]}>
+                <AddStudent />
+              </PermissionRoute>
+            }
+          />
         </Route>
-        {/* Teachers Module */}
-        <Route path='/teachers' element={<PrivateRoute><TeacherLayout /></PrivateRoute>}>
+        <Route
+          path="/teachers"
+          element={
+            <PermissionRoute module="teachers" action="view" roles={["admin"]}>
+              <TeacherLayout />
+            </PermissionRoute>
+          }
+        >
           <Route index element={<TeacherList />} />
-          <Route path=":id" element={<TeacherDetails />} />
+          <Route
+            path=":id"
+            element={
+              <PermissionRoute module="teachers" action="view" roles={["admin"]}>
+                <TeacherDetails />
+              </PermissionRoute>
+            }
+          />
         </Route>
         <Route
           path="/notification"
           element={
-            <PrivateRoute>
-              {user?.role === "admin" || user?.role === "teacher"
-                ? <NotificationPage />
-                : <Navigate to="/dashboard" replace />}
-            </PrivateRoute>
+            <PermissionRoute
+              module="notifications"
+              action="create"
+              roles={["admin", "teacher"]}
+            >
+              <NotificationPage />
+            </PermissionRoute>
           }
         />
         <Route
           path="/notification-history"
           element={
-            <PrivateRoute>
-              {user?.role === "admin" || user?.role === "teacher"
-                ? <NotificationHistory />
-                : <Navigate to="/dashboard" replace />}
-            </PrivateRoute>
+            <PermissionRoute
+              module="notifications"
+              action="view"
+              roles={["admin", "teacher"]}
+            >
+              <NotificationHistory />
+            </PermissionRoute>
           }
         />
         <Route
           path="/notification-inbox"
-          element={<PrivateRoute><NotificationInbox /></PrivateRoute>}
+          element={
+            <PermissionRoute module="notifications" action="view">
+              <NotificationInbox />
+            </PermissionRoute>
+          }
         />
         <Route
           path="/school-settings"
           element={
-            <PrivateRoute>
-              {user?.role === "admin"
-                ? <SchoolSettingsPage />
-                : <Navigate to="/dashboard" replace />}
-            </PrivateRoute>
+            <PermissionRoute module="settings" action="view">
+              <SchoolSettingsPage />
+            </PermissionRoute>
           }
         />
-        <Route path="/fees" element={<PrivateRoute><FeePage /></PrivateRoute>}/>
-        <Route path="/assignments" element={<PrivateRoute><AssignmentPage /></PrivateRoute>}/>
-        <Route path="/attendance" element={<PrivateRoute><AttendancePage /></PrivateRoute>}/>
-        <Route path="/attendance-history" element={<PrivateRoute><StudentAttendanceHistory /></PrivateRoute>}/>
-        <Route path="/my-attendance" element={<PrivateRoute><StudentAttendanceHistory /></PrivateRoute>}/>
+        <Route
+          path="/roles"
+          element={
+            <PermissionRoute module="roles" action="view">
+              <RolesPage />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/academic-years"
+          element={
+            <PermissionRoute module="academic_year" action="view">
+              <AcademicYearPage />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/promotions"
+          element={
+            <PermissionRoute module="academic_year" action="create">
+              <PromotionPage />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/fees"
+          element={
+            <PermissionRoute module="fees" action="view">
+              <FeePage />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/assignments"
+          element={
+            <PermissionRoute
+              module="assignments"
+              action="view"
+              roles={["admin", "teacher"]}
+            >
+              <AssignmentPage />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/attendance"
+          element={
+            <PermissionRoute
+              module="attendance"
+              action="view"
+              roles={["admin", "teacher"]}
+            >
+              <AttendancePage />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/attendance-history"
+          element={
+            <PermissionRoute
+              module="attendance_reports"
+              action="view"
+              roles={["admin", "teacher"]}
+            >
+              <StudentAttendanceHistory />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/my-attendance"
+          element={
+            <PermissionRoute
+              module="attendance"
+              action="view"
+              roles={["student", "parent"]}
+            >
+              <MyAttendance />
+            </PermissionRoute>
+          }
+        />
         <Route
           path="/reports"
           element={
-            <PrivateRoute>
-              {user?.role === "admin" || user?.role === "teacher"
-                ? <ReportPage />
-                : <Navigate to="/dashboard" replace />}
-            </PrivateRoute>
+            <PermissionRoute
+              module="attendance_reports"
+              action="view"
+              roles={["admin", "teacher"]}
+            >
+              <ReportPage />
+            </PermissionRoute>
           }
         />
+        <Route path="/no-access" element={<PrivateRoute><NoAccessPage /></PrivateRoute>} />
+        <Route path="*" element={<Navigate to="/dashboard" replace />} />
       </Route>
     </Routes>
-  )
+  );
 }

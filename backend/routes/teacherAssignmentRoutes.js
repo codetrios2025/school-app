@@ -9,6 +9,7 @@ const {
 } = require("../controllers/teacherAssignmentController");
 
 const { protect, authorize } = require("../middleware/authMiddleware");
+const { resolveAcademicYear, requireWritableAcademicYear } = require("../middleware/academicYear");
 const validate = require("../middleware/validate");
 const {
   createTeacherAssignmentValidator,
@@ -20,7 +21,9 @@ const {
 router.post(
   "/",
   protect,
-  authorize("admin"),
+  authorize("assignments", "create", { legacyRoles: ["admin"] }),
+  resolveAcademicYear,
+  requireWritableAcademicYear,
   createTeacherAssignmentValidator,
   validate,
   createAssignment,
@@ -28,7 +31,8 @@ router.post(
 router.get(
   "/",
   protect,
-  authorize("admin", "teacher"),
+  authorize("assignments", "view", { legacyRoles: ["admin", "teacher"] }),
+  resolveAcademicYear,
   teacherAssignmentListValidator,
   validate,
   getAssignments,
@@ -36,7 +40,9 @@ router.get(
 router.put(
   "/:id",
   protect,
-  authorize("admin"),
+  authorize("assignments", "edit", { legacyRoles: ["admin"] }),
+  resolveAcademicYear,
+  requireWritableAcademicYear,
   updateTeacherAssignmentValidator,
   validate,
   updateAssignment,
@@ -44,7 +50,9 @@ router.put(
 router.delete(
   "/:id",
   protect,
-  authorize("admin"),
+  authorize("assignments", "delete", { legacyRoles: ["admin"] }),
+  resolveAcademicYear,
+  requireWritableAcademicYear,
   teacherAssignmentIdValidator,
   validate,
   deleteAssignment,

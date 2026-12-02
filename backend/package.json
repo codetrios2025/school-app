@@ -5,7 +5,11 @@
   "scripts": {
     "start": "node server.js",
     "dev": "nodemon server.js",
-    "seed:admin": "node seeds/adminSeed.js"
+    "test": "node --test",
+    "seed:admin": "node seeds/adminSeed.js",
+    "seed:roles": "node seeds/seedRoles.js",
+    "migrate:roles": "node migrations/migrateRoles.js",
+    "migrate:academic-years": "node migrations/migrateAcademicYears.js"
   },
   "keywords": [],
   "author": "",

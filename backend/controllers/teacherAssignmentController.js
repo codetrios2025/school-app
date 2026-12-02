@@ -11,6 +11,7 @@ const assignmentQuery = (query, teacherScope) => {
   if (query.teacherId) conditions.push({ teacherId: query.teacherId });
   if (query.classId) conditions.push({ classId: query.classId });
   if (query.subjectId) conditions.push({ subjectId: query.subjectId });
+  if (query.academicYearId) conditions.push({ academicYearId: query.academicYearId });
 
   const search = String(query.search || "").trim();
   if (search) {
@@ -86,6 +87,7 @@ exports.createAssignment = async (req, res) => {
 
     const existingCount = await Assignment.countDocuments({
       teacherId,
+      academicYearId: req.academicYear?._id,
       $or: allocations.map(({ classId, subjectId }) => ({
         classId,
         subjectId,
@@ -109,6 +111,7 @@ exports.createAssignment = async (req, res) => {
         teacherId,
         classId: allocation.classId,
         subjectId: allocation.subjectId,
+        academicYearId: req.academicYear?._id,
         title:
           req.body.title ||
           `${subject.name} - ${schoolClass.className} ${schoolClass.section}`,
@@ -207,7 +210,13 @@ exports.getAssignments = async (req, res) => {
         ]);
     }
     const filter = assignmentQuery(
-      { ...req.query, matchingTeacherIds, matchingClassIds, matchingSubjectIds },
+      {
+        ...req.query,
+        academicYearId: req.academicYear?._id,
+        matchingTeacherIds,
+        matchingClassIds,
+        matchingSubjectIds,
+      },
       req.user.role === "teacher" ? req.user.id : null,
     );
     const [total, assignments] = await Promise.all([
@@ -239,7 +248,10 @@ exports.getAssignments = async (req, res) => {
 
 exports.updateAssignment = async (req, res) => {
   try {
-    const assignment = await Assignment.findById(req.params.id);
+    const assignment = await Assignment.findOne({
+      _id: req.params.id,
+      academicYearId: req.academicYear?._id,
+    });
     if (!assignment) {
       return res.status(404).json({
         success: false,
@@ -268,6 +280,7 @@ exports.updateAssignment = async (req, res) => {
         teacherId,
         classId,
         subjectId,
+        academicYearId: req.academicYear?._id,
       }),
     ]);
     if (!schoolClass || !subject) {
@@ -286,6 +299,7 @@ exports.updateAssignment = async (req, res) => {
     assignment.teacherId = teacherId;
     assignment.classId = classId;
     assignment.subjectId = subjectId;
+    assignment.academicYearId = req.academicYear?._id;
     assignment.title =
       req.body.title ||
       `${subject.name} - ${schoolClass.className} ${schoolClass.section}`;
@@ -338,7 +352,10 @@ exports.updateAssignment = async (req, res) => {
 
 exports.deleteAssignment = async (req, res) => {
   try {
-    const assignment = await Assignment.findByIdAndDelete(req.params.id);
+    const assignment = await Assignment.findOneAndDelete({
+      _id: req.params.id,
+      academicYearId: req.academicYear?._id,
+    });
     if (!assignment) {
       return res.status(404).json({
         success: false,

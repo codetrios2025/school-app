@@ -11,13 +11,16 @@ import {
   FiBarChart2,
   FiBookOpen,
   FiCalendar,
+  FiClock,
   FiChevronLeft,
   FiDollarSign,
+  FiAward,
   FiFileText,
   FiHome,
   FiInbox,
   FiLogOut,
   FiSettings,
+  FiShield,
   FiSend,
   FiUser,
   FiUsers,
@@ -25,12 +28,16 @@ import {
 } from "react-icons/fi";
 import { useNavigate } from "react-router-dom";
 import styles from "../DashboardLayout.module.css";
+import { hasPermission } from "../../features/auth/permissions";
 
 export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseMobile }) {
   const location = useLocation();
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const user = useSelector((state) => state.auth.user);
+  const { user, permissions, permissionsStatus } = useSelector(
+    (state) => state.auth,
+  );
+  const isPortalUser = ["parent", "student"].includes(user?.role);
   const [schoolName, setSchoolName] = useState("Holy Child Public School");
   const [schoolLogo, setSchoolLogo] = useState(Logo);
 
@@ -39,7 +46,7 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseM
     let logoUrl = "";
     const loadSchoolIdentity = async () => {
       try {
-        const response = await API.get("/school-settings");
+        const response = await API.get(isPortalUser ? "/portal/identity" : "/school-settings");
         const settings = response.data.data || {};
         if (!active) return;
         if (settings.schoolName) setSchoolName(settings.schoolName);
@@ -76,52 +83,79 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseM
       active = false;
       if (logoUrl) URL.revokeObjectURL(logoUrl);
     };
-  }, []);
+  }, [isPortalUser]);
 
   const role = user?.role;
-  const sections = [
+  const portalSections = [
+    {
+      title: "Portal",
+      items: [
+        { name: "Dashboard", path: "/portal/dashboard", icon: <FiHome />, module: "portal", action: "view" },
+        { name: "Attendance", path: "/portal/attendance", icon: <FiCalendar />, module: "portal", action: "view" },
+        { name: "Timetable", path: "/portal/timetable", icon: <FiClock />, module: "portal", action: "view" },
+        { name: "Assignments", path: "/portal/assignments", icon: <FiFileText />, module: "portal", action: "view" },
+        { name: "Results", path: "/portal/results", icon: <FiAward />, module: "portal", action: "view" },
+        { name: "Fees", path: "/portal/fees", icon: <FiDollarSign />, module: "portal", action: "view" },
+        { name: "Notifications", path: "/portal/notifications", icon: <FiInbox />, module: "portal", action: "view" },
+        { name: "Profile", path: "/portal/profile", icon: <FiUser />, module: "portal", action: "view" },
+      ],
+    },
+  ];
+  const managementSections = [
     {
       title: "Main",
-      items: [{ name: "Dashboard", path: "/dashboard", icon: <FiHome />, roles: ["admin", "teacher", "student", "parent"] }],
+      items: [{ name: "Dashboard", path: "/dashboard", icon: <FiHome />, module: "dashboard", action: "view" }],
     },
     {
       title: "Academics",
       items: [
-        { name: "Classes", path: "/classes", icon: <FiBookOpen />, roles: ["admin"] },
-        { name: "Subjects", path: "/subjects", icon: <FiFileText />, roles: ["admin"] },
-        { name: "Assignments", path: "/assignments", icon: <FiCalendar />, roles: ["admin", "teacher"] },
-        { name: "Attendance", path: "/attendance", icon: <FiCalendar />, roles: ["admin", "teacher"] },
-        { name: "Attendance Reports", path: "/attendance-history", icon: <FiBarChart2 />, roles: ["admin", "teacher"] },
-        { name: "My Attendance", path: "/my-attendance", icon: <FiBarChart2 />, roles: ["student", "parent"] },
-        { name: "Reports", path: "/reports", icon: <FiFileText />, roles: ["admin", "teacher"] },
+        { name: "Classes", path: "/classes", icon: <FiBookOpen />, module: "classes", action: "view" },
+        { name: "Subjects", path: "/subjects", icon: <FiFileText />, module: "subjects", action: "view" },
+        { name: "Exams", path: "/exams", icon: <FiAward />, module: "exams", action: "view" },
+        { name: "Timetable", path: "/timetable", icon: <FiClock />, module: "timetable", action: "view" },
+        { name: "Assignments", path: "/assignments", icon: <FiCalendar />, module: "assignments", action: "view", roles: ["admin", "teacher"] },
+        { name: "Attendance", path: "/attendance", icon: <FiCalendar />, module: "attendance", action: "view", roles: ["admin", "teacher"] },
+        { name: "Attendance Reports", path: "/attendance-history", icon: <FiBarChart2 />, module: "attendance_reports", action: "view", roles: ["admin", "teacher"] },
+        { name: "My Attendance", path: "/my-attendance", icon: <FiBarChart2 />, module: "attendance", action: "view", roles: ["student", "parent"] },
+        { name: "Reports", path: "/reports", icon: <FiFileText />, module: "attendance_reports", action: "view", roles: ["admin", "teacher"] },
+        { name: "Academic Years", path: "/academic-years", icon: <FiClock />, module: "academic_year", action: "view" },
+        { name: "Promotions", path: "/promotions", icon: <FiUsers />, module: "academic_year", action: "create" },
       ],
     },
     {
       title: "People",
       items: [
-        { name: "Students", path: "/students", icon: <FiUsers />, roles: ["admin"] },
-        { name: "Teachers", path: "/teachers", icon: <FiUser />, roles: ["admin"] },
+        { name: "Students", path: "/students", icon: <FiUsers />, module: "students", action: "view", roles: ["admin", "teacher"] },
+        { name: "Teachers", path: "/teachers", icon: <FiUser />, module: "teachers", action: "view", roles: ["admin"] },
       ],
     },
     {
       title: "Finance",
-      items: [{ name: "Fees", path: "/fees", icon: <FiDollarSign />, roles: ["admin", "student", "parent"] }],
+      items: [{ name: "Fees", path: "/fees", icon: <FiDollarSign />, module: "fees", action: "view" }],
     },
     {
       title: "Communication",
       items: [
-        { name: "Notification", path: "/notification", icon: <FiSend />, roles: ["admin", "teacher"] },
-        { name: "Notification Inbox", path: "/notification-inbox", icon: <FiInbox />, roles: ["admin", "teacher", "student", "parent"] },
-        { name: "Notification History", path: "/notification-history", icon: <FiFileText />, roles: ["admin", "teacher"] },
+        { name: "Notification", path: "/notification", icon: <FiSend />, module: "notifications", action: "create", roles: ["admin", "teacher"] },
+        { name: "Notification Inbox", path: "/notification-inbox", icon: <FiInbox />, module: "notifications", action: "view" },
+        { name: "Notification History", path: "/notification-history", icon: <FiFileText />, module: "notifications", action: "view", roles: ["admin", "teacher"] },
       ],
     },
     {
       title: "System",
-      items: [{ name: "School Settings", path: "/school-settings", icon: <FiSettings />, roles: ["admin"] }],
+      items: [
+        { name: "School Settings", path: "/school-settings", icon: <FiSettings />, module: "settings", action: "view" },
+        { name: "Roles & Permissions", path: "/roles", icon: <FiShield />, module: "roles", action: "view" },
+      ],
     },
-  ].map((section) => ({
+  ];
+  const sections = (isPortalUser ? portalSections : managementSections).map((section) => ({
     ...section,
-    items: section.items.filter((item) => item.roles.includes(role)),
+    items: section.items.filter((item) => (
+      permissionsStatus === "succeeded" &&
+      hasPermission(permissions, item.module, item.action) &&
+      (!item.roles || item.roles.includes(role))
+    )),
   })).filter((section) => section.items.length > 0);
 
   const handleLogout = () => {
@@ -134,7 +168,7 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseM
     <div className="flex h-full flex-col text-[var(--sidebar-text)]">
       <div className={`relative flex h-[88px] shrink-0 items-center border-b border-[var(--sidebar-border)] px-4 ${collapsed ? "justify-center" : "gap-3"}`}>
         <Link
-          to="/dashboard"
+          to={isPortalUser ? "/portal/dashboard" : "/dashboard"}
           onClick={onCloseMobile}
           className={`flex min-w-0 items-center ${collapsed ? "justify-center" : "gap-3"}`}
           aria-label={`${schoolName} dashboard`}
@@ -206,7 +240,7 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseM
           {!collapsed && (
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-semibold text-[var(--sidebar-text)]">{user?.name || "User"}</p>
-              <p className="truncate text-[12px] capitalize text-[var(--sidebar-muted)]">{user?.role || "School member"}</p>
+              <p className="truncate text-[12px] text-[var(--sidebar-muted)]">{user?.roleName || user?.role || "School member"}</p>
             </div>
           )}
         </div>

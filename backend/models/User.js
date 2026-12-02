@@ -26,11 +26,21 @@ const userSchema = new mongoose.Schema(
       enum: ["admin", "teacher", "student", "parent"],
       required: true,
     },
+    roleId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Role",
+      default: null,
+    },
+    schoolId: {
+      type: mongoose.Schema.Types.ObjectId,
+      default: null,
+    },
     status: {
       type: String,
       enum: ["active", "inactive"],
       default: "active",
     },
+    mustChangePassword: { type: Boolean, default: false, required: true },
     teacherProfile: {
       employeeId: { type: String, trim: true, uppercase: true, maxlength: 30 },
       phone: { type: String, trim: true, maxlength: 30 },

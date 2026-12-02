@@ -14,6 +14,7 @@ import { notify } from "../utils/toast.jsx";
 import { Table, TableHead, TableBody, TableRow, TableCell, TableSkeleton } from "../components/UI";
 import PageHeader from "../components/UI/PageHeader";
 import IconButton from "../components/UI/IconButton";
+import Can from "../components/Can";
 
 const initialFilters = { search: "", classId: "", type: "", startDate: "", endDate: "", page: 1 };
 const audienceLabel = { all_students: "All students", all_teachers: "All teachers", class: "Class", individual: "Individual" };
@@ -73,7 +74,7 @@ export default function NotificationHistory() {
         title="Notification history"
         subtitle={isAdmin ? "Review school-wide notification activity." : "Review notifications you have sent."}
         breadcrumbs={[{ label: "Dashboard", to: "/dashboard" }, "Notification history"]}
-        actions={<Link to="/notification"><Button>Compose notification</Button></Link>}
+        actions={<Can module="notifications" action="create"><Link to="/notification"><Button>Compose notification</Button></Link></Can>}
       />
 
       <Card className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-5 sm:p-5">
@@ -96,7 +97,7 @@ export default function NotificationHistory() {
                   <TableCell>{notification.sender?.name || "School"}</TableCell>
                   <TableCell><div className="space-y-1 text-xs text-slate-500">{(notification.channels || []).includes("inApp") && <p>Dashboard · saved</p>}{(notification.channels || []).includes("email") && <p>Email · {notification.deliverySummary?.email?.sent || 0} sent</p>}{(notification.channels || []).includes("whatsapp") && <p>WhatsApp · {notification.deliverySummary?.whatsapp?.sent || 0} sent</p>}</div></TableCell>
                   <TableCell className="whitespace-nowrap">{new Date(notification.createdAt).toLocaleString()}</TableCell>
-                  {isAdmin && <TableCell><IconButton icon={<FiTrash2 aria-hidden="true" />} aria-label={`Delete ${notification.title}`} variant="danger" size="sm" onClick={() => setDeleteTarget(notification)} /></TableCell>}
+                  {isAdmin && <TableCell><Can module="notifications" action="delete"><IconButton icon={<FiTrash2 aria-hidden="true" />} aria-label={`Delete ${notification.title}`} variant="danger" size="sm" onClick={() => setDeleteTarget(notification)} /></Can></TableCell>}
                 </TableRow>
               ))}
             </TableBody>

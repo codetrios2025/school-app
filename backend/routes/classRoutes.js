@@ -14,20 +14,19 @@ const { classValidator } = require("../validators/classValidator");
 const { protect, authorize } = require("../middleware/authMiddleware");
 const { param, body } = require("express-validator");
 
-// Admin only
 router.post(
   "/",
   protect,
-  authorize("admin"),
+  authorize("classes", "create"),
   classValidator,
   validate,
   createClass,
 );
-router.get("/", protect, getClasses);
+router.get("/", protect, authorize("classes", "view"), getClasses);
 router.patch(
   "/:id/class-teacher",
   protect,
-  authorize("admin"),
+  authorize("classes", "edit"),
   [
     param("id").isMongoId().withMessage("Invalid class ID"),
     body("teacherId")
@@ -38,7 +37,7 @@ router.patch(
   validate,
   updateClassTeacher,
 );
-router.put("/:id", protect, authorize("admin"), updateClass);
-router.delete("/:id", protect, authorize("admin"), deleteClass);
+router.put("/:id", protect, authorize("classes", "edit"), updateClass);
+router.delete("/:id", protect, authorize("classes", "delete"), deleteClass);
 
 module.exports = router;

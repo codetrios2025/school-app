@@ -10,6 +10,7 @@ import Badge from "../../components/ui/Badge";
 import EmptyState from "../../components/ui/EmptyState";
 import { Skeleton } from "../../components/ui/Skeleton";
 import PageHeader from "../../components/UI/PageHeader";
+import Can from "../../components/Can";
 
 const formatValue = (value) => value || "—";
 const formatDate = (value) => value ? new Date(value).toLocaleDateString() : "—";
@@ -105,7 +106,7 @@ export default function StudentDetails() {
         title="Student details"
         subtitle="Personal, enrollment, and contact information."
         breadcrumbs={[{ label: "Dashboard", to: "/dashboard" }, { label: "Students", to: "/students" }, student.userId?.name || "Profile"]}
-        actions={<Link to={`/students/${student._id}/edit`}><Button><FaEdit /> Edit student</Button></Link>}
+        actions={<Can module="students" action="edit"><Link to={`/students/${student._id}/edit`}><Button><FaEdit /> Edit student</Button></Link></Can>}
       />
 
       <Card className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:p-6">

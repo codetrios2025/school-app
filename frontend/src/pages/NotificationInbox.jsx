@@ -11,6 +11,7 @@ import Badge from "../components/ui/Badge";
 import EmptyState from "../components/ui/EmptyState";
 import { Skeleton } from "../components/ui/Skeleton";
 import PageHeader from "../components/UI/PageHeader";
+import Can from "../components/Can";
 
 export default function NotificationInbox() {
   const dispatch = useDispatch();
@@ -67,7 +68,7 @@ export default function NotificationInbox() {
         title="Notification inbox"
         subtitle="Important messages from your school and teachers."
         breadcrumbs={[{ label: "Dashboard", to: "/dashboard" }, "Notification inbox"]}
-        actions={<Button variant="outline" disabled={updating || unreadCount === 0} onClick={markAllAsRead}>Mark all as read</Button>}
+        actions={<Can module="notifications" action="edit"><Button variant="outline" disabled={updating || unreadCount === 0} onClick={markAllAsRead}>Mark all as read</Button></Can>}
       />
 
       <Card className="overflow-hidden">
@@ -86,7 +87,7 @@ export default function NotificationInbox() {
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div><h2 className="font-bold text-slate-950 dark:text-white">{notification.title}</h2><p className="mt-1 text-xs text-slate-500">{notification.sender?.name || "School"} · {new Date(notification.createdAt).toLocaleString()} {notification.classId ? `· ${notification.classId.className} - ${notification.classId.section}` : ""}</p></div>
-                        {read ? <Badge variant="neutral">Read</Badge> : <Button size="sm" variant="outline" disabled={updating} onClick={() => markAsRead(notification._id)}><FaCheck /> Mark read</Button>}
+                        {read ? <Badge variant="neutral">Read</Badge> : <Can module="notifications" action="edit"><Button size="sm" variant="outline" disabled={updating} onClick={() => markAsRead(notification._id)}><FaCheck /> Mark read</Button></Can>}
                       </div>
                       <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-slate-700 dark:text-slate-300">{notification.message}</p>
                     </div>

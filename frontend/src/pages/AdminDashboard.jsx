@@ -20,6 +20,8 @@ import EmptyState from "../components/ui/EmptyState";
 import { Skeleton } from "../components/ui/Skeleton";
 import PageHeader from "../components/UI/PageHeader";
 import StatCard from "../components/UI/StatCard";
+import Can from "../components/Can";
+import UpcomingExamsCard from "../components/UpcomingExamsCard";
 
 const dateLabel = new Intl.DateTimeFormat(undefined, {
   weekday: "long",
@@ -96,11 +98,11 @@ export default function AdminDashboard() {
     <section className="min-h-full animate-fade-in space-y-6 p-4 sm:p-6 lg:p-8">
       <PageHeader
         title="Dashboard"
-        subtitle={`Welcome, ${user?.name || "Administrator"} · ${data?.schoolName ? `${data.schoolName} · ` : ""}${dateLabel}`}
+        subtitle={`Welcome, ${user?.name || "Administrator"} · ${data?.academicYear?.name ? `${data.academicYear.name} · ` : ""}${data?.schoolName ? `${data.schoolName} · ` : ""}${dateLabel}`}
         breadcrumbs={["School Management", "Dashboard"]}
         actions={<div className="flex flex-wrap gap-2">
-          <Link to="/attendance-history"><Button variant="outline"><FaClipboardList /> Reports</Button></Link>
-          <Link to="/notification"><Button><FaBell /> Send announcement</Button></Link>
+          <Can module="attendance_reports" action="view"><Link to="/attendance-history"><Button variant="outline"><FaClipboardList /> Reports</Button></Link></Can>
+          <Can module="notifications" action="create"><Link to="/notification"><Button><FaBell /> Send announcement</Button></Link></Can>
         </div>}
       />
 
@@ -127,6 +129,8 @@ export default function AdminDashboard() {
             ))}
           </div>
 
+          <UpcomingExamsCard />
+
           <div className="mt-6 grid gap-6 xl:grid-cols-[1.35fr_1fr]">
             <Card className="overflow-hidden">
               <header className="flex items-center justify-between border-b border-[var(--color-border)] px-4 py-4 sm:px-6">
@@ -134,7 +138,7 @@ export default function AdminDashboard() {
                   <h2 className="text-section-title font-semibold text-[var(--color-text)]">Attendance overview</h2>
                   <p className="mt-2 text-sm text-muted">Student attendance recorded today</p>
                 </div>
-                <Link to="/attendance-history" className="text-sm font-semibold text-primary-700">View reports</Link>
+                <Can module="attendance_reports" action="view"><Link to="/attendance-history" className="text-sm font-semibold text-primary-700">View reports</Link></Can>
               </header>
               <div className="p-4 sm:p-6">
                 {loading ? <Skeleton className="h-32 w-full" /> : (
@@ -216,9 +220,11 @@ export default function AdminDashboard() {
                   })}
                 </div>
               ) : <EmptyState title="No fee records" description="Fee totals will appear after records are created." />}
-              <Link to="/fees" className="flex items-center justify-between border-t border-[var(--color-border)] px-4 py-4 text-sm font-semibold text-primary-700 sm:px-6">
-                Open fee management <FaArrowRight className="text-xs" />
-              </Link>
+              <Can module="fees" action="view">
+                <Link to="/fees" className="flex items-center justify-between border-t border-[var(--color-border)] px-4 py-4 text-sm font-semibold text-primary-700 sm:px-6">
+                  Open fee management <FaArrowRight className="text-xs" />
+                </Link>
+              </Can>
             </Card>
           </div>
 
@@ -230,16 +236,18 @@ export default function AdminDashboard() {
               </div>
               <div className="grid gap-3 sm:grid-cols-2">
                 {[
-                  { label: "Add student", to: "/students/add-student", icon: <FaUserGraduate />, tone: "bg-[var(--color-accent-soft)] text-[var(--color-primary)]" },
-                  { label: "Manage teachers", to: "/teachers", icon: <FaUsers />, tone: "bg-[var(--color-accent-soft)] text-[var(--color-primary)]" },
-                  { label: "Manage classes", to: "/classes", icon: <FaChalkboard />, tone: "bg-[var(--color-accent-soft)] text-[var(--color-primary)]" },
-                  { label: "Fee management", to: "/fees", icon: <FaMoneyBillWave />, tone: "bg-[var(--color-accent-soft)] text-[var(--color-primary)]" },
+                  { label: "Add student", to: "/students/add-student", module: "students", action: "create", icon: <FaUserGraduate />, tone: "bg-[var(--color-accent-soft)] text-[var(--color-primary)]" },
+                  { label: "Manage teachers", to: "/teachers", module: "teachers", action: "view", icon: <FaUsers />, tone: "bg-[var(--color-accent-soft)] text-[var(--color-primary)]" },
+                  { label: "Manage classes", to: "/classes", module: "classes", action: "view", icon: <FaChalkboard />, tone: "bg-[var(--color-accent-soft)] text-[var(--color-primary)]" },
+                  { label: "Fee management", to: "/fees", module: "fees", action: "view", icon: <FaMoneyBillWave />, tone: "bg-[var(--color-accent-soft)] text-[var(--color-primary)]" },
                 ].map((action) => (
-                  <Link key={action.label} to={action.to} className="group flex items-center gap-3 rounded-xl border border-[var(--color-border)] p-4 transition hover:border-primary-200 hover:bg-primary-50/30">
-                    <span className={`flex h-10 w-10 items-center justify-center rounded-xl ${action.tone}`}>{action.icon}</span>
-                    <span className="flex-1 text-sm font-semibold text-[var(--color-text)]">{action.label}</span>
-                    <FaArrowRight className="text-xs text-muted transition group-hover:text-primary-600" />
-                  </Link>
+                  <Can key={action.label} module={action.module} action={action.action}>
+                    <Link to={action.to} className="group flex items-center gap-3 rounded-xl border border-[var(--color-border)] p-4 transition hover:border-primary-200 hover:bg-primary-50/30">
+                      <span className={`flex h-10 w-10 items-center justify-center rounded-xl ${action.tone}`}>{action.icon}</span>
+                      <span className="flex-1 text-sm font-semibold text-[var(--color-text)]">{action.label}</span>
+                      <FaArrowRight className="text-xs text-muted transition group-hover:text-primary-600" />
+                    </Link>
+                  </Can>
                 ))}
               </div>
             </Card>
@@ -247,7 +255,7 @@ export default function AdminDashboard() {
             <Card className="overflow-hidden">
               <header className="flex items-center justify-between border-b border-[var(--color-border)] px-4 py-4 sm:px-6">
                 <div><h2 className="text-section-title font-semibold text-[var(--color-text)]">Recent updates</h2><p className="mt-2 text-sm text-muted">Latest announcements</p></div>
-                <Link to="/notification-history" className="text-sm font-semibold text-primary-700">View all</Link>
+                <Can module="notifications" action="view"><Link to="/notification-history" className="text-sm font-semibold text-primary-700">View all</Link></Can>
               </header>
               {loading ? <div className="space-y-3 p-4 sm:p-6"><Skeleton className="h-14 w-full" /><Skeleton className="h-14 w-full" /></div> : data?.notifications?.length ? (
                 <div className="divide-y divide-[var(--color-border)]">
