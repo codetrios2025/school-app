@@ -2,9 +2,9 @@ const mongoose = require("mongoose");
 const AcademicYear = require("../models/AcademicYear");
 
 const yearScope = (user) =>
-  user.roleName === "Super Admin"
+  user.userType === "platform" || user.roleName === "Super Admin"
     ? {}
-    : { schoolId: user.schoolId || null };
+    : { organizationId: user.organizationId };
 
 exports.getAcademicYear = async (req) => {
   const requestedId =
@@ -19,7 +19,11 @@ exports.getAcademicYear = async (req) => {
       error.status = 400;
       throw error;
     }
-    const year = await AcademicYear.findOne({ _id: requestedId, ...scope });
+    const year = await AcademicYear.findOne({
+      _id: requestedId,
+      ...scope,
+      isCanonical: { $ne: false },
+    });
     if (!year) {
       const error = new Error("Academic year not found");
       error.status = 404;
@@ -28,7 +32,20 @@ exports.getAcademicYear = async (req) => {
     return year;
   }
 
-  return AcademicYear.findOne({ ...scope, isCurrent: true });
+  const currentYear = await AcademicYear.findOne({
+    ...scope,
+    isCanonical: { $ne: false },
+    isCurrent: true,
+  }).sort({ startDate: -1 });
+  if (currentYear) return currentYear;
+
+  const now = new Date();
+  return AcademicYear.findOne({
+    ...scope,
+    isCanonical: { $ne: false },
+    startDate: { $lte: now },
+    endDate: { $gte: now },
+  }).sort({ startDate: -1 });
 };
 
 exports.resolveAcademicYear = async (req, res, next) => {
@@ -37,7 +54,9 @@ exports.resolveAcademicYear = async (req, res, next) => {
     if (!req.academicYear) {
       return res.status(409).json({
         success: false,
-        message: "No current academic year is configured",
+        code: "ACADEMIC_YEAR_REQUIRED",
+        message: "No academic year covers today. Configure one to continue using school modules.",
+        action: { label: "Open Academic Years", path: "/academic-years" },
       });
     }
     return next();

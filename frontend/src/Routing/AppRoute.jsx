@@ -35,19 +35,47 @@ import PermissionRoute from "../components/PermissionRoute";
 import PrivateRoute from "../components/PrivateRoute";
 import ChangePassword from "../pages/ChangePassword";
 import PortalPage from "../pages/PortalPage";
+import PlatformLayout from "../layouts/PlatformLayout";
+import PlatformDashboard from "../pages/Platform/PlatformDashboard";
+import PlatformSection from "../pages/Platform/PlatformSection";
+import TenantAdminPage from "../pages/TenantAdminPage";
+import OrganizationDetail from "../pages/Platform/OrganizationDetail";
+import ChooseBranchPage from "../pages/ChooseBranchPage";
+import BranchDetailPage from "../pages/BranchDetailPage";
 
 export default function AppRoutes() {
   const dispatch = useDispatch();
-  const token = useSelector((state) => state.auth.token);
+  const { token, user } = useSelector((state) => state.auth);
 
   useEffect(() => {
-    if (token) dispatch(fetchMyPermissions());
-  }, [dispatch, token]);
+    if (token && user?.userType !== "platform") dispatch(fetchMyPermissions());
+  }, [dispatch, token, user?.userType]);
 
   return (
     <Routes>
       <Route path="/" element={<Login />} />
+      <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />
+      <Route
+        path="/choose-branch"
+        element={<PrivateRoute><ChooseBranchPage /></PrivateRoute>}
+      />
+      <Route
+        path="/platform/login"
+        element={token && user?.userType === "tenant"
+          ? <Navigate to="/dashboard" replace />
+          : <Login platform />}
+      />
+      <Route path="/platform" element={<PlatformLayout />}>
+        <Route index element={<Navigate to="dashboard" replace />} />
+        <Route path="change-password" element={<ChangePassword platform />} />
+        <Route path="dashboard" element={<PlatformDashboard />} />
+        <Route path="organizations/:id" element={<OrganizationDetail />} />
+        {["organizations", "branches", "subscriptions", "plans", "invoices", "users", "tickets", "modules", "reports", "audit-logs"].map((section) => (
+          <Route key={section} path={section} element={<PlatformSection section={section} />} />
+        ))}
+        <Route path="settings" element={<PlatformSection section="settings" />} />
+      </Route>
       <Route
         path="/change-password"
         element={<PrivateRoute><ChangePassword /></PrivateRoute>}
@@ -208,6 +236,38 @@ export default function AppRoutes() {
           element={
             <PermissionRoute module="settings" action="view">
               <SchoolSettingsPage />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/branches"
+          element={
+            <PermissionRoute module="branch" action="view">
+              <TenantAdminPage page="branches" />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/branches/:id"
+          element={
+            <PermissionRoute module="branch" action="view">
+              <BranchDetailPage />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/my-subscription"
+          element={
+            <PermissionRoute module="subscription" action="view">
+              <TenantAdminPage page="subscription" />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/support"
+          element={
+            <PermissionRoute module="support" action="view">
+              <TenantAdminPage page="support" />
             </PermissionRoute>
           }
         />

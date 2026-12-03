@@ -25,6 +25,7 @@ const roleNamed = (name) => {
   return {
     definition,
     user: {
+      userType: "tenant",
       role: SYSTEM_ROLE_TO_LEGACY_ROLE[name],
       permissions: definition.permissions,
     },

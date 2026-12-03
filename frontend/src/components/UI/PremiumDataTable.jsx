@@ -50,6 +50,7 @@ export default function PremiumDataTable({
   onAdd,
   addLabel = "Add New",
   onExport,
+  hideExport = false,
   toolbarActions,
   filters,
   rowActions,
@@ -100,7 +101,8 @@ export default function PremiumDataTable({
   const hasActions = Boolean(
     (rowActions?.view && (!permissionModule || canView)) ||
     (rowActions?.edit && (!permissionModule || canEdit)) ||
-    (rowActions?.delete && (!permissionModule || canDelete)),
+    (rowActions?.delete && (!permissionModule || canDelete)) ||
+    Boolean(rowActions?.moreActions),
   );
   const resolvedFilterFields = useMemo(
     () => globalFilterFields || columns.map((column) => column.filterField || column.field).filter(Boolean),
@@ -156,7 +158,7 @@ export default function PremiumDataTable({
           </div>
           <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
             {toolbarActions}
-            {(!permissionModule || canExport) && (
+            {!hideExport && (!permissionModule || canExport) && (
               <SecondaryButton className="premium-toolbar-control" onClick={exportRows} icon={<FiDownload aria-hidden="true" />}>Export</SecondaryButton>
             )}
           </div>

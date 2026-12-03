@@ -5,7 +5,6 @@ const schoolSettingsSchema = new mongoose.Schema(
     key: {
       type: String,
       default: "school",
-      unique: true,
     },
     schoolName: {
       type: String,
@@ -35,6 +34,11 @@ const schoolSettingsSchema = new mongoose.Schema(
     },
   },
   { timestamps: true },
+);
+
+schoolSettingsSchema.index(
+  { organizationId: 1, branchId: 1, key: 1 },
+  { unique: true },
 );
 
 module.exports = mongoose.model("SchoolSettings", schoolSettingsSchema);

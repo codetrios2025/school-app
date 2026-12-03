@@ -9,6 +9,7 @@ const Attendance = require("../models/Attendance");
 const Fee = require("../models/Fee");
 const TeacherAssignment = require("../models/TeacherAssignment");
 const { yearScope } = require("../middleware/academicYear");
+const { withTenantContext } = require("../plugins/tenantScope");
 
 const getYearScope = (req) => yearScope(req.user);
 
@@ -39,7 +40,9 @@ exports.createAcademicYear = async (req, res) => {
       ...yearDates(startDate, endDate),
       status,
       isCurrent: false,
-      schoolId: req.user.schoolId || null,
+      organizationId: req.user.organizationId,
+      isCanonical: true,
+      schoolId: null,
     });
     return res.status(201).json({ success: true, data: year });
   } catch (error) {
@@ -83,7 +86,7 @@ exports.setCurrentAcademicYear = async (req, res) => {
     if (year.status === "closed") {
       return res.status(403).json({ success: false, message: "A closed academic year cannot be current" });
     }
-    const scope = { schoolId: year.schoolId || null };
+    const scope = { organizationId: year.organizationId };
     await AcademicYear.updateMany(scope, { $set: { isCurrent: false } });
     year.isCurrent = true;
     year.status = "active";
@@ -119,13 +122,16 @@ exports.deleteAcademicYear = async (req, res) => {
     if (year.isCurrent) {
       return res.status(409).json({ success: false, message: "The current academic year cannot be deleted" });
     }
-    const [attendance, fees, assignments, enrollments, promotions] = await Promise.all([
-      Attendance.exists({ academicYearId: year._id }),
-      Fee.exists({ academicYearId: year._id }),
-      TeacherAssignment.exists({ academicYearId: year._id }),
-      StudentEnrollment.exists({ academicYearId: year._id }),
-      PromotionHistory.exists({ $or: [{ fromYearId: year._id }, { toYearId: year._id }] }),
-    ]);
+    const [attendance, fees, assignments, enrollments, promotions] = await withTenantContext(
+      { organizationId: req.user.organizationId, branchId: null, organizationWide: true },
+      () => Promise.all([
+        Attendance.exists({ academicYearId: year._id }),
+        Fee.exists({ academicYearId: year._id }),
+        TeacherAssignment.exists({ academicYearId: year._id }),
+        StudentEnrollment.exists({ academicYearId: year._id }),
+        PromotionHistory.exists({ $or: [{ fromYearId: year._id }, { toYearId: year._id }] }),
+      ]),
+    );
     if (attendance || fees || assignments || enrollments || promotions) {
       return res.status(409).json({ success: false, message: "Academic years with linked records cannot be deleted; close the year instead" });
     }
@@ -153,8 +159,8 @@ const validatePromotionScope = async (req, res) => {
     res.status(404).json({ success: false, message: "A selected year or class was not found" });
     return null;
   }
-  if (String(fromYear.schoolId || "") !== String(toYear.schoolId || "")) {
-    res.status(400).json({ success: false, message: "Promotion years must belong to the same school" });
+  if (String(fromYear.organizationId || "") !== String(toYear.organizationId || "")) {
+    res.status(400).json({ success: false, message: "Promotion years must belong to the same organization" });
     return null;
   }
   if (fromYear.status === "closed" || toYear.status === "closed") {
@@ -176,7 +182,7 @@ exports.previewPromotion = async (req, res) => {
       academicYearId: scope.fromYear._id,
       classId: scope.fromClass._id,
       status: { $in: ["enrolled", "repeated"] },
-      schoolId: scope.fromYear.schoolId || null,
+      schoolId: req.user.branchId || null,
     })
       .populate({ path: "studentId", select: "userId admissionNo status", populate: { path: "userId", select: "name email" } })
       .sort({ rollNumber: 1, _id: 1 })
@@ -224,7 +230,7 @@ exports.runPromotion = async (req, res) => {
       academicYearId: scope.fromYear._id,
       classId: scope.fromClass._id,
       status: { $in: ["enrolled", "repeated", "promoted", "left"] },
-      schoolId: scope.fromYear.schoolId || null,
+      schoolId: req.user.branchId || null,
     });
     if (enrollments.length !== decisions.length) {
       return res.status(409).json({ success: false, message: "One or more students are no longer in the selected source class" });
@@ -270,7 +276,7 @@ exports.runPromotion = async (req, res) => {
                 academicYearId: scope.toYear._id,
                 rollNumber: enrollment.rollNumber,
                 status: decision.action === "repeat" ? "repeated" : "enrolled",
-                schoolId: scope.toYear.schoolId || null,
+                schoolId: req.user.branchId || null,
               },
             },
             { upsert: true, new: true, runValidators: true },
@@ -299,7 +305,7 @@ exports.runPromotion = async (req, res) => {
           toClassId: decision.action === "left" ? null : nextClass._id,
           action: decision.action === "left" ? "left" : decision.action === "repeat" ? "repeated" : "promoted",
           performedBy: req.user.id,
-          schoolId: scope.fromYear.schoolId || null,
+          schoolId: req.user.branchId || null,
         });
         outcomes[decision.action === "left" ? "left" : decision.action === "repeat" ? "repeated" : "promoted"] += 1;
       } catch (error) {

@@ -16,6 +16,10 @@ const MODULES = [
   "notifications",
   "settings",
   "roles",
+  "organization",
+  "branch",
+  "subscription",
+  "support",
 ];
 
 const ACTIONS = ["view", "create", "edit", "delete", "export"];
@@ -31,7 +35,9 @@ const permissionsFor = (grants) =>
   );
 
 const allModules = [...MODULES];
-const allSchoolModules = MODULES.filter((module) => module !== "roles");
+const allSchoolModules = MODULES.filter((module) =>
+  !["roles", "organization", "branch", "subscription", "support"].includes(module),
+);
 const leadershipModules = [
   "dashboard",
   "portal",
@@ -56,8 +62,18 @@ const SYSTEM_ROLE_DEFINITIONS = [
     permissions: fullAccess(allModules),
   },
   {
+    name: "Org Admin",
+    description: "Organization-wide administration across all active branches.",
+    permissions: fullAccess(MODULES),
+  },
+  {
     name: "Admin",
     description: "Full access to school modules, excluding role administration.",
+    permissions: fullAccess(allSchoolModules),
+  },
+  {
+    name: "Branch Admin",
+    description: "Full access to the assigned branch's school modules.",
     permissions: fullAccess(allSchoolModules),
   },
   {
@@ -123,7 +139,9 @@ const LEGACY_ROLE_TO_SYSTEM_ROLE = {
 
 const SYSTEM_ROLE_TO_LEGACY_ROLE = {
   "Super Admin": "admin",
+  "Org Admin": "admin",
   Admin: "admin",
+  "Branch Admin": "admin",
   Principal: "admin",
   Teacher: "teacher",
   Accountant: "admin",

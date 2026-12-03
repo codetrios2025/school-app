@@ -14,7 +14,7 @@ const User = require("../models/User");
 const { calculateExamResults } = require("../services/examResults");
 
 const yearScope = (req) => ({
-  schoolId: req.academicYear.schoolId || null,
+  schoolId: req.user.branchId || req.user.schoolId || null,
   academicYearId: req.academicYear._id,
 });
 const sendError = (res, error, fallback) =>

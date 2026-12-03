@@ -1,4 +1,5 @@
 require("dotenv").config();
+require("./plugins/registerTenantPlugin");
 const express = require("express");
 const helmet = require("helmet");
 const rateLimit = require("express-rate-limit");
@@ -91,6 +92,11 @@ app.set("io", io);
 // ROUTES
 // ==============================
 app.use("/api/auth", require("./routes/authRoutes"));
+app.use("/api/platform/auth", require("./routes/platformAuthRoutes"));
+app.use("/api/platform", require("./routes/platformRoutes"));
+app.use("/api/support", require("./routes/supportRoutes"));
+app.use("/api/branches", require("./routes/branchRoutes"));
+app.use("/api/subscriptions", require("./routes/subscriptionRoutes"));
 app.use("/api/roles", require("./routes/roleRoutes"));
 app.use("/api/portal", require("./routes/portalRoutes"));
 app.use("/api/academic-years", require("./routes/academicYearRoutes"));
@@ -109,6 +115,16 @@ app.use("/api/parent", require("./routes/parentRoutes"));
 app.use("/api/fees", require("./routes/feeRoutes"));
 app.use("/api/dashboard", require("./routes/dashboardRoutes"));
 app.use("/api/school-settings", require("./routes/schoolSettingsRoutes"));
+
+app.use((error, req, res, next) => {
+  if (res.headersSent) return next(error);
+  const status = error.status || (error.name === "ValidationError" ? 400 : 500);
+  if (status >= 500) console.error("Request failed:", error);
+  return res.status(status).json({
+    success: false,
+    message: status >= 500 ? "An unexpected server error occurred" : error.message,
+  });
+});
 
 // ==============================
 // START SERVER

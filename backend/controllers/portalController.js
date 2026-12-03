@@ -13,9 +13,10 @@ const TimetableEntry = require("../models/TimetableEntry");
 const User = require("../models/User");
 const { getPortalChildren, getPortalStudent } = require("../services/portalAccess");
 const { getSchoolLogo } = require("./schoolSettingsController");
+const { resolveSchoolBranding } = require("../services/schoolBranding");
 
 const scopeFor = (req) => ({
-  schoolId: req.academicYear.schoolId || null,
+  schoolId: req.user.branchId || req.user.schoolId || null,
   academicYearId: req.academicYear._id,
 });
 const serializeFee = (fee) => {
@@ -159,16 +160,16 @@ exports.getChildren = async (req, res) => {
   }
 };
 
-exports.getIdentity = async (_req, res) => {
+exports.getIdentity = async (req, res) => {
   try {
-    const settings = await SchoolSettings.findOne({ key: "school" })
-      .select("schoolName logo.filename")
-      .lean();
+    const branding = await resolveSchoolBranding(req.user);
     return res.json({
       success: true,
       data: {
-        schoolName: settings?.schoolName || "School",
-        logoUrl: settings?.logo?.filename ? "/portal/logo" : null,
+        schoolName: branding.schoolName,
+        logoUrl: branding.logoUrl?.startsWith("/school-settings/")
+          ? "/portal/logo"
+          : branding.logoUrl,
       },
     });
   } catch (error) {

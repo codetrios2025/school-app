@@ -9,7 +9,7 @@ const User = require("../models/User");
 const { DAY_LABELS, dayFromDate, validatePeriods } = require("../services/timetableRules");
 
 const scopeFor = (req) => ({
-  schoolId: req.academicYear.schoolId || null,
+  schoolId: req.user.branchId || req.user.schoolId || null,
   academicYearId: req.academicYear._id,
 });
 const sendError = (res, error, fallback) => {

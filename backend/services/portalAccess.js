@@ -5,7 +5,7 @@ const StudentEnrollment = require("../models/StudentEnrollment");
 const ACTIVE_ENROLLMENT_STATUSES = ["enrolled", "repeated", "promoted"];
 
 const portalScope = (req) => ({
-  schoolId: req.academicYear.schoolId || null,
+  schoolId: req.user.branchId || req.user.schoolId || null,
   academicYearId: req.academicYear._id,
 });
 

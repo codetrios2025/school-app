@@ -23,6 +23,7 @@ const {
 } = require("../validators/teacherValidator");
 const { validationResult } = require("express-validator");
 const { removeUploadedFile } = require("../middleware/teacherUpload");
+const { enforcePlanLimit } = require("../middleware/planLimits");
 
 const validateTeacherRequest = (req, res, next) => {
   const errors = validationResult(req);
@@ -49,6 +50,7 @@ router.post(
     legacyRoles: ["admin"],
     requireAll: [{ module: "teachers", action: "edit" }],
   }),
+  enforcePlanLimit("teachers"),
   importTeachers,
 );
 router.get(
@@ -63,6 +65,7 @@ router.post(
   "/",
   protect,
   authorize("teachers", "create"),
+  enforcePlanLimit("teachers"),
   teacherUpload,
   teacherValidator,
   validateTeacherRequest,

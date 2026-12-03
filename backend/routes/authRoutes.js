@@ -4,6 +4,7 @@ const router = express.Router();
 const {
   register,
   login,
+  switchBranch,
   createTeacher,
   getTeachers,
   deleteTeacher,
@@ -13,11 +14,13 @@ const {
 } = require("../controllers/authController");
 const validate = require("../middleware/validate");
 const { registerValidator } = require("../validators/authValidator");
-const { protect, authorize } = require("../middleware/authMiddleware");
+const { protect, protectBranchSelection, authorize } = require("../middleware/authMiddleware");
 const { body } = require("express-validator");
+const { enforcePlanLimit } = require("../middleware/planLimits");
 
 router.post("/register", registerValidator, validate, register);
 router.post("/login", login);
+router.post("/switch-branch", protectBranchSelection, switchBranch);
 router.post(
   "/change-password",
   protect,
@@ -33,6 +36,7 @@ router.post(
   "/teachers",
   protect,
   authorize("teachers", "create", { legacyRoles: ["admin"] }),
+  enforcePlanLimit("teachers"),
   createTeacher,
 );
 router.get(

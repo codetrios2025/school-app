@@ -8,19 +8,19 @@ const {
   SYSTEM_ROLE_TO_LEGACY_ROLE,
 } = require("../constants/rolePermissions");
 
-const roleScope = (user) =>
-  user.roleName === "Super Admin"
-    ? {}
-    : user.schoolId
-      ? { schoolId: user.schoolId }
-      : { schoolId: null };
+const roleScope = (user) => ({
+  organizationId: user.organizationId || null,
+  schoolId: null,
+});
 
 const visibleRoleScope = (user) =>
-  user.roleName === "Super Admin"
-    ? {}
-    : user.schoolId
-      ? { $or: [{ schoolId: user.schoolId }, { schoolId: null }] }
-      : { schoolId: null };
+  ({
+    $or: [
+      { organizationId: user.organizationId || null },
+      { organizationId: null },
+    ],
+    schoolId: null,
+  });
 
 const rolePayload = (role) => ({
   id: role._id,
@@ -29,6 +29,7 @@ const rolePayload = (role) => ({
   permissions: role.permissions,
   isSystem: role.isSystem,
   schoolId: role.schoolId,
+  organizationId: role.organizationId || null,
 });
 
 exports.listRoles = async (req, res) => {
@@ -52,7 +53,8 @@ exports.createRole = async (req, res) => {
       description: req.body.description || "",
       permissions: req.body.permissions,
       isSystem: false,
-      schoolId: req.user.schoolId || null,
+      organizationId: req.user.organizationId || null,
+      schoolId: null,
     });
     return res.status(201).json({
       success: true,
@@ -169,7 +171,7 @@ exports.assignRole = async (req, res) => {
     }
 
     const [targetUser, role] = await Promise.all([
-      User.findById(req.params.userId).select("name email role roleId schoolId"),
+      User.findById(req.params.userId).select("name email role roleId schoolId organizationId branchId"),
       Role.findOne({
         _id: req.body.roleId,
         ...visibleRoleScope(req.user),
@@ -189,20 +191,19 @@ exports.assignRole = async (req, res) => {
       });
     }
 
-    if (role.schoolId && String(role.schoolId) !== String(targetUser.schoolId)) {
-      return res.status(403).json({
-        success: false,
-        message: "Users can only be assigned a role from their school",
-      });
-    }
     if (
-      !role.schoolId &&
-      targetUser.schoolId &&
-      !role.isSystem
+      role.organizationId &&
+      String(role.organizationId) !== String(targetUser.organizationId)
     ) {
       return res.status(403).json({
         success: false,
-        message: "A global custom role cannot be assigned across schools",
+        message: "Users can only be assigned a role from their organization",
+      });
+    }
+    if (!role.organizationId && targetUser.organizationId && !role.isSystem) {
+      return res.status(403).json({
+        success: false,
+        message: "A global custom role cannot be assigned across organizations",
       });
     }
     if (
@@ -245,6 +246,11 @@ exports.getMyPermissions = (req, res) =>
       roleId: req.user.roleId || null,
       roleName: req.user.roleName || null,
       schoolId: req.user.schoolId || null,
+      organizationId: req.user.organizationId || null,
+      branchId: req.user.branchId || null,
+      moduleAvailability: req.user.moduleAvailability || {},
+      tenantReadOnly: Boolean(req.user.tenantReadOnly),
+      readOnlyReason: req.user.readOnlyReason || "",
       modules: MODULES,
       actions: ACTIONS,
       permissions: req.user.permissions,

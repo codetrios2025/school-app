@@ -1,4 +1,5 @@
 require("dotenv").config();
+require("../plugins/registerTenantPlugin");
 const mongoose = require("mongoose");
 const AcademicYear = require("../models/AcademicYear");
 const Attendance = require("../models/Attendance");
@@ -7,6 +8,8 @@ const TeacherAssignment = require("../models/TeacherAssignment");
 const Student = require("../models/Student");
 const StudentEnrollment = require("../models/StudentEnrollment");
 const User = require("../models/User");
+const Branch = require("../models/Branch");
+const Organization = require("../models/Organization");
 const PromotionHistory = require("../models/PromotionHistory");
 const { seedSystemRoles } = require("../seeds/roleSeed");
 
@@ -38,16 +41,19 @@ const stateForYear = (name, now = new Date()) => {
   return "active";
 };
 
-const ensureAcademicYear = async (name, currentName, schoolId) => {
+const ensureAcademicYear = async (name, currentName, organizationId) => {
   const dates = datesForYear(name);
   return AcademicYear.findOneAndUpdate(
-    { schoolId: schoolId || null, name },
+    { organizationId, name, isCanonical: { $ne: false } },
     {
       $setOnInsert: {
         ...dates,
         status: name === currentName ? "active" : stateForYear(name),
         isCurrent: name === currentName,
-        schoolId: schoolId || null,
+        organizationId,
+        branchId: null,
+        schoolId: null,
+        isCanonical: true,
       },
     },
     { upsert: true, new: true, setDefaultsOnInsert: true },
@@ -58,21 +64,29 @@ const run = async () => {
   try {
     if (!process.env.MONGO_URI) throw new Error("MONGO_URI is required");
     await mongoose.connect(process.env.MONGO_URI);
+    const legacyIndexes = new Set([
+      "unique_academic_year_per_school",
+      "one_current_academic_year_per_school",
+    ]);
+    const academicYearIndexes = await AcademicYear.collection.indexes().catch((error) => {
+      if (error.codeName === "NamespaceNotFound") return [];
+      throw error;
+    });
+    for (const index of academicYearIndexes) {
+      if (legacyIndexes.has(index.name)) {
+        await AcademicYear.collection.dropIndex(index.name);
+      }
+    }
     await seedSystemRoles();
 
-    const currentName = academicYearForDate(new Date());
-    const names = new Set([currentName, "2026-27"]);
-    const [attendance, fees, assignments] = await Promise.all([
+    const [attendance, fees, assignments, branches, defaultOrganization, existingYears] = await Promise.all([
       Attendance.find({ $or: [{ academicYearId: { $exists: false } }, { academicYearId: null }] }).select("date teacherId").lean(),
       Fee.find({ $or: [{ academicYearId: { $exists: false } }, { academicYearId: null }] }).select("studentId academicYear dueDate createdAt").lean(),
       TeacherAssignment.find({ $or: [{ academicYearId: { $exists: false } }, { academicYearId: null }] }).select("teacherId createdAt").lean(),
+      Branch.find({}).select("_id organizationId legacySchoolIds isMain").lean(),
+      Organization.findOne({ slug: "holychild" }).select("_id").lean(),
+      AcademicYear.find({}).select("_id name organizationId branchId schoolId isCurrent startDate endDate").lean(),
     ]);
-    attendance.forEach((item) => names.add(academicYearForDate(item.date)));
-    fees.forEach((item) => names.add(
-      normalizeAcademicYear(item.academicYear) ||
-      academicYearForDate(item.dueDate || item.createdAt),
-    ));
-    assignments.forEach((item) => names.add(academicYearForDate(item.createdAt)));
 
     const students = await Student.find()
       .select("_id userId classId rollNumber status")
@@ -81,6 +95,25 @@ const run = async () => {
       null,
       ...(await User.distinct("schoolId", { schoolId: { $ne: null } })),
     ];
+    const organizationBySchool = new Map();
+    const schoolByOrganization = new Map();
+    for (const branch of branches) {
+      for (const branchAlias of [branch._id, ...(branch.legacySchoolIds || [])]) {
+        organizationBySchool.set(String(branchAlias), branch.organizationId);
+      }
+      if (branch.isMain) schoolByOrganization.set(String(branch.organizationId), branch._id);
+    }
+    const organizationForSchool = (schoolId) => schoolId
+      ? organizationBySchool.get(String(schoolId)) || null
+      : defaultOrganization?._id || null;
+    const unmappedSchoolIds = schoolIds.filter(
+      (schoolId) => schoolId && !organizationBySchool.has(String(schoolId)),
+    );
+    if (unmappedSchoolIds.length) {
+      throw new Error(
+        `Unable to map ${unmappedSchoolIds.length} legacy school ID(s) to an organization branch. Run the SaaS tenancy migration first.`,
+      );
+    }
     const relevantUserIds = [
       ...students.map((student) => student.userId),
       ...attendance.map((item) => item.teacherId),
@@ -97,17 +130,76 @@ const run = async () => {
       String(student._id),
       schoolByUser.get(String(student.userId)) || null,
     ]));
+    const namesByOrganization = new Map();
+    const addYearName = (organizationId, name) => {
+      if (!organizationId || !name) return;
+      const key = String(organizationId);
+      if (!namesByOrganization.has(key)) namesByOrganization.set(key, new Set());
+      namesByOrganization.get(key).add(name);
+    };
+    for (const year of existingYears) {
+      const organizationId = year.organizationId ||
+        organizationForSchool(year.branchId || year.schoolId);
+      addYearName(organizationId, year.name);
+    }
+    for (const item of attendance) {
+      const schoolId = schoolByUser.get(String(item.teacherId)) || null;
+      addYearName(organizationForSchool(schoolId), academicYearForDate(item.date));
+    }
+    for (const item of fees) {
+      const schoolId = studentSchool.get(String(item.studentId)) || null;
+      addYearName(
+        organizationForSchool(schoolId),
+        normalizeAcademicYear(item.academicYear) ||
+          academicYearForDate(item.dueDate || item.createdAt),
+      );
+    }
+    for (const item of assignments) {
+      const schoolId = schoolByUser.get(String(item.teacherId)) || null;
+      addYearName(organizationForSchool(schoolId), academicYearForDate(item.createdAt));
+    }
+    const today = new Date();
+    const currentNameByOrganization = new Map();
+    for (const [organizationId, names] of namesByOrganization) {
+      const candidates = existingYears.filter((year) => {
+        const owner = String(year.organizationId ||
+          organizationForSchool(year.branchId || year.schoolId) || "");
+        return owner === organizationId;
+      });
+      const markedCurrent = candidates.filter((year) => year.isCurrent);
+      const containingToday = candidates.filter(
+        (year) => year.startDate <= today && year.endDate >= today,
+      );
+      const current = markedCurrent.find(
+        (year) => year.startDate <= today && year.endDate >= today,
+      ) || markedCurrent[0] || containingToday[0];
+      if (current) {
+        currentNameByOrganization.set(organizationId, current.name);
+      } else if (names.has(academicYearForDate(today))) {
+        currentNameByOrganization.set(organizationId, academicYearForDate(today));
+      }
+    }
     const years = new Map();
     const yearKey = (schoolId, name) => `${schoolId || "default"}:${name}`;
     for (const schoolId of schoolIds) {
-      for (const name of names) {
+      const organizationId = organizationForSchool(schoolId);
+      if (!organizationId) continue;
+      for (const name of namesByOrganization.get(String(organizationId)) || []) {
         years.set(
           yearKey(schoolId, name),
-          await ensureAcademicYear(name, currentName, schoolId),
+          await ensureAcademicYear(
+            name,
+            currentNameByOrganization.get(String(organizationId)),
+            organizationId,
+          ),
         );
       }
     }
-    const yearId = (schoolId, name) => years.get(yearKey(schoolId, name))._id;
+    const yearId = (schoolId, name) => {
+      const year = years.get(yearKey(schoolId, name));
+      if (!year) throw new Error(`No organization academic year could be resolved for ${schoolId || "default"} / ${name}`);
+      return year._id;
+    };
 
     for (const item of attendance) {
       const schoolId = schoolByUser.get(String(item.teacherId)) || null;
@@ -171,10 +263,15 @@ const run = async () => {
       );
     }
 
-    for (const schoolId of schoolIds) {
-      const currentYear = years.get(yearKey(schoolId, currentName));
+    const organizationIds = [...namesByOrganization.keys()];
+    for (const organizationId of organizationIds) {
+      const schoolId = schoolByOrganization.get(organizationId) ||
+        schoolIds.find((candidate) => String(organizationForSchool(candidate)) === organizationId);
+      const currentName = currentNameByOrganization.get(organizationId);
+      const currentYear = currentName ? years.get(yearKey(schoolId, currentName)) : null;
+      if (!currentYear) continue;
       await AcademicYear.updateMany(
-        { schoolId: schoolId || null, isCurrent: true, _id: { $ne: currentYear._id } },
+        { organizationId, isCanonical: true, isCurrent: true, _id: { $ne: currentYear._id } },
         { $set: { isCurrent: false } },
       );
       await AcademicYear.updateOne(
@@ -185,6 +282,10 @@ const run = async () => {
     let enrollmentsCreated = 0;
     for (const student of students) {
       const schoolId = studentSchool.get(String(student._id)) || null;
+      const currentName = currentNameByOrganization.get(
+        String(organizationForSchool(schoolId) || ""),
+      );
+      if (!currentName || !years.has(yearKey(schoolId, currentName))) continue;
       const result = await StudentEnrollment.updateOne(
         { studentId: student._id, academicYearId: yearId(schoolId, currentName) },
         {
@@ -216,7 +317,10 @@ const run = async () => {
     ]);
 
     console.log("Academic year migration complete.", {
-      years: [...names],
+    years: [...namesByOrganization.entries()].map(([organizationId, names]) => ({
+      organizationId,
+      names: [...names],
+    })),
       attendanceLinked: attendance.length,
       feesLinked: fees.length,
       assignmentsLinked: assignments.length,

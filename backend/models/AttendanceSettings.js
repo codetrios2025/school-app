@@ -5,7 +5,6 @@ const attendanceSettingsSchema = new mongoose.Schema(
     key: {
       type: String,
       default: "attendance",
-      unique: true,
     },
     mobileNotificationsEnabled: {
       type: Boolean,
@@ -13,6 +12,11 @@ const attendanceSettingsSchema = new mongoose.Schema(
     },
   },
   { timestamps: true },
+);
+
+attendanceSettingsSchema.index(
+  { organizationId: 1, branchId: 1, key: 1 },
+  { unique: true },
 );
 
 module.exports = mongoose.model("AttendanceSettings", attendanceSettingsSchema);

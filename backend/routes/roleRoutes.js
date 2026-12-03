@@ -9,7 +9,7 @@ const {
   listRoles,
   updateRole,
 } = require("../controllers/roleController");
-const { protect, authorize } = require("../middleware/authMiddleware");
+const { protect, authorize, requireTenantUser } = require("../middleware/authMiddleware");
 const validate = require("../middleware/validate");
 const {
   assignRoleValidator,
@@ -18,7 +18,7 @@ const {
   updateRoleValidator,
 } = require("../validators/roleValidator");
 
-router.get("/me/permissions", protect, getMyPermissions);
+router.get("/me/permissions", protect, requireTenantUser, getMyPermissions);
 router.get(
   "/users",
   protect,

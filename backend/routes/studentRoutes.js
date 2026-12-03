@@ -24,6 +24,7 @@ const {
 const { body, param, validationResult } = require("express-validator");
 const { removeUploadedFiles } = require("../middleware/studentUpload");
 const { resolveAcademicYear, requireWritableAcademicYear } = require("../middleware/academicYear");
+const { enforcePlanLimit } = require("../middleware/planLimits");
 
 router.post(
   "/portal-accounts",
@@ -86,6 +87,7 @@ router.post(
   }),
   resolveAcademicYear,
   requireWritableAcademicYear,
+  enforcePlanLimit("students"),
   importStudents,
 );
 router.get(
@@ -114,6 +116,7 @@ router.post(
   "/",
   protect,
   authorize("students", "create"),
+  enforcePlanLimit("students"),
   resolveAcademicYear,
   requireWritableAcademicYear,
   studentUpload,

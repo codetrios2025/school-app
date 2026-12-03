@@ -49,6 +49,13 @@ const authSlice = createSlice({
 
       localStorage.setItem("token", action.payload.token);
       localStorage.setItem("user", JSON.stringify(action.payload.user));
+      if (action.payload.user.branchId) {
+        localStorage.setItem("branchId", action.payload.user.branchId);
+      } else {
+        localStorage.removeItem("branchId");
+        sessionStorage.removeItem("platformOriginToken");
+        sessionStorage.removeItem("platformOriginUser");
+      }
     },
 
     logout: (state) => {
@@ -62,6 +69,7 @@ const authSlice = createSlice({
 
       localStorage.removeItem("token");
       localStorage.removeItem("user");
+      localStorage.removeItem("branchId");
     },
   },
   extraReducers: (builder) => {
@@ -80,6 +88,11 @@ const authSlice = createSlice({
             ...state.user,
             roleId: action.payload.roleId || null,
             roleName: action.payload.roleName || state.user.roleName,
+            organizationId: action.payload.organizationId || state.user.organizationId,
+            branchId: action.payload.branchId || state.user.branchId,
+            moduleAvailability: action.payload.moduleAvailability || {},
+            tenantReadOnly: Boolean(action.payload.tenantReadOnly),
+            readOnlyReason: action.payload.readOnlyReason || "",
           };
           localStorage.setItem("user", JSON.stringify(state.user));
         }

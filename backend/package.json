@@ -7,9 +7,14 @@
     "dev": "nodemon server.js",
     "test": "node --test",
     "seed:admin": "node seeds/adminSeed.js",
+    "seed:platform-admin": "node seeds/platformAdminSeed.js",
+    "seed:superadmin": "node scripts/seedSuperAdmin.js",
+    "seed:saas-demo": "node scripts/seedSaasDemo.js",
     "seed:roles": "node seeds/seedRoles.js",
     "migrate:roles": "node migrations/migrateRoles.js",
-    "migrate:academic-years": "node migrations/migrateAcademicYears.js"
+    "migrate:academic-years": "node migrations/migrateAcademicYears.js",
+    "migrate:organization-years": "node migrations/migrateAcademicYearsToOrganizations.js",
+    "migrate:saas": "node migrations/migrateSaasTenancy.js"
   },
   "keywords": [],
   "author": "",

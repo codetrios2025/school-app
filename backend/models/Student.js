@@ -90,10 +90,17 @@ const studentSchema = new mongoose.Schema(
 );
 
 studentSchema.index(
-  { admissionNo: 1 },
-  { unique: true, sparse: true, name: "unique_admission_number" },
+  { organizationId: 1, branchId: 1, admissionNo: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { admissionNo: { $type: "string", $gt: "" } },
+    name: "unique_admission_number",
+  },
 );
-studentSchema.index({ rollNumber: 1, classId: 1 }, { unique: true });
+studentSchema.index(
+  { organizationId: 1, branchId: 1, rollNumber: 1, classId: 1 },
+  { unique: true },
+);
 studentSchema.index({ parentEmail: 1 });
 
 module.exports = mongoose.model("Student", studentSchema);

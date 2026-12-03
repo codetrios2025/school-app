@@ -32,7 +32,8 @@ const runAuthorization = (middleware, user) => {
 };
 
 test("system roles use valid permissions and Accountant only manages fees", () => {
-  assert.equal(SYSTEM_ROLE_DEFINITIONS.length, 7);
+  assert.equal(SYSTEM_ROLE_DEFINITIONS.length, 9);
+  assert.ok(SYSTEM_ROLE_DEFINITIONS.some((role) => role.name === "Branch Admin"));
   for (const role of SYSTEM_ROLE_DEFINITIONS) {
     for (const permission of role.permissions) {
       assert.ok(MODULES.includes(permission.module));
@@ -74,6 +75,7 @@ test("API authorization matches every default role permission", () => {
       role.permissions.map(({ module, action }) => `${module}:${action}`),
     );
     const user = {
+      userType: "tenant",
       role: SYSTEM_ROLE_TO_LEGACY_ROLE[role.name],
       permissions: role.permissions,
     };
@@ -102,6 +104,7 @@ test("authorize requires every permission for mixed create/edit endpoints", () =
   });
 
   const denied = runAuthorization(guard, {
+    userType: "tenant",
     role: "teacher",
     permissions: [{ module: "attendance", action: "create" }],
   });
@@ -109,6 +112,7 @@ test("authorize requires every permission for mixed create/edit endpoints", () =
   assert.equal(denied.nextCalled, false);
 
   const allowed = runAuthorization(guard, {
+    userType: "tenant",
     role: "teacher",
     permissions: [
       { module: "attendance", action: "create" },
@@ -123,6 +127,7 @@ test("legacy role restrictions continue to guard role-specific endpoints", () =>
     legacyRoles: ["admin", "teacher"],
   });
   const result = runAuthorization(guard, {
+    userType: "tenant",
     role: "student",
     permissions: [{ module: "attendance_reports", action: "view" }],
   });
@@ -142,12 +147,14 @@ test("direct API guards enforce legacy-role restrictions for sensitive actions",
   const submitPayment = authorize("fees", "create", { legacyRoles: [] });
 
   const accountantCanCreateFees = runAuthorization(createFee, {
+    userType: "tenant",
     role: SYSTEM_ROLE_TO_LEGACY_ROLE.Accountant,
     permissions: accountant.permissions,
   });
   assert.equal(accountantCanCreateFees.nextCalled, true);
 
   const parentCannotCreateFeeRecords = runAuthorization(createFee, {
+    userType: "tenant",
     role: SYSTEM_ROLE_TO_LEGACY_ROLE.Parent,
     permissions: parent.permissions,
   });
@@ -155,6 +162,7 @@ test("direct API guards enforce legacy-role restrictions for sensitive actions",
   assert.equal(parentCannotCreateFeeRecords.nextCalled, false);
 
   const parentCannotSubmitPayment = runAuthorization(submitPayment, {
+    userType: "tenant",
     role: SYSTEM_ROLE_TO_LEGACY_ROLE.Parent,
     permissions: parent.permissions,
   });
@@ -162,6 +170,7 @@ test("direct API guards enforce legacy-role restrictions for sensitive actions",
   assert.equal(parentCannotSubmitPayment.nextCalled, false);
 
   const accountantCannotSubmitAsParent = runAuthorization(submitPayment, {
+    userType: "tenant",
     role: SYSTEM_ROLE_TO_LEGACY_ROLE.Accountant,
     permissions: accountant.permissions,
   });

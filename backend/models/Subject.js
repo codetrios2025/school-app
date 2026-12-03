@@ -12,7 +12,9 @@ const subjectSchema = new mongoose.Schema(
   { timestamps: true },
 );
 
-// prevent duplicates (case-insensitive)
-subjectSchema.index({ name: 1 }, { unique: true });
+subjectSchema.index(
+  { organizationId: 1, branchId: 1, name: 1 },
+  { unique: true },
+);
 
 module.exports = mongoose.model("Subject", subjectSchema);

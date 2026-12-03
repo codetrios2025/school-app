@@ -39,6 +39,8 @@ const roleSchema = new mongoose.Schema(
   { timestamps: true },
 );
 
-roleSchema.index({ schoolId: 1, name: 1 }, { unique: true });
+roleSchema.set("tenantBranchScoped", false);
+roleSchema.set("tenantGlobalReadable", true);
+roleSchema.index({ organizationId: 1, name: 1 }, { unique: true });
 
 module.exports = mongoose.model("Role", roleSchema);

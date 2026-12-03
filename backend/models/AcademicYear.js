@@ -2,6 +2,12 @@ const mongoose = require("mongoose");
 
 const academicYearSchema = new mongoose.Schema(
   {
+    organizationId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Organization",
+      default: null,
+      index: true,
+    },
     name: { type: String, required: true, trim: true, maxlength: 20 },
     startDate: { type: Date, required: true },
     endDate: { type: Date, required: true },
@@ -12,25 +18,30 @@ const academicYearSchema = new mongoose.Schema(
       default: "upcoming",
       required: true,
     },
+    isCanonical: { type: Boolean, default: true, required: true },
     schoolId: {
       type: mongoose.Schema.Types.ObjectId,
       default: null,
       index: true,
     },
   },
-  { timestamps: true },
+  { timestamps: true, tenantBranchScoped: false },
 );
 
 academicYearSchema.index(
-  { schoolId: 1, name: 1 },
-  { unique: true, name: "unique_academic_year_per_school" },
-);
-academicYearSchema.index(
-  { schoolId: 1, isCurrent: 1 },
+  { organizationId: 1, name: 1 },
   {
     unique: true,
-    partialFilterExpression: { isCurrent: true },
-    name: "one_current_academic_year_per_school",
+    partialFilterExpression: { isCanonical: true, organizationId: { $type: "objectId" } },
+    name: "unique_canonical_academic_year_per_organization",
+  },
+);
+academicYearSchema.index(
+  { organizationId: 1, isCurrent: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { isCurrent: true, isCanonical: true, organizationId: { $type: "objectId" } },
+    name: "one_current_academic_year_per_organization",
   },
 );
 

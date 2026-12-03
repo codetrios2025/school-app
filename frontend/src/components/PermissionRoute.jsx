@@ -19,10 +19,14 @@ export default function PermissionRoute({
     useSelector((state) => state.auth);
 
   useEffect(() => {
-    if (token && permissionsStatus === "idle") {
+    if (token && user?.userType !== "platform" && permissionsStatus === "idle") {
       dispatch(fetchMyPermissions());
     }
-  }, [dispatch, token, permissionsStatus]);
+  }, [dispatch, token, permissionsStatus, user?.userType]);
+
+  if (user?.userType === "platform") {
+    return <Navigate to="/platform/dashboard" replace />;
+  }
 
   return (
     <PrivateRoute>
@@ -37,7 +41,7 @@ export default function PermissionRoute({
           onRetry={() => dispatch(fetchMyPermissions())}
         />
       ) : (
-        !hasPermission(permissions, module, action) ||
+        !hasPermission(permissions, module, action, user?.moduleAvailability) ||
         (roles && !roles.includes(user?.role)) ? (
           <Navigate
             to="/no-access"

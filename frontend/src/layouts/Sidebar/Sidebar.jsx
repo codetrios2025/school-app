@@ -1,25 +1,28 @@
 import { useEffect, useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
-import Logo from "../../assets/images/school-logo.png";
 import UserImg from "../../assets/images/user.png";
 import API from "../../services/api";
 import { logout } from "../../features/auth/authSlice";
 import { notify } from "../../utils/toast.jsx";
 import IconButton from "../../components/UI/IconButton";
 import {
+  FiActivity,
   FiBarChart2,
   FiBookOpen,
+  FiBriefcase,
   FiCalendar,
   FiClock,
   FiChevronLeft,
   FiDollarSign,
   FiAward,
   FiFileText,
+  FiGrid,
   FiHome,
   FiInbox,
   FiLogOut,
   FiSettings,
+  FiLifeBuoy,
   FiShield,
   FiSend,
   FiUser,
@@ -30,43 +33,70 @@ import { useNavigate } from "react-router-dom";
 import styles from "../DashboardLayout.module.css";
 import { hasPermission } from "../../features/auth/permissions";
 
-export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseMobile }) {
+export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseMobile, platform = false }) {
   const location = useLocation();
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const { user, permissions, permissionsStatus } = useSelector(
     (state) => state.auth,
   );
+  const role = user?.role;
   const isPortalUser = ["parent", "student"].includes(user?.role);
-  const [schoolName, setSchoolName] = useState("Holy Child Public School");
-  const [schoolLogo, setSchoolLogo] = useState(Logo);
+  const [schoolName, setSchoolName] = useState("");
+  const [schoolLogo, setSchoolLogo] = useState(null);
+  const [platformName, setPlatformName] = useState("");
+  const [platformLogo, setPlatformLogo] = useState(null);
 
   useEffect(() => {
     let active = true;
-    let logoUrl = "";
+    let logoObjectUrl = "";
     const loadSchoolIdentity = async () => {
+      if (platform) {
+        const canReadSettings = role === "super_admin" ||
+          user?.permissions?.includes("*") ||
+          user?.permissions?.includes("settings:view");
+        if (!canReadSettings) return;
+        try {
+          const response = await API.get("/platform/settings");
+          if (!active) return;
+          setPlatformName(response.data.data?.platformName || "Platform");
+          setPlatformLogo(response.data.data?.platformLogoUrl || null);
+        } catch {
+          if (active) {
+            setPlatformName("Platform");
+            setPlatformLogo(null);
+          }
+        }
+        return;
+      }
       try {
         const response = await API.get(isPortalUser ? "/portal/identity" : "/school-settings");
         const settings = response.data.data || {};
         if (!active) return;
-        if (settings.schoolName) setSchoolName(settings.schoolName);
+        setSchoolName(settings.schoolName || "");
+        setSchoolLogo(null);
         if (settings.logoUrl) {
-          try {
-            const logoResponse = await API.get(settings.logoUrl, {
-              responseType: "blob",
-            });
-            const loadedLogoUrl = URL.createObjectURL(logoResponse.data);
-            if (active) {
-              logoUrl = loadedLogoUrl;
-              setSchoolLogo(loadedLogoUrl);
-            } else {
-              URL.revokeObjectURL(loadedLogoUrl);
-            }
-          } catch (error) {
-            if (active) {
-              notify.error(
-                error.response?.data?.message || "Unable to load school logo",
-              );
+          if (/^https?:\/\//i.test(settings.logoUrl)) {
+            setSchoolLogo(settings.logoUrl);
+          } else {
+            try {
+              const logoResponse = await API.get(settings.logoUrl, {
+                responseType: "blob",
+              });
+              const loadedLogoUrl = URL.createObjectURL(logoResponse.data);
+              if (active) {
+                if (logoObjectUrl) URL.revokeObjectURL(logoObjectUrl);
+                logoObjectUrl = loadedLogoUrl;
+                setSchoolLogo(loadedLogoUrl);
+              } else {
+                URL.revokeObjectURL(loadedLogoUrl);
+              }
+            } catch (error) {
+              if (active) {
+                notify.error(
+                  error.response?.data?.message || "Unable to load school logo",
+                );
+              }
             }
           }
         }
@@ -79,13 +109,19 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseM
       }
     };
     loadSchoolIdentity();
+    window.addEventListener("school-branding-updated", loadSchoolIdentity);
     return () => {
       active = false;
-      if (logoUrl) URL.revokeObjectURL(logoUrl);
+      window.removeEventListener("school-branding-updated", loadSchoolIdentity);
+      if (logoObjectUrl) URL.revokeObjectURL(logoObjectUrl);
     };
-  }, [isPortalUser]);
+  }, [isPortalUser, platform, role, user?.branchId, user?.organizationId, user?.permissions]);
 
-  const role = user?.role;
+  useEffect(() => {
+    const title = platform ? platformName : schoolName;
+    document.title = title;
+  }, [platform, platformName, schoolName]);
+
   const portalSections = [
     {
       title: "Portal",
@@ -146,45 +182,106 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseM
       items: [
         { name: "School Settings", path: "/school-settings", icon: <FiSettings />, module: "settings", action: "view" },
         { name: "Roles & Permissions", path: "/roles", icon: <FiShield />, module: "roles", action: "view" },
+        { name: "Branches", path: "/branches", icon: <FiBookOpen />, module: "branch", action: "view" },
+        { name: "My Subscription", path: "/my-subscription", icon: <FiDollarSign />, module: "subscription", action: "view" },
+        { name: "Support", path: "/support", icon: <FiLifeBuoy />, module: "support", action: "view" },
       ],
     },
   ];
-  const sections = (isPortalUser ? portalSections : managementSections).map((section) => ({
+  const platformSections = [
+    {
+      title: "Main",
+      items: [{ name: "Platform Dashboard", path: "/platform/dashboard", icon: <FiHome />, permission: "dashboard:view" }],
+    },
+    {
+      title: "Customers",
+      items: [
+        { name: "Organizations", path: "/platform/organizations", icon: <FiBriefcase />, permission: "organizations:view" },
+        { name: "Branches", path: "/platform/branches", icon: <FiBookOpen />, permission: "branches:view" },
+      ],
+    },
+    {
+      title: "Billing",
+      items: [
+        { name: "Subscriptions", path: "/platform/subscriptions", icon: <FiActivity />, permission: "subscriptions:view" },
+        { name: "Plans & Pricing", path: "/platform/plans", icon: <FiDollarSign />, permission: "plans:view" },
+        { name: "Payments & Invoices", path: "/platform/invoices", icon: <FiFileText />, permission: "invoices:view" },
+      ],
+    },
+    {
+      title: "People",
+      items: [{ name: "Platform Users", path: "/platform/users", icon: <FiUsers />, permission: "platform_users:view" }],
+    },
+    {
+      title: "Support",
+      items: [{ name: "Support Tickets", path: "/platform/tickets", icon: <FiLifeBuoy />, permission: "support:view" }],
+    },
+    {
+      title: "System",
+      items: [
+        { name: "Module / Feature Control", path: "/platform/modules", icon: <FiGrid />, permission: "modules:view" },
+        { name: "Platform Reports", path: "/platform/reports", icon: <FiBarChart2 />, permission: "reports:view" },
+        { name: "Audit Logs", path: "/platform/audit-logs", icon: <FiFileText />, permission: "audit_logs:view" },
+        { name: "System Settings", path: "/platform/settings", icon: <FiSettings />, permission: "settings:view" },
+      ],
+    },
+  ];
+  const platformPermissions = user?.permissions || [];
+  const sections = (platform ? platformSections : isPortalUser ? portalSections : managementSections).map((section) => ({
     ...section,
     items: section.items.filter((item) => (
-      permissionsStatus === "succeeded" &&
-      hasPermission(permissions, item.module, item.action) &&
-      (!item.roles || item.roles.includes(role))
+      platform
+        ? role === "super_admin" || platformPermissions.includes("*") || platformPermissions.includes(item.permission)
+        : permissionsStatus === "succeeded" &&
+          hasPermission(permissions, item.module, item.action, user?.moduleAvailability) &&
+          (!item.roles || item.roles.includes(role))
     )),
   })).filter((section) => section.items.length > 0);
 
   const handleLogout = () => {
     dispatch(logout());
     onCloseMobile?.();
-    navigate("/");
+    navigate(platform ? "/platform/login" : "/");
   };
+  const brandName = platform ? platformName || "Platform" : schoolName;
+  const brandSubtitle = platform ? "Platform Administration" : "School Management";
+  const homePath = platform ? "/platform/dashboard" : isPortalUser ? "/portal/dashboard" : "/dashboard";
 
   return (
     <div className="flex h-full flex-col text-[var(--sidebar-text)]">
       <div className={`relative flex h-[88px] shrink-0 items-center border-b border-[var(--sidebar-border)] px-4 ${collapsed ? "justify-center" : "gap-3"}`}>
         <Link
-          to={isPortalUser ? "/portal/dashboard" : "/dashboard"}
+          to={homePath}
           onClick={onCloseMobile}
           className={`flex min-w-0 items-center ${collapsed ? "justify-center" : "gap-3"}`}
-          aria-label={`${schoolName} dashboard`}
+          aria-label={`${brandName} dashboard`}
         >
-          <img
-            className="h-10 w-10 shrink-0 object-contain"
-            src={schoolLogo}
-            alt=""
-          />
+          {platform ? (
+            platformLogo ? (
+              <img className="h-10 w-10 shrink-0 object-contain" src={platformLogo} alt="" />
+            ) : (
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-card border border-[var(--color-accent)] bg-[var(--color-accent-soft)] text-sm font-bold text-[var(--color-primary)]" aria-hidden="true">
+                {brandName.slice(0, 2).toUpperCase()}
+              </span>
+            )
+          ) : schoolLogo ? (
+            <img
+              className="h-10 w-10 shrink-0 object-contain"
+              src={schoolLogo}
+              alt=""
+            />
+          ) : (
+            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-card border border-[var(--color-accent)] bg-[var(--color-accent-soft)] text-sm font-bold text-[var(--color-primary)]" aria-hidden="true">
+              {brandName.slice(0, 2).toUpperCase()}
+            </span>
+          )}
           {!collapsed && (
             <div className="min-w-0 flex-1 pr-1">
               <p className="whitespace-normal font-heading text-[15px] font-semibold leading-[1.2] text-[var(--sidebar-text)]">
-                {schoolName}
+                {brandName}
               </p>
               <p className="mt-0.5 text-[10px] uppercase tracking-[0.14em] text-[var(--sidebar-muted)]">
-                School Management
+                {brandSubtitle}
               </p>
             </div>
           )}

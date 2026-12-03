@@ -452,7 +452,7 @@ exports.getMyAttendance = async (req, res) => {
     const filter = {
       "records.studentId": { $in: studentIds },
       academicYearId: req.academicYear._id,
-      schoolId: req.academicYear.schoolId || null,
+      schoolId: req.user.branchId || req.user.schoolId || null,
     };
     const month = req.query.month ? Number(req.query.month) : null;
     const year = req.query.year ? Number(req.query.year) : null;

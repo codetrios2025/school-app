@@ -1,12 +1,14 @@
 import { useState } from "react";
-import { useSelector } from "react-redux";
+import { useDispatch, useSelector } from "react-redux";
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 import Sidebar from "./Sidebar/Sidebar";
 import Header from "./Header/Header";
 import "./DashboardLayout.module.css";
+import { loginSuccess } from "../features/auth/authSlice";
 
 export default function DashboardLayout() {
   const location = useLocation();
+  const dispatch = useDispatch();
   const { token, user } = useSelector((state) => state.auth);
   const selectedYearId = useSelector((state) => state.academicYear.selectedYearId);
   const [collapsed, setCollapsed] = useState(
@@ -14,7 +16,13 @@ export default function DashboardLayout() {
   );
   const [mobileOpen, setMobileOpen] = useState(false);
 
-  if (!token) return <Navigate to="/" replace />;
+  if (!token) return <Navigate to="/login" replace />;
+  if (user?.userType === "platform") {
+    return <Navigate to={user.mustChangePassword ? "/platform/change-password" : "/platform/dashboard"} replace />;
+  }
+  if (!user?.branchId && (user?.branches || []).length > 1) {
+    return <Navigate to="/choose-branch" replace />;
+  }
   if (user?.mustChangePassword) return <Navigate to="/change-password" replace />;
 
   const toggleCollapsed = () => {
@@ -23,6 +31,16 @@ export default function DashboardLayout() {
       localStorage.setItem("school-app-sidebar-collapsed", String(next));
       return next;
     });
+  };
+
+  const endImpersonation = () => {
+    const token = sessionStorage.getItem("platformOriginToken");
+    const platformUser = sessionStorage.getItem("platformOriginUser");
+    if (!token || !platformUser) return;
+    dispatch(loginSuccess({ token, user: JSON.parse(platformUser) }));
+    sessionStorage.removeItem("platformOriginToken");
+    sessionStorage.removeItem("platformOriginUser");
+    window.location.assign("/platform/organizations");
   };
 
   return (
@@ -57,6 +75,17 @@ export default function DashboardLayout() {
         </div>
         <main className="h-full min-w-0 overflow-x-hidden overflow-y-auto overscroll-contain bg-[var(--color-app-bg)] pt-[72px]">
           <div className="mx-auto min-h-full w-full max-w-[1680px]">
+            {user?.tenantReadOnly && (
+              <div role="alert" className="mx-4 mt-4 rounded-lg border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-[var(--color-text)] sm:mx-6 lg:mx-8">
+                {user.readOnlyReason || "This organization is read-only until its subscription is renewed."}
+              </div>
+            )}
+            {user?.impersonatedBy && (
+              <div role="status" className="mx-4 mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/40 bg-warning/10 px-4 py-3 text-sm sm:mx-6 lg:mx-8">
+                <span>Impersonating as {user.name} · {user.impersonatedBy.email}. This session expires in 15 minutes.</span>
+                <button type="button" className="font-semibold text-[var(--color-accent)]" onClick={endImpersonation}>End impersonation</button>
+              </div>
+            )}
             <div key={`${location.pathname}:${selectedYearId || "current"}`} className="min-w-0 animate-fade-in">
               <Outlet />
             </div>

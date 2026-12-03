@@ -2,7 +2,9 @@ const fs = require("fs");
 const path = require("path");
 const SchoolSettings = require("../models/SchoolSettings");
 const User = require("../models/User");
+const Branch = require("../models/Branch");
 const { sendEmail } = require("../utils/sendEmail");
+const { resolveSchoolBranding } = require("../services/schoolBranding");
 const {
   removeUploadedFile,
   uploadDirectory,
@@ -51,10 +53,13 @@ const serializeSettings = (settings) => {
   return data;
 };
 
-exports.getSchoolSettings = async (_req, res) => {
+exports.getSchoolSettings = async (req, res) => {
   try {
-    const settings = await SchoolSettings.findOne({ key: "school" }).lean();
-    return res.json({ success: true, data: serializeSettings(settings) });
+    const branding = await resolveSchoolBranding(req.user);
+    return res.json({
+      success: true,
+      data: { ...serializeSettings(branding.settings), schoolName: branding.schoolName, logoUrl: branding.logoUrl },
+    });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
   }
@@ -192,12 +197,19 @@ exports.sendTestEmail = async (req, res) => {
   }
 };
 
-exports.getSchoolLogo = async (_req, res) => {
+exports.getSchoolLogo = async (req, res) => {
   try {
     const settings = await SchoolSettings.findOne({ key: "school" })
       .select("logo.filename logo.mimeType")
       .lean();
-    const filename = settings?.logo?.filename;
+    const branch = settings?.logo?.filename
+      ? null
+      : await Branch.findOne({
+        _id: req.user.branchId,
+        organizationId: req.user.organizationId,
+      }).select("logo.filename logo.mimeType").lean();
+    const logo = settings?.logo?.filename ? settings.logo : branch?.logo;
+    const filename = logo?.filename;
     if (!filename || path.basename(filename) !== filename) {
       return res.status(404).json({
         success: false,
@@ -208,7 +220,7 @@ exports.getSchoolLogo = async (_req, res) => {
       path.join(uploadDirectory, filename),
       {
         headers: {
-          "Content-Type": settings.logo.mimeType,
+          "Content-Type": logo.mimeType,
           "Cache-Control": "private, no-store",
         },
       },

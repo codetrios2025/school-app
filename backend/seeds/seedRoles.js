@@ -1,4 +1,5 @@
 require("dotenv").config();
+require("../plugins/registerTenantPlugin");
 const mongoose = require("mongoose");
 const { seedSystemRoles } = require("./roleSeed");
 

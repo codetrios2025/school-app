@@ -21,7 +21,9 @@ const classSchema = new mongoose.Schema(
   { timestamps: true },
 );
 
-// Prevent duplicate class + section
-classSchema.index({ className: 1, section: 1 }, { unique: true });
+classSchema.index(
+  { organizationId: 1, branchId: 1, className: 1, section: 1 },
+  { unique: true },
+);
 
 module.exports = mongoose.model("Class", classSchema);

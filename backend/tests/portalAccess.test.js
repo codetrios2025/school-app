@@ -61,8 +61,8 @@ test("parents can select linked siblings and receive 403 for another student's r
   })));
 
   const req = {
-    user: { id: parentId, role: "parent" },
-    academicYear: { _id: yearId, schoolId },
+    user: { id: parentId, role: "parent", branchId: schoolId },
+    academicYear: { _id: yearId },
   };
   const children = await getPortalChildren(req);
   assert.equal(children.length, 2);

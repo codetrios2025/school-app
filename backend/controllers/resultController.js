@@ -11,7 +11,7 @@ const { getPortalChildren } = require("../services/portalAccess");
 const { calculateExamResults } = require("../services/examResults");
 
 const yearScope = (req) => ({
-  schoolId: req.academicYear.schoolId || null,
+  schoolId: req.user.branchId || req.user.schoolId || null,
   academicYearId: req.academicYear._id,
 });
 const sendError = (res, error, fallback) =>
@@ -42,7 +42,7 @@ const ownedStudent = async (req, student) => {
       await ParentStudentLink.exists({
         parentUserId: req.user.id,
         studentId: student._id,
-        schoolId: req.academicYear.schoolId || null,
+        schoolId: req.user.branchId || req.user.schoolId || null,
       }),
     );
   }

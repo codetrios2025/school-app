@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
-import { logout } from "../../features/auth/authSlice";
+import { loginSuccess, logout } from "../../features/auth/authSlice";
 import { selectAcademicYear, setAcademicYears } from "../../features/academicYear/academicYearSlice";
 import API from "../../services/api";
 import { notify } from "../../utils/toast.jsx";
@@ -10,7 +10,7 @@ import NotificationBell from "../../components/Notifications/NotificationBell";
 import NotificationDropdown from "../../components/Notifications/NotificationDropdown";
 import IconButton from "../../components/UI/IconButton";
 import SearchInput from "../../components/ui/SearchInput";
-import { FiBell, FiChevronDown, FiChevronLeft, FiLogOut, FiMenu, FiMoon, FiSearch, FiSettings, FiSun, FiUser, FiX } from "react-icons/fi";
+import { FiBell, FiCalendar, FiChevronDown, FiChevronLeft, FiLogOut, FiMenu, FiMoon, FiSearch, FiSettings, FiSun, FiUser, FiX } from "react-icons/fi";
 import { setTheme } from "../../utils/theme";
 import { hasPermission, usePermission } from "../../features/auth/permissions";
 import {
@@ -42,6 +42,21 @@ const routeConfig = {
   "/promotions": { title: "Student Promotion", module: "academic_year", action: "create" },
 };
 
+const platformRouteConfig = {
+  "/platform/dashboard": { title: "Platform Dashboard", permission: "dashboard:view" },
+  "/platform/organizations": { title: "Organizations", permission: "organizations:view" },
+  "/platform/branches": { title: "Branches", permission: "branches:view" },
+  "/platform/subscriptions": { title: "Subscriptions", permission: "subscriptions:view" },
+  "/platform/plans": { title: "Plans & Pricing", permission: "plans:view" },
+  "/platform/invoices": { title: "Payments & Invoices", permission: "invoices:view" },
+  "/platform/users": { title: "Platform Users", permission: "platform_users:view" },
+  "/platform/tickets": { title: "Support Tickets", permission: "support:view" },
+  "/platform/modules": { title: "Module / Feature Control", permission: "modules:view" },
+  "/platform/reports": { title: "Platform Reports", permission: "reports:view" },
+  "/platform/audit-logs": { title: "Audit Logs", permission: "audit_logs:view" },
+  "/platform/settings": { title: "System Settings", permission: "settings:view" },
+};
+
 function SearchResults({ items, onSelect }) {
   return (
     <div className="absolute left-0 right-0 top-[calc(100%+0.5rem)] z-[1300] overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-1.5 shadow-dropdown">
@@ -61,21 +76,27 @@ function SearchResults({ items, onSelect }) {
   );
 }
 
-export default function Header({ onOpenMenu }) {
+export default function Header({ onOpenMenu, platform = false }) {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const user = useSelector((state) => state.auth.user);
+  const userId = user?.id;
   const isPortalUser = ["parent", "student"].includes(user?.role);
   const { children: portalChildren, selectedStudentId } = useSelector((state) => state.portal);
   const { permissions, permissionsStatus } = useSelector((state) => state.auth);
   const { years, selectedYearId, refreshVersion } = useSelector((state) => state.academicYear);
   const canViewSettings = usePermission("settings", "view");
   const canViewAcademicYear = usePermission("academic_year", "view");
+  const canViewBranches = usePermission("branch", "view");
   const [showNotif, setShowNotif] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
   const [showProfileDetails, setShowProfileDetails] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [search, setSearch] = useState("");
+  const [branches, setBranches] = useState([]);
+  const [selectedBranchId, setSelectedBranchId] = useState(
+    () => localStorage.getItem("branchId") || "",
+  );
   const [theme, setThemeState] = useState(
     () => document.documentElement.classList.contains("dark") ? "dark" : "light",
   );
@@ -84,12 +105,14 @@ export default function Header({ onOpenMenu }) {
   const desktopSearchRef = useRef(null);
   const mobileSearchRef = useRef(null);
   const selectedAcademicYear = useMemo(
-    () => years.find((year) => year._id === selectedYearId) || years.find((year) => year.isCurrent),
+    () => years.find((year) => year._id === selectedYearId) ||
+      years.find((year) => year.isCurrent) ||
+      years.find((year) => new Date(year.startDate) <= new Date() && new Date(year.endDate) >= new Date()),
     [years, selectedYearId],
   );
 
   useEffect(() => {
-    if (!user || !canViewAcademicYear) return undefined;
+    if (!userId || !canViewAcademicYear) return undefined;
     let active = true;
     API.get("/academic-years")
       .then((response) => {
@@ -101,7 +124,22 @@ export default function Header({ onOpenMenu }) {
     return () => {
       active = false;
     };
-  }, [canViewAcademicYear, dispatch, refreshVersion, user]);
+  }, [canViewAcademicYear, dispatch, refreshVersion, userId]);
+
+  useEffect(() => {
+    if (!userId) return undefined;
+    let active = true;
+    if (canViewBranches) {
+      API.get("/branches/mine")
+        .then((response) => {
+          if (active) setBranches(response.data.data || []);
+        })
+        .catch((error) => {
+          if (active) notify.error(error.response?.data?.message || "Unable to load branches");
+        });
+    }
+    return () => { active = false; };
+  }, [canViewBranches, userId]);
 
   useEffect(() => {
     if (!isPortalUser) return undefined;
@@ -160,12 +198,19 @@ export default function Header({ onOpenMenu }) {
 
   if (!user) return null;
 
-  const searchItems = Object.entries(routeConfig)
+  const searchItems = Object.entries(platform ? platformRouteConfig : routeConfig)
     .map(([path, item]) => ({ path, title: item.title }))
     .filter((item) => {
       const config = routeConfig[item.path];
+      if (platform) {
+        const platformConfig = platformRouteConfig[item.path];
+        const platformPermissions = user?.permissions || [];
+        return user?.role === "super_admin" ||
+          platformPermissions.includes("*") ||
+          platformPermissions.includes(platformConfig.permission);
+      }
       return permissionsStatus === "succeeded" &&
-        hasPermission(permissions, config.module, config.action) &&
+        hasPermission(permissions, config.module, config.action, user?.moduleAvailability) &&
         (!config.roles || config.roles.includes(user.role));
     })
     .filter((item) => search.trim() && item.title.toLowerCase().includes(search.trim().toLowerCase()))
@@ -184,7 +229,19 @@ export default function Header({ onOpenMenu }) {
 
   const handleLogout = () => {
     dispatch(logout());
-    navigate("/");
+    navigate(platform ? "/platform/login" : "/");
+  };
+
+  const handleBranchChange = async (branchId) => {
+    try {
+      const response = await API.post("/auth/switch-branch", { branchId });
+      dispatch(loginSuccess(response.data));
+      setSelectedBranchId(branchId);
+      notify.success(`Switched to ${response.data.user.branches.find((branch) => String(branch._id) === branchId)?.name || "selected branch"}`);
+      window.location.reload();
+    } catch (error) {
+      notify.error(error.response?.data?.message || "Unable to switch branches");
+    }
   };
 
   const renderResults = () => search.trim() && (
@@ -272,6 +329,34 @@ export default function Header({ onOpenMenu }) {
               Read only
             </span>
           )}
+          {canViewAcademicYear && !selectedAcademicYear && (
+            <button
+              type="button"
+              onClick={() => navigate("/academic-years")}
+              className="flex h-10 shrink-0 items-center gap-2 rounded-[var(--radius-control)] border border-warning/40 bg-warning/10 px-3 text-xs font-semibold text-[var(--color-text)] transition-colors hover:bg-warning/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+            >
+              <FiCalendar aria-hidden="true" />
+              <span className="hidden sm:inline">Set up academic year</span>
+              <span className="sm:hidden">Academic year</span>
+            </button>
+          )}
+
+        </div>
+      )}
+      {user.userType === "tenant" && (branches.length ? branches : user.branches || []).length > 1 && (
+        <div className="flex h-10 max-w-36 shrink items-center rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-card)] px-2 sm:max-w-52">
+          <label htmlFor="branch-switcher" className="sr-only">Select branch</label>
+          <select
+            id="branch-switcher"
+            aria-label="Select branch"
+            value={user.branchId || selectedBranchId || ""}
+            onChange={(event) => handleBranchChange(event.target.value)}
+            className="min-w-0 bg-transparent text-xs font-semibold text-[var(--color-text)] outline-none"
+          >
+            {(branches.length ? branches : user.branches).map((branch) => (
+              <option key={branch._id} value={branch._id}>{branch.name}</option>
+            ))}
+          </select>
         </div>
       )}
 
@@ -294,7 +379,27 @@ export default function Header({ onOpenMenu }) {
         </div>
       )}
 
-      {isPortalUser ? (
+      {platform ? (
+        <div ref={notifRef} className="relative shrink-0">
+          <IconButton
+            icon={<FiBell aria-hidden="true" />}
+            aria-label="Platform notifications"
+            aria-haspopup="dialog"
+            aria-expanded={showNotif}
+            onClick={() => setShowNotif((previous) => !previous)}
+          />
+          {showNotif && (
+            <section
+              role="dialog"
+              aria-label="Platform notifications"
+              className="absolute right-0 top-full z-[1300] mt-3 w-[min(26rem,calc(100vw-2rem))] rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-5 shadow-dropdown"
+            >
+              <h2 className="font-semibold text-[var(--color-text)]">Notifications</h2>
+              <p className="mt-2 text-sm text-muted">No platform notifications yet.</p>
+            </section>
+          )}
+        </div>
+      ) : isPortalUser ? (
         <IconButton
           icon={<FiBell aria-hidden="true" />}
           aria-label="Notifications"
@@ -360,13 +465,17 @@ export default function Header({ onOpenMenu }) {
                     <FiUser aria-hidden="true" /> Profile
                   </button>
                 )}
-                {canViewSettings && (
+                {(platform
+                  ? user.role === "super_admin" ||
+                    user.permissions?.includes("*") ||
+                    user.permissions?.includes("settings:view")
+                  : canViewSettings) && (
                   <button
                     type="button"
                     role="menuitem"
                     onClick={() => {
                       setShowProfile(false);
-                      navigate("/school-settings");
+                      navigate(platform ? "/platform/settings" : "/school-settings");
                     }}
                     className="flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-sm text-[var(--color-text)] transition-colors hover:bg-[var(--color-app-bg)]"
                   >

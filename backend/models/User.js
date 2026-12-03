@@ -35,6 +35,15 @@ const userSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       default: null,
     },
+    branchIds: {
+      type: [{ type: mongoose.Schema.Types.ObjectId, ref: "Branch" }],
+      default: [],
+    },
+    defaultBranchId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Branch",
+      default: null,
+    },
     status: {
       type: String,
       enum: ["active", "inactive"],
@@ -93,8 +102,12 @@ userSchema.methods.comparePassword = async function (candidate) {
 };
 
 userSchema.index(
-  { "teacherProfile.employeeId": 1 },
-  { unique: true, sparse: true, name: "unique_teacher_employee_id" },
+  { organizationId: 1, branchId: 1, "teacherProfile.employeeId": 1 },
+  {
+    unique: true,
+    partialFilterExpression: { "teacherProfile.employeeId": { $type: "string", $gt: "" } },
+    name: "unique_teacher_employee_id",
+  },
 );
 
 module.exports = mongoose.model("User", userSchema);

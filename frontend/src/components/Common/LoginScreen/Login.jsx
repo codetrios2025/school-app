@@ -4,7 +4,8 @@ import * as Yup from "yup";
 import { FaArrowLeft, FaEnvelope, FaLock } from "react-icons/fa";
 import { FiEye, FiEyeOff } from "react-icons/fi";
 import { useDispatch } from "react-redux";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, Navigate, useNavigate } from "react-router-dom";
+import { useSelector } from "react-redux";
 import API from "../../../services/api.js";
 import { loginSuccess } from "../../../features/auth/authSlice.js";
 import { notify } from "../../../utils/toast.jsx";
@@ -13,10 +14,12 @@ import AuthLayout from "../../AuthLayout.jsx";
 import ForgotPassword from "./ForgotPassword.jsx";
 import styles from "../../AuthLayout.module.css";
 
-export default function Login() {
+export default function Login({ platform = false }) {
   const dispatch = useDispatch();
   const navigate = useNavigate();
-  const rememberedEmail = localStorage.getItem("rememberEmail") || "";
+  const { token, user } = useSelector((state) => state.auth);
+  const rememberKey = platform ? "platformRememberEmail" : "rememberEmail";
+  const rememberedEmail = localStorage.getItem(rememberKey) || "";
   const [remember, setRemember] = useState(Boolean(rememberedEmail));
   const [error, setError] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -33,7 +36,7 @@ export default function Login() {
       setError("");
       try {
         const res = await notify.promise(
-          API.post("/auth/login", values),
+          API.post(platform ? "/platform/auth/login" : "/auth/login", values),
           {
             loading: "Signing in...",
             success: "You are signed in.",
@@ -44,13 +47,20 @@ export default function Login() {
         dispatch(loginSuccess(res.data));
 
         const loggedUser = res.data.user;
-        if (["admin", "teacher", "student", "parent"].includes(loggedUser.role)) {
-          navigate(loggedUser.mustChangePassword ? "/change-password" : "/dashboard");
+        if (loggedUser.userType === "platform") {
+          navigate(loggedUser.mustChangePassword ? "/platform/change-password" : "/platform/dashboard");
+        } else if (["admin", "teacher", "student", "parent"].includes(loggedUser.role)) {
+          navigate(
+            !loggedUser.branchId && (loggedUser.branches || []).length > 1
+              ? "/choose-branch"
+              : loggedUser.mustChangePassword
+                ? "/change-password"
+                : "/dashboard",
+          );
         }
       } catch (err) {
         const message = err.response?.data?.message || "Unable to sign in. Check your email and password.";
         setError(message);
-        notify.error(message, "Sign in failed");
       }
     },
   });
@@ -63,22 +73,29 @@ export default function Login() {
     const checked = event.target.checked;
     setRemember(checked);
     if (checked) {
-      localStorage.setItem("rememberEmail", formik.values.email);
+      localStorage.setItem(rememberKey, formik.values.email);
     } else {
-      localStorage.removeItem("rememberEmail");
+      localStorage.removeItem(rememberKey);
     }
   };
 
   const handleEmailChange = (event) => {
     formik.handleChange(event);
     if (error) setError("");
-    if (remember) localStorage.setItem("rememberEmail", event.target.value);
+    if (remember) localStorage.setItem(rememberKey, event.target.value);
   };
+
+  if (token && user?.userType === "platform") {
+    return <Navigate to={user.mustChangePassword ? "/platform/change-password" : "/platform/dashboard"} replace />;
+  }
+  if (platform && token && user?.userType === "tenant") {
+    return <Navigate to="/dashboard" replace />;
+  }
 
   return (
     <AuthLayout
-      title={showForgotPassword ? "" : "Welcome back"}
-      subtitle={showForgotPassword ? "" : "Sign in to continue to your school workspace."}
+      title={showForgotPassword ? "" : platform ? "Platform Admin" : "Welcome back"}
+      subtitle={showForgotPassword ? "" : platform ? "Sign in to manage the school platform." : "Sign in to continue to your school workspace."}
       footer={
         showForgotPassword ? (
           <button
@@ -88,11 +105,18 @@ export default function Login() {
           >
             <FaArrowLeft aria-hidden="true" /> Back to sign in
           </button>
+        ) : platform ? (
+          <p className={styles.formFooterText}>Platform administrator access only.</p>
         ) : (
-          <p className={styles.formFooterText}>
-            New to the school portal?{" "}
-            <Link className={styles.textLink} to="/register">Create an account</Link>
-          </p>
+          <>
+            <p className={styles.formFooterText}>
+              New to the school portal?{" "}
+              <Link className={styles.textLink} to="/register">Create an account</Link>
+            </p>
+            <p className={styles.formFooterText}>
+              <Link className={styles.textLink} to="/platform/login">Platform administrator sign in</Link>
+            </p>
+          </>
         )
       }
     >
@@ -116,7 +140,7 @@ export default function Login() {
                 name="email"
                 type="email"
                 autoComplete="email"
-                placeholder="you@school.edu"
+                placeholder={platform ? "admin@platform.com" : "you@school.edu"}
                 className={styles.input}
                 aria-invalid={Boolean(formik.touched.email && formik.errors.email)}
                 aria-describedby={formik.touched.email && formik.errors.email ? "login-email-error" : undefined}
@@ -173,13 +197,15 @@ export default function Login() {
               />
               Remember me
             </label>
-            <button
-              type="button"
-              className={styles.textButton}
-              onClick={() => setShowForgotPassword(true)}
-            >
-              Forgot password?
-            </button>
+            {!platform && (
+              <button
+                type="button"
+                className={styles.textButton}
+                onClick={() => setShowForgotPassword(true)}
+              >
+                Forgot password?
+              </button>
+            )}
           </div>
 
           <button type="submit" className={styles.primaryButton} disabled={formik.isSubmitting}>

@@ -1,10 +1,16 @@
 const User = require("../models/User");
+const mongoose = require("mongoose");
 const jwt = require("jsonwebtoken");
 const sanitize = require("../utils/sanitize");
 const crypto = require("crypto");
 const { sendEmail } = require("../utils/sendEmail");
 const { getSystemRoleId } = require("../utils/systemRole");
 const { LEGACY_ROLE_TO_SYSTEM_ROLE } = require("../constants/rolePermissions");
+const Organization = require("../models/Organization");
+const Branch = require("../models/Branch");
+const Role = require("../models/Role");
+const PlatformSystemSettings = require("../models/PlatformSystemSettings");
+const { getAccessibleBranches, getDefaultBranch } = require("../services/branchAccess");
 
 exports.register = async (req, res) => {
   try {
@@ -13,14 +19,32 @@ exports.register = async (req, res) => {
     const email = sanitize(req.body.email);
     const password = req.body.password; // ❗ don't sanitize password
     const role = req.body.role;
-    const roleId = await getSystemRoleId(role);
+    const organization = await Organization.findOne({ slug: "holychild" }).lean();
+    const branch = organization
+      ? await Branch.findOne({ organizationId: organization._id, isMain: true }).lean()
+      : null;
+    if (!organization || !branch) {
+      return res.status(503).json({
+        success: false,
+        message: "School registration is unavailable until tenant setup is complete.",
+      });
+    }
+    const systemRole = await Role.findOne({
+      name: LEGACY_ROLE_TO_SYSTEM_ROLE[role],
+      organizationId: organization._id,
+      schoolId: null,
+      isSystem: true,
+    }).select("_id");
 
     const user = await User.create({
       name,
       email,
       password,
       role,
-      roleId,
+      roleId: systemRole?._id || null,
+      organizationId: organization._id,
+      branchId: branch._id,
+      schoolId: branch._id,
     });
 
     res.status(201).json({
@@ -39,11 +63,18 @@ exports.login = async (req, res) => {
   try {
     const email = sanitize(req.body.email);
     const password = req.body.password;
-    //console.log(email, password);
+    const platformSettings = await PlatformSystemSettings.findOne({ key: "platform" }).lean();
+    if (platformSettings?.maintenanceMode) {
+      return res.status(503).json({
+        success: false,
+        code: "PLATFORM_MAINTENANCE",
+        message: "The school platform is undergoing maintenance. Please try again later.",
+      });
+    }
+
     const user = await User.findOne({ email })
       .select("+password")
       .populate("roleId", "name");
-    //console.log(user);
     if (!user || !(await user.comparePassword(password))) {
       return res.status(401).json({
         success: false,
@@ -57,8 +88,47 @@ exports.login = async (req, res) => {
       });
     }
 
+    let organizationId = user.organizationId;
+    if (!organizationId) {
+      const legacyBranch = user.branchId || user.schoolId
+        ? await Branch.findById(user.branchId || user.schoolId).select("organizationId").lean()
+        : null;
+      const defaultOrganization = legacyBranch
+        ? null
+        : await Organization.findOne({ slug: "holychild" }).select("_id").lean();
+      organizationId = legacyBranch?.organizationId || defaultOrganization?._id || null;
+      if (organizationId) {
+        user.organizationId = organizationId;
+        await user.save();
+      }
+    }
+    const roleName = user.roleId?.name || LEGACY_ROLE_TO_SYSTEM_ROLE[user.role];
+    const branches = organizationId
+      ? await getAccessibleBranches({ ...user.toObject(), organizationId }, roleName)
+      : [];
+    if (!branches.length) {
+      return res.status(403).json({
+        success: false,
+        message: "No active branch is assigned to this account. Contact your organization administrator.",
+      });
+    }
+    const activeBranch = getDefaultBranch(user, branches);
+    if (activeBranch && !user.defaultBranchId) {
+      user.defaultBranchId = activeBranch._id;
+      if (!user.branchIds?.length && roleName !== "Org Admin") {
+        user.branchIds = [activeBranch._id];
+      }
+      await user.save();
+    }
+
     const token = jwt.sign(
-      { id: user._id, role: user.role },
+      {
+        id: user._id,
+        role: user.role,
+        userType: "tenant",
+        organizationId,
+        branchId: activeBranch?._id || null,
+      },
       process.env.JWT_SECRET,
       { expiresIn: "1d" },
     );
@@ -72,13 +142,76 @@ exports.login = async (req, res) => {
         email: user.email,
         role: user.role,
         roleId: user.roleId?._id || null,
-        roleName: user.roleId?.name || LEGACY_ROLE_TO_SYSTEM_ROLE[user.role],
+        roleName,
+        userType: "tenant",
+        organizationId,
+        branchId: activeBranch?._id || null,
+        branchIds: branches.map((branch) => String(branch._id)),
+        branches,
         mustChangePassword: Boolean(user.mustChangePassword),
       },
     });
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
   }
+};
+
+exports.switchBranch = async (req, res) => {
+  const branchId = req.body?.branchId;
+  if (!branchId || !mongoose.Types.ObjectId.isValid(branchId)) {
+    return res.status(400).json({ success: false, message: "Select a valid branch." });
+  }
+  const allowedIds = new Set((req.user.branchIds || []).map(String));
+  if (!allowedIds.has(String(branchId))) {
+    return res.status(403).json({ success: false, message: "You do not have access to this branch." });
+  }
+  const branch = await Branch.findOne({
+    _id: branchId,
+    organizationId: req.user.organizationId,
+    status: "active",
+  }).select("_id organizationId name slug isMain").lean();
+  if (!branch) {
+    return res.status(403).json({ success: false, message: "This branch is inactive or outside your organization." });
+  }
+
+  const user = await User.findById(req.user.id).select("role branchIds defaultBranchId");
+  if (!user) return res.status(401).json({ success: false, message: "Account not found." });
+  user.defaultBranchId = branch._id;
+  user.branchId = branch._id;
+  user.schoolId = branch._id;
+  await user.save();
+
+  const token = jwt.sign(
+    {
+      id: user._id,
+      role: user.role,
+      userType: "tenant",
+      organizationId: req.user.organizationId,
+      branchId: branch._id,
+      ...(req.user.impersonatedBy ? { impersonatedBy: req.user.impersonatedBy } : {}),
+    },
+    process.env.JWT_SECRET,
+    { expiresIn: "1d" },
+  );
+  return res.json({
+    success: true,
+    token,
+    user: {
+      id: String(user._id),
+      name: req.user.name,
+      email: req.user.email,
+      role: user.role,
+      roleId: req.user.roleId,
+      roleName: req.user.roleName,
+      userType: "tenant",
+      organizationId: String(req.user.organizationId),
+      branchId: String(branch._id),
+      branchIds: req.user.branchIds,
+      branches: req.user.branches,
+      mustChangePassword: req.user.mustChangePassword,
+      impersonatedBy: req.user.impersonatedBy,
+    },
+  });
 };
 
 exports.forgotPassword = async (req, res) => {

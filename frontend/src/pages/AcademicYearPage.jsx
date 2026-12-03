@@ -28,7 +28,10 @@ export default function AcademicYearPage() {
   const canCreate = usePermission("academic_year", "create");
   const canEdit = usePermission("academic_year", "edit");
   const canPromote = usePermission("academic_year", "create");
-  const selectedYear = years.find((year) => year._id === selectedYearId) || years.find((year) => year.isCurrent);
+  const today = new Date();
+  const selectedYear = years.find((year) => year._id === selectedYearId) ||
+    years.find((year) => year.isCurrent) ||
+    years.find((year) => new Date(year.startDate) <= today && new Date(year.endDate) >= today);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -192,6 +195,15 @@ export default function AcademicYearPage() {
         <StatCard label="Upcoming years" value={upcomingCount} icon={<FiCalendar />} loading={loading} />
         <StatCard label="Closed years" value={closedCount} icon={<FiClock />} loading={loading} />
       </div>
+      {!loading && !selectedYear && (
+        <section className="flex flex-col gap-3 rounded-card border border-warning/40 bg-warning/10 p-4 sm:flex-row sm:items-center sm:justify-between" role="status">
+          <div>
+            <h2 className="font-semibold text-[var(--color-text)]">No current academic year is available</h2>
+            <p className="mt-1 text-sm text-muted">Create a year covering today, then mark it current. Academic years are shared across your organization’s branches.</p>
+          </div>
+          {canCreate && <PrimaryButton onClick={openCreate}>Create academic year</PrimaryButton>}
+        </section>
+      )}
 
       <PremiumDataTable
         permissionModule="academic_year"

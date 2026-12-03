@@ -150,6 +150,7 @@ export default function SchoolSettingsPage() {
       setHasLogo(Boolean(response.data.data.logoUrl));
       setWhatsappConfigured(Boolean(response.data.data.whatsappConfigured));
       setLogoFile(null);
+      window.dispatchEvent(new Event("school-branding-updated"));
     } catch (error) {
       notify.error(error.response?.data?.message || "Unable to save school settings");
     } finally {

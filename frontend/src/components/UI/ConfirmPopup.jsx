@@ -9,6 +9,7 @@ export default function ConfirmPopup({
   message = "Are you sure you want to continue?",
   header = "Please confirm",
   accept,
+  acceptDisabled = false,
   reject,
   acceptLabel = "Confirm",
   rejectLabel = "Cancel",
@@ -32,7 +33,9 @@ export default function ConfirmPopup({
       )}
       icon="pi pi-exclamation-triangle"
       closable={false}
-      accept={accept}
+      accept={() => {
+        if (!acceptDisabled) accept?.();
+      }}
       reject={reject ?? onHide}
       acceptLabel={acceptLabel}
       rejectLabel={rejectLabel}
@@ -40,6 +43,13 @@ export default function ConfirmPopup({
       rejectClassName="p-button-sm p-button-outlined"
       className="premium-confirm-dialog"
       {...props}
+      pt={{
+        ...props.pt,
+        acceptButton: {
+          ...props.pt?.acceptButton,
+          disabled: acceptDisabled,
+        },
+      }}
     />
   );
 }

@@ -234,7 +234,7 @@ exports.createStudent = async (req, res) => {
       role: "student",
       roleId,
       classId: data.classId,
-      schoolId: req.academicYear.schoolId || req.user.schoolId || null,
+      schoolId: req.user.branchId || req.user.schoolId || null,
       mustChangePassword: true,
     });
 
@@ -249,7 +249,7 @@ exports.createStudent = async (req, res) => {
     await saveStudentEnrollment(
       student,
       req.academicYear,
-      req.academicYear.schoolId || req.user.schoolId,
+      req.user.branchId || req.user.schoolId,
     );
 
     let emailSent = true;
@@ -475,7 +475,7 @@ exports.importStudents = async (req, res) => {
         await saveStudentEnrollment(
           student,
           req.academicYear,
-          req.academicYear.schoolId || req.user.schoolId,
+          req.user.branchId || req.user.schoolId,
         );
         await user.save();
         result.updated += 1;
@@ -489,7 +489,7 @@ exports.importStudents = async (req, res) => {
           role: "student",
           roleId: studentRoleId,
           classId: data.classId,
-          schoolId: req.academicYear.schoolId || req.user.schoolId || null,
+          schoolId: req.user.branchId || req.user.schoolId || null,
           mustChangePassword: true,
         });
         try {
@@ -500,7 +500,7 @@ exports.importStudents = async (req, res) => {
           await saveStudentEnrollment(
             createdStudent,
             req.academicYear,
-            req.academicYear.schoolId || req.user.schoolId,
+            req.user.branchId || req.user.schoolId,
           );
         } catch (error) {
           await User.findByIdAndDelete(user._id);
@@ -555,7 +555,7 @@ exports.importStudents = async (req, res) => {
 };
 
 exports.createPortalAccounts = async (req, res) => {
-  const schoolId = req.academicYear.schoolId || req.user.schoolId || null;
+  const schoolId = req.user.branchId || req.user.schoolId || null;
   const enrollmentScope = {
     classId: req.body.classId,
     academicYearId: req.academicYear._id,
@@ -766,7 +766,7 @@ exports.createPortalAccounts = async (req, res) => {
 };
 
 exports.resetPortalPassword = async (req, res) => {
-  const schoolId = req.academicYear.schoolId || req.user.schoolId || null;
+  const schoolId = req.user.branchId || req.user.schoolId || null;
   const enrollment = await StudentEnrollment.exists({
     studentId: req.params.id,
     academicYearId: req.academicYear._id,
@@ -938,12 +938,12 @@ exports.updateStudent = async (req, res) => {
     await saveStudentEnrollment(
       student,
       req.academicYear,
-      req.academicYear.schoolId || req.user.schoolId,
+      req.user.branchId || req.user.schoolId,
     );
     if (previousParentEmail && previousParentEmail !== student.parentEmail) {
       await ParentStudentLink.deleteMany({
         studentId: student._id,
-        schoolId: req.academicYear.schoolId || req.user.schoolId || null,
+        schoolId: req.user.branchId || req.user.schoolId || null,
       });
     }
     if (uploadedPhoto) removeStoredFile(previousPhoto);
