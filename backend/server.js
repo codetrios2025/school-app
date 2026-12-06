@@ -8,6 +8,7 @@ const cors = require("cors");
 const http = require("http"); // ✅ NEW
 const { Server } = require("socket.io"); // ✅ NEW
 const jwt = require("jsonwebtoken");
+const mongoose = require("mongoose");
 const TokenBlacklist = require("./models/TokenBlacklist");
 
 const connectDB = require("./config/db");
@@ -43,8 +44,6 @@ app.use("/api", (req, res, next) => {
 });
 
 // DB Connection
-connectDB();
-
 // ==============================
 // ✅ SOCKET.IO SETUP
 // ==============================
@@ -131,6 +130,38 @@ app.use((error, req, res, next) => {
 // ==============================
 const PORT = process.env.PORT || 5000;
 
-server.listen(PORT, () => {
-  console.log(`🚀 Server running on port ${PORT}`);
+const startServer = async () => {
+  await connectDB();
+  const { seedPlatform } = require("./seeds/platformSeed");
+  const { ensurePlatformAdmin } = require("./seeds/platformAdminBootstrap");
+  const seedSummary = await seedPlatform();
+  console.log("Platform seed summary:", JSON.stringify(seedSummary));
+  const admin = await ensurePlatformAdmin();
+  console.log(`Super Admin bootstrap: ${admin.created ? "created" : "skipped"}.`);
+  server.listen(PORT, () => {
+    console.log(`🚀 Server running on port ${PORT}`);
+  });
+};
+
+startServer().catch(async (error) => {
+  console.error("Server startup failed:", error.message);
+  if (mongoose.connection.readyState) await mongoose.disconnect();
+  process.exitCode = 1;
 });
+
+let shuttingDown = false;
+const shutdown = () => {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  io.close(() => {
+    mongoose.disconnect()
+      .then(() => process.exit(0))
+      .catch((error) => {
+        console.error("Server shutdown failed:", error.message);
+        process.exit(1);
+      });
+  });
+};
+
+process.once("SIGINT", shutdown);
+process.once("SIGTERM", shutdown);

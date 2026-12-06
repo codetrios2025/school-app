@@ -49,6 +49,18 @@ test("exam and result modules expose role-appropriate permissions", () => {
   assert.equal(check(authorize("exams", "view"), accountant).statusCode, 403);
 });
 
+test("result permissions are included with the exams plan module", () => {
+  const { user: admin } = roleNamed("Org Admin");
+  admin.moduleAvailability = { exams: true };
+  assert.equal(check(authorize("results", "edit"), admin).next, true);
+
+  admin.moduleAvailability.exams = false;
+  assert.equal(
+    check(authorize("results", "edit"), admin).body.code,
+    "MODULE_NOT_INCLUDED",
+  );
+});
+
 test("grade thresholds handle fractional percentages and rank ties consistently", () => {
   const scheme = {
     ranges: [

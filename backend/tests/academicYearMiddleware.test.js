@@ -12,7 +12,7 @@ test("academic year lookup is scoped to the user's organization", () => {
   assert.deepEqual(yearScope({ roleName: "Admin", organizationId: "org-1" }), {
     organizationId: "org-1",
   });
-  assert.deepEqual(yearScope({ roleName: "Admin" }), { organizationId: undefined });
+  assert.deepEqual(yearScope({ roleName: "Admin" }), { organizationId: null });
   assert.deepEqual(yearScope({ roleName: "Super Admin", organizationId: "org-1" }), {});
 });
 
@@ -65,7 +65,7 @@ test("missing current and date-matching years return the Academic Years action",
   });
   assert.equal(result.statusCode, 409);
   assert.equal(result.body.code, "ACADEMIC_YEAR_REQUIRED");
-  assert.deepEqual(result.body.action, { label: "Open Academic Years", path: "/academic-years" });
+  assert.deepEqual(result.body.action, { label: "Go to Academic Year", path: "/academic-years" });
 });
 
 test("closed years reject writes while open years continue", () => {

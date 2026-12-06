@@ -25,6 +25,26 @@ test("tenant filters preserve query predicates and bind both tenant identifiers"
   });
 });
 
+test("user tenant filters include accounts explicitly assigned to the active branch", () => {
+  const filter = withTenantContext(
+    { organizationId, branchId },
+    () => tenantFilter(
+      { role: "teacher" },
+      undefined,
+      { branchScoped: true, branchMembershipField: "branchIds" },
+    ),
+  );
+  assert.deepEqual(filter, {
+    $and: [
+      { role: "teacher" },
+      {
+        organizationId,
+        $or: [{ branchId }, { branchIds: branchId }],
+      },
+    ],
+  });
+});
+
 test("organization-level role queries allow only the current organization and global roles", () => {
   const filter = withTenantContext(
     { organizationId, branchId },
@@ -59,6 +79,35 @@ test("tenant document writes assign scope and reject cross-tenant identifiers", 
   assert.throws(
     () => withTenantContext(context, () =>
       assignTenantFields({ schoolId: otherId }, context),
+    ),
+    TenantScopeError,
+  );
+});
+
+test("assigned users retain their home branch when saved from another allowed branch", () => {
+  const context = { organizationId, branchId };
+  const user = {
+    organizationId,
+    branchId: otherId,
+    schoolId: otherId,
+    branchIds: [otherId, branchId],
+  };
+  const saved = withTenantContext(context, () =>
+    assignTenantFields(user, context, {
+      branchScoped: true,
+      branchMembershipField: "branchIds",
+    }),
+  );
+  assert.equal(String(saved.branchId), otherId);
+  assert.equal(String(saved.schoolId), otherId);
+  assert.equal(String(saved.organizationId), organizationId);
+  assert.throws(
+    () => withTenantContext(context, () =>
+      assignTenantFields(
+        { organizationId, branchId: otherId, schoolId: otherId, branchIds: [otherId] },
+        context,
+        { branchScoped: true, branchMembershipField: "branchIds" },
+      ),
     ),
     TenantScopeError,
   );

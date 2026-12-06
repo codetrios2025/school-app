@@ -12,20 +12,20 @@ import SecondaryButton from "../components/UI/SecondaryButton";
 import Select from "../components/UI/Select";
 import { DateCell, StatusBadge } from "../components/UI/tableTemplates";
 import { notify } from "../utils/toast.jsx";
-import { FiBookOpen, FiUsers } from "react-icons/fi";
+import { FiBookOpen, FiGitBranch, FiUsers } from "react-icons/fi";
 
 export default function BranchDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const location = useLocation();
   const requestedTab = new URLSearchParams(location.search).get("tab");
+  const [refresh, setRefresh] = useState(0);
   const [branch, setBranch] = useState(null);
   const [users, setUsers] = useState([]);
   const [availableUsers, setAvailableUsers] = useState([]);
   const [loadedRefresh, setLoadedRefresh] = useState(null);
   const loading = loadedRefresh !== refresh;
   const [error, setError] = useState("");
-  const [refresh, setRefresh] = useState(0);
   const [tab, setTab] = useState(requestedTab === "users" ? "users" : "overview");
   const [assignOpen, setAssignOpen] = useState(false);
   const [userId, setUserId] = useState("");
@@ -44,7 +44,7 @@ export default function BranchDetailPage() {
         setError("");
       })
       .catch((requestError) => {
-        if (active) setError(requestError.response?.data?.message || "Unable to load branch users");
+        if (active) setError(requestError.response?.data?.message || "Unable to load branch details");
       })
       .finally(() => {
         if (active) setLoadedRefresh(refresh);
@@ -137,9 +137,10 @@ export default function BranchDetailPage() {
         </section>
       )}
 
-      <div className="grid gap-4 sm:grid-cols-2">
-        <StatCard label="Branch status" value={branch?.status || "—"} icon={<FiBookOpen />} loading={loading} />
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        <StatCard label="Branch status" value={branch?.status || "—"} icon={<FiGitBranch />} loading={loading} />
         <StatCard label="Branch users" value={users.length} icon={<FiUsers />} loading={loading} />
+        <StatCard label="Students" value={branch?.studentCount ?? "—"} icon={<FiBookOpen />} loading={loading} />
       </div>
 
       <Tabs
@@ -163,6 +164,9 @@ export default function BranchDetailPage() {
             <dl className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
               <div><dt className="text-xs font-medium uppercase text-muted">Branch name</dt><dd className="mt-1 text-sm text-[var(--color-text)]">{branch?.name || "—"}</dd></div>
               <div><dt className="text-xs font-medium uppercase text-muted">Slug</dt><dd className="mt-1 text-sm text-[var(--color-text)]">{branch?.slug || "—"}</dd></div>
+              <div><dt className="text-xs font-medium uppercase text-muted">Branch Admin</dt><dd className="mt-1 text-sm text-[var(--color-text)]">{branch?.admin ? `${branch.admin.name} · ${branch.admin.email}` : "Not assigned"}</dd></div>
+              <div><dt className="text-xs font-medium uppercase text-muted">Students</dt><dd className="mt-1 text-sm text-[var(--color-text)]">{Number(branch?.studentCount || 0).toLocaleString()}</dd></div>
+              <div><dt className="text-xs font-medium uppercase text-muted">Status</dt><dd className="mt-1"><StatusBadge status={branch?.status || "unknown"} /></dd></div>
               <div><dt className="text-xs font-medium uppercase text-muted">Address</dt><dd className="mt-1 text-sm text-[var(--color-text)]">{branch?.address || "—"}</dd></div>
               <div><dt className="text-xs font-medium uppercase text-muted">Created</dt><dd className="mt-1 text-sm text-[var(--color-text)]"><DateCell value={branch?.createdAt} /></dd></div>
             </dl>

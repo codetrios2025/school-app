@@ -1,5 +1,6 @@
 const Role = require("../models/Role");
 const { SYSTEM_ROLE_DEFINITIONS } = require("../constants/rolePermissions");
+const { roleKeyForName } = require("../utils/roleKey");
 
 const seedSystemRoles = async (organizationId = null) => {
   const roles = [];
@@ -18,6 +19,7 @@ const seedSystemRoles = async (organizationId = null) => {
           schoolId: null,
           organizationId,
         },
+        $set: { roleKey: roleKeyForName(definition.name) },
       },
       { upsert: true, returnDocument: "after", runValidators: true },
     );

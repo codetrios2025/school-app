@@ -5,6 +5,10 @@ const AcademicYear = require("../models/AcademicYear");
 const Branch = require("../models/Branch");
 const Organization = require("../models/Organization");
 const User = require("../models/User");
+const {
+  dropGlobalAcademicYearIndexes,
+  ensureOrganizationAcademicYearIndexes,
+} = require("./academicYearIndexes");
 
 const isObjectId = (value) => value && mongoose.Types.ObjectId.isValid(value);
 const groupKey = (organizationId, name) => `${organizationId}:${String(name).trim().toLowerCase()}`;
@@ -123,31 +127,8 @@ const run = async () => {
       }
     }
 
-    const legacyIndexes = new Set([
-      "unique_academic_year_per_school",
-      "one_current_academic_year_per_school",
-    ]);
-    for (const index of await AcademicYear.collection.indexes()) {
-      if (legacyIndexes.has(index.name)) {
-        await AcademicYear.collection.dropIndex(index.name);
-      }
-    }
-    await AcademicYear.collection.createIndex(
-      { organizationId: 1, name: 1 },
-      {
-        unique: true,
-        partialFilterExpression: { isCanonical: true, organizationId: { $type: "objectId" } },
-        name: "unique_canonical_academic_year_per_organization",
-      },
-    );
-    await AcademicYear.collection.createIndex(
-      { organizationId: 1, isCurrent: 1 },
-      {
-        unique: true,
-        partialFilterExpression: { isCurrent: true, isCanonical: true, organizationId: { $type: "objectId" } },
-        name: "one_current_academic_year_per_organization",
-      },
-    );
+    await dropGlobalAcademicYearIndexes(AcademicYear.collection);
+    await ensureOrganizationAcademicYearIndexes(AcademicYear.collection);
 
     const users = await User.find({
       $and: [

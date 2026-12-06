@@ -78,6 +78,7 @@ export default function PortalAccountsResultDialog({ visible, onHide, result }) 
       visible={visible}
       onHide={onHide}
       modal
+      closable={false}
       draggable={false}
       resizable={false}
       className="premium-dialog premium-dialog--lg"

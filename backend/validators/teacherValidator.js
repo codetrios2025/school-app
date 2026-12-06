@@ -10,7 +10,9 @@ const textField = (field, label, max = 100) =>
     .withMessage(`${label} cannot exceed ${max} characters`);
 
 exports.teacherValidator = [
-  textField("name", "Teacher name", 50),
+  textField("name", "Teacher name", 60),
+  body("name").matches(/^[\p{L} .'-]{2,60}$/u)
+    .withMessage("Teacher name must contain only letters, spaces, periods, apostrophes, or hyphens and be 2–60 characters"),
   body("email")
     .trim()
     .isEmail()
@@ -22,8 +24,8 @@ exports.teacherValidator = [
     .notEmpty()
     .withMessage("Phone number is required")
     .bail()
-    .isLength({ max: 30 })
-    .withMessage("Phone number cannot exceed 30 characters"),
+    .matches(/^(?:\+91)?\d{10}$/)
+    .withMessage("Phone number must be 10 digits, with an optional +91 prefix"),
   body("teacherProfile.gender")
     .isIn(["male", "female", "other"])
     .withMessage("Select a valid gender"),
@@ -46,13 +48,24 @@ exports.teacherValidator = [
     .withMessage("Select a valid employment type"),
   textField("teacherProfile.address", "Address", 500),
   textField("teacherProfile.emergencyContactName", "Emergency contact name"),
+  body("teacherProfile.emergencyContactName")
+    .matches(/^[\p{L} .'-]{2,60}$/u)
+    .withMessage("Emergency contact name must contain only letters, spaces, periods, apostrophes, or hyphens and be 2–60 characters"),
   body("teacherProfile.emergencyContactPhone")
     .trim()
     .notEmpty()
     .withMessage("Emergency contact phone is required")
     .bail()
-    .isLength({ max: 30 })
-    .withMessage("Emergency contact phone cannot exceed 30 characters"),
+    .matches(/^(?:\+91)?\d{10}$/)
+    .withMessage("Emergency contact phone must be 10 digits, with an optional +91 prefix"),
+  body("teacherProfile.subjectIds")
+    .optional()
+    .isArray({ max: 100 })
+    .withMessage("Select no more than 100 subjects"),
+  body("teacherProfile.subjectIds.*")
+    .optional()
+    .isMongoId()
+    .withMessage("Choose valid subjects"),
 ];
 
 exports.teacherStatusValidator = [
@@ -76,6 +89,10 @@ exports.teacherListValidator = [
     .optional()
     .isIn(["active", "inactive"])
     .withMessage("Invalid account status"),
+  query("subjectId")
+    .optional()
+    .isMongoId()
+    .withMessage("Invalid subject"),
   query("gender")
     .optional()
     .isIn(["male", "female", "other"])

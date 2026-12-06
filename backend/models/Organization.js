@@ -12,7 +12,7 @@ const moduleOverrideSchema = new mongoose.Schema(
 
 const organizationSchema = new mongoose.Schema(
   {
-    name: { type: String, required: true, trim: true, maxlength: 120 },
+    name: { type: String, required: true, trim: true, maxlength: 100 },
     slug: { type: String, required: true, trim: true, lowercase: true, maxlength: 80 },
     type: { type: String, enum: ["group", "independent"], default: "independent" },
     contactName: { type: String, trim: true, maxlength: 100 },

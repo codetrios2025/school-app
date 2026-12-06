@@ -180,7 +180,9 @@ export default function TeacherList() {
           : API.post("/teachers", teacherData),
         {
           loading: "Saving teacher...",
-          success: (result) => !editTeacher && result.data.credentialsSent === false
+          success: (result) => !editTeacher && result.data.loginEnabled === false
+            ? "Teacher profile added without a login account"
+            : !editTeacher && result.data.credentialsSent === false
             ? { type: "error", message: result.data.message }
             : editTeacher ? "Teacher profile updated" : "Teacher added and credentials emailed",
           error: (requestError) => requestError.response?.data?.message || "Unable to save teacher",

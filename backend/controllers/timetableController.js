@@ -3,11 +3,15 @@ const PeriodTemplate = require("../models/PeriodTemplate");
 const SchoolSettings = require("../models/SchoolSettings");
 const Subject = require("../models/Subject");
 const Substitution = require("../models/Substitution");
-const TeacherAssignment = require("../models/TeacherAssignment");
+const ClassSubject = require("../models/ClassSubject");
 const TimetableEntry = require("../models/TimetableEntry");
 const User = require("../models/User");
 const { DAY_LABELS, dayFromDate, validatePeriods } = require("../services/timetableRules");
 
+const timetableClassScope = (req) => ({
+  organizationId: req.user.organizationId,
+  branchId: req.user.branchId || null,
+});
 const scopeFor = (req) => ({
   schoolId: req.user.branchId || req.user.schoolId || null,
   academicYearId: req.academicYear._id,
@@ -26,15 +30,14 @@ const sendError = (res, error, fallback) => {
   });
 };
 const isAdministrator = (req) =>
-  ["Super Admin", "Admin", "Principal"].includes(req.user.roleName);
+  ["Super Admin", "Admin", "Org Admin", "Branch Admin", "Principal"].includes(req.user.roleName);
 const assertAdministrator = (req) => {
   if (!isAdministrator(req)) {
     throw Object.assign(new Error("Only an Admin or Principal can edit the timetable"), { status: 403 });
   }
 };
-const activeTeacherFilter = (schoolId) => ({
+const activeTeacherFilter = () => ({
   role: "teacher",
-  schoolId: schoolId || null,
   $or: [{ status: "active" }, { status: { $exists: false } }],
 });
 const dateOnly = (value) => String(value).slice(0, 10);
@@ -75,9 +78,10 @@ const findClass = async (req, classId) => {
 
 const assertClassViewAccess = async (req, schoolClass) => {
   if (req.user.role !== "teacher") return;
-  const assigned = await TeacherAssignment.exists({
+  const assigned = await ClassSubject.exists({
     teacherId: req.user.id,
     classId: schoolClass._id,
+    sectionId: schoolClass.section,
     academicYearId: req.academicYear._id,
   });
   if (!assigned && String(schoolClass.classTeacherId?._id) !== String(req.user.id)) {
@@ -86,21 +90,24 @@ const assertClassViewAccess = async (req, schoolClass) => {
 };
 
 const teacherForEntry = async (req, teacherId) => {
-  const teacher = await User.findOne({ _id: teacherId, ...activeTeacherFilter(scopeFor(req).schoolId) })
+  const teacher = await User.findOne({ _id: teacherId, ...activeTeacherFilter() })
     .select("name role status");
   if (!teacher) throw Object.assign(new Error("Select an active teacher"), { status: 400 });
   return teacher;
 };
 
-const assertTeacherAssignment = async (req, { teacherId, classId, subjectId }) => {
-  const assigned = await TeacherAssignment.exists({
+const assertClassSubjectTeacher = async (req, { teacherId, classId, sectionId, subjectId }) => {
+  const assigned = await ClassSubject.exists({
+    organizationId: req.user.organizationId,
+    branchId: req.user.branchId || null,
     teacherId,
     classId,
+    sectionId,
     subjectId,
     academicYearId: req.academicYear._id,
   });
   if (!assigned) {
-    throw Object.assign(new Error("The teacher must be assigned to this subject and class for the selected academic year"), { status: 400 });
+    throw Object.assign(new Error("Assign this subject and teacher to the class before scheduling it"), { status: 400 });
   }
 };
 
@@ -119,9 +126,10 @@ const validateEntry = async (req, values, excludeId = null) => {
   if (!period || period.type !== "class") {
     throw Object.assign(new Error("Choose a class period from the selected template"), { status: 400 });
   }
-  await assertTeacherAssignment(req, {
+  await assertClassSubjectTeacher(req, {
     teacherId: teacher._id,
     classId: schoolClass._id,
+    sectionId: schoolClass.section,
     subjectId: subject._id,
   });
 
@@ -154,6 +162,32 @@ exports.listTemplates = async (req, res) => {
     return res.json({ success: true, data });
   } catch (error) {
     return sendError(res, error, "Unable to load period templates");
+  }
+};
+
+exports.listTimetableClasses = async (req, res) => {
+  try {
+    const classScope = timetableClassScope(req);
+    const [classes, mappedClassIds] = await Promise.all([
+      Class.find(classScope)
+        .populate("classTeacherId", "name")
+        .sort({ className: 1, section: 1 })
+        .lean(),
+      ClassSubject.distinct("classId", {
+        ...classScope,
+        academicYearId: req.academicYear._id,
+      }),
+    ]);
+    const mappedClasses = new Set(mappedClassIds.map(String));
+    return res.json({
+      success: true,
+      data: classes.map((schoolClass) => ({
+        ...schoolClass,
+        hasSubjects: mappedClasses.has(String(schoolClass._id)),
+      })),
+    });
+  } catch (error) {
+    return sendError(res, error, "Unable to load timetable classes");
   }
 };
 
@@ -275,7 +309,7 @@ exports.getTeacherTimetable = async (req, res) => {
     } else if (req.query.teacherId && String(req.query.teacherId) !== String(req.user.id)) {
       return res.status(403).json({ success: false, message: "Teachers can only view their own timetable" });
     }
-    const teacher = await User.findOne({ _id: teacherId, role: "teacher", schoolId: scopeFor(req).schoolId })
+    const teacher = await User.findOne({ _id: teacherId, ...activeTeacherFilter() })
       .select("name email status");
     if (!teacher) return res.status(404).json({ success: false, message: "Teacher not found" });
     const [entries, branding] = await Promise.all([
@@ -423,10 +457,28 @@ exports.copyClassTimetable = async (req, res) => {
     }
     const sourceTemplate = await findTemplate(req, req.body.templateId);
     const targetTemplate = sourceTemplate;
-    if (await TimetableEntry.exists({ ...scope, classId: targetClass._id })) {
-      return res.status(409).json({ success: false, message: "The target class already has timetable entries" });
+    const destinationFilter = {
+      ...timetableClassScope(req),
+      ...scope,
+      classId: targetClass._id,
+      section: targetClass.section,
+    };
+    const destinationEntries = await TimetableEntry.find(destinationFilter).lean();
+    if (destinationEntries.length && req.body.replaceExisting !== true) {
+      return res.status(409).json({
+        success: false,
+        code: "TIMETABLE_TARGET_NOT_EMPTY",
+        existingCount: destinationEntries.length,
+        message: `The target class already has ${destinationEntries.length} timetable entries.`,
+      });
     }
-    const sourceEntries = await TimetableEntry.find({ ...scope, classId: sourceClass._id, templateId: sourceTemplate._id }).lean();
+    const sourceEntries = await TimetableEntry.find({
+      ...timetableClassScope(req),
+      ...scope,
+      classId: sourceClass._id,
+      section: sourceClass.section,
+      templateId: sourceTemplate._id,
+    }).lean();
     if (!sourceEntries.length) {
       return res.status(404).json({ success: false, message: "The source class has no timetable entries to copy" });
     }
@@ -436,16 +488,19 @@ exports.copyClassTimetable = async (req, res) => {
       if (!period || period.type !== "class" || !targetTemplate.workingDays.includes(source.day)) {
         return res.status(409).json({ success: false, message: "The target template does not contain every source class period" });
       }
-      await assertTeacherAssignment(req, {
+      await assertClassSubjectTeacher(req, {
         teacherId: source.teacherId,
         classId: targetClass._id,
+        sectionId: targetClass.section,
         subjectId: source.subjectId,
       });
       if (await TimetableEntry.exists({
+        ...timetableClassScope(req),
         ...scope,
         day: source.day,
         periodOrder: source.periodOrder,
         teacherId: source.teacherId,
+        ...(req.body.replaceExisting === true ? { classId: { $ne: targetClass._id } } : {}),
       })) {
         return res.status(409).json({
           success: false,
@@ -464,7 +519,27 @@ exports.copyClassTimetable = async (req, res) => {
         room: source.room,
       });
     }
-    const data = await TimetableEntry.insertMany(copied, { ordered: true });
+    if (req.body.replaceExisting === true && destinationEntries.length) {
+      await TimetableEntry.deleteMany(destinationFilter);
+    }
+    let data;
+    try {
+      data = await TimetableEntry.insertMany(copied, { ordered: true });
+    } catch (insertError) {
+      if (req.body.replaceExisting === true && destinationEntries.length) {
+        try {
+          await TimetableEntry.deleteMany(destinationFilter);
+          await TimetableEntry.insertMany(destinationEntries, { ordered: true });
+        } catch (restoreError) {
+          console.error("Unable to restore the previous timetable after a failed copy:", restoreError);
+          return res.status(500).json({
+            success: false,
+            message: "Copy failed and the previous timetable could not be restored. Contact support.",
+          });
+        }
+      }
+      throw insertError;
+    }
     return res.status(201).json({ success: true, data, message: `${data.length} timetable periods copied` });
   } catch (error) {
     return sendError(res, error, "Unable to copy class timetable");
@@ -501,7 +576,7 @@ exports.getFreeTeachers = async (req, res) => {
       ...scheduledTeacherIds.map(String),
       ...substitutedTeacherIds.map(String),
     ]);
-    const teachers = await User.find(activeTeacherFilter(scope.schoolId))
+    const teachers = await User.find(activeTeacherFilter())
       .select("name email")
       .sort({ name: 1 })
       .lean();

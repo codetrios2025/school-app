@@ -1,4 +1,18 @@
+const CORE_MODULES = [
+  "dashboard",
+  "my_subscription",
+  "support_tickets",
+  "school_settings",
+  "academic_year",
+  "roles",
+  "branches",
+  "profile",
+  "notifications_inbox",
+];
+
 const MODULES = [
+  ...CORE_MODULES.filter((module) =>
+    !["dashboard", "academic_year", "roles"].includes(module)),
   "dashboard",
   "portal",
   "classes",
@@ -36,7 +50,10 @@ const permissionsFor = (grants) =>
 
 const allModules = [...MODULES];
 const allSchoolModules = MODULES.filter((module) =>
-  !["roles", "organization", "branch", "subscription", "support"].includes(module),
+  ![
+    "roles", "organization", "branch", "subscription", "support",
+    "my_subscription", "support_tickets", "branches",
+  ].includes(module),
 );
 const leadershipModules = [
   "dashboard",
@@ -52,7 +69,11 @@ const leadershipModules = [
   "exams",
   "results",
   "notifications",
+  "notifications_inbox",
   "settings",
+  "school_settings",
+  "profile",
+  "academic_year",
 ];
 
 const SYSTEM_ROLE_DEFINITIONS = [
@@ -101,7 +122,9 @@ const SYSTEM_ROLE_DEFINITIONS = [
       exams: ["view", "edit"],
       results: ["view", "export"],
       notifications: ["view", "create", "edit"],
+      notifications_inbox: ["view", "edit"],
       academic_year: ["view"],
+      profile: ["view"],
     }),
   },
   {
@@ -118,6 +141,8 @@ const SYSTEM_ROLE_DEFINITIONS = [
     permissions: permissionsFor({
       dashboard: ["view"],
       portal: ["view"],
+      profile: ["view"],
+      notifications_inbox: ["view"],
     }),
   },
   {
@@ -126,6 +151,8 @@ const SYSTEM_ROLE_DEFINITIONS = [
     permissions: permissionsFor({
       dashboard: ["view"],
       portal: ["view"],
+      profile: ["view"],
+      notifications_inbox: ["view"],
     }),
   },
 ];
@@ -156,6 +183,7 @@ const FULL_ACCESS_PERMISSIONS = fullAccess(MODULES);
 
 module.exports = {
   ACTIONS,
+  CORE_MODULES,
   FULL_ACCESS_PERMISSIONS,
   LEGACY_ROLE_TO_SYSTEM_ROLE,
   MODULES,

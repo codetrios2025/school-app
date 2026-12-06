@@ -10,7 +10,7 @@ const schoolSettingsSchema = new mongoose.Schema(
       type: String,
       trim: true,
       required: true,
-      maxlength: 120,
+      maxlength: 100,
       default: "School",
     },
     email: { type: String, trim: true, lowercase: true, maxlength: 254 },

@@ -5,6 +5,7 @@ import API from "../services/api";
 import AuthLayout from "../components/AuthLayout";
 import { notify } from "../utils/toast.jsx";
 import styles from "../components/AuthLayout.module.css";
+import { EmailInput } from "../components/UI/ValidatedInputs";
 
 export default function ForgotPassword() {
   const [email, setEmail] = useState("");
@@ -50,11 +51,13 @@ export default function ForgotPassword() {
           <label className={styles.label} htmlFor="forgot-email">Email address <span className={styles.requiredMarker}>*</span></label>
           <div className={styles.inputWrap}>
             <span className={styles.inputIcon} aria-hidden="true"><FaEnvelope /></span>
-            <input
+            <EmailInput
               id="forgot-email"
-              type="email"
+              label={null}
+              aria-label="Email address"
               autoComplete="email"
               required
+              error={error && !/sent|success/i.test(error) ? error : undefined}
               value={email}
               onChange={(event) => {
                 setEmail(event.target.value);

@@ -1,6 +1,6 @@
 import { useState } from "react";
 import FormDialog from "./UI/FormDialog";
-import Input from "./UI/Input";
+import { EntityNameInput } from "./UI/ValidatedInputs";
 
 export default function SubjectModal({
   visible,
@@ -35,7 +35,7 @@ export default function SubjectModal({
       submitLabel={editData ? "Save changes" : "Add subject"}
     >
       <div className="md:col-span-2">
-        <Input
+        <EntityNameInput
           label="Subject name"
           name="subjectName"
           value={name}
@@ -43,7 +43,6 @@ export default function SubjectModal({
             setName(event.target.value);
             if (nameError) setNameError("");
           }}
-          maxLength={100}
           required
           autoFocus
           error={nameError}

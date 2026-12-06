@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import { FaFileImport, FaKey, FaUsers } from "react-icons/fa";
 import API from "../../services/api";
@@ -42,11 +43,15 @@ const studentImportSample = [
 
 export default function StudentList() {
   const navigate = useNavigate();
+  const user = useSelector((state) => state.auth.user);
+  const isTeacher = user?.role === "teacher";
   const canCreatePortalAccounts = usePermission("students", "create");
   const [students, setStudents] = useState([]);
   const [classes, setClasses] = useState([]);
   const [search, setSearch] = useState("");
   const [classId, setClassId] = useState("");
+  const [teacherDefaultClassId, setTeacherDefaultClassId] = useState("");
+  const teacherFilterInitialized = useRef(false);
   const [gender, setGender] = useState("");
   const [status, setStatus] = useState("");
   const [page, setPage] = useState(1);
@@ -67,6 +72,7 @@ export default function StudentList() {
   const [portalResult, setPortalResult] = useState(null);
 
   useEffect(() => {
+    if (isTeacher) return undefined;
     let active = true;
     API.get("/classes", { params: { limit: 100 } })
       .then((response) => {
@@ -78,7 +84,7 @@ export default function StudentList() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [isTeacher]);
 
   useEffect(() => {
     let active = true;
@@ -120,6 +126,15 @@ export default function StudentList() {
       .then((response) => {
         if (!active) return;
         setStudents(response.data.data || []);
+        if (isTeacher && response.data.teacherScope) {
+          const teacherScope = response.data.teacherScope;
+          setClasses(teacherScope.classes || []);
+          setTeacherDefaultClassId(teacherScope.defaultClassId || "");
+          if (!teacherFilterInitialized.current) {
+            teacherFilterInitialized.current = true;
+            if (teacherScope.defaultClassId) setClassId(String(teacherScope.defaultClassId));
+          }
+        }
         setTotal(response.data.total || 0);
         setPageError("");
       })
@@ -136,7 +151,7 @@ export default function StudentList() {
     return () => {
       active = false;
     };
-  }, [page, search, classId, gender, status, sortField, sortOrder, refresh]);
+  }, [page, search, classId, gender, status, sortField, sortOrder, refresh, isTeacher]);
 
   useEffect(() => {
     let active = true;
@@ -397,6 +412,9 @@ export default function StudentList() {
       <SecondaryButton className="premium-toolbar-control" onClick={resetFilters}>Reset</SecondaryButton>
     </>
   );
+  const teacherDefaultClass = classes.find(
+    (schoolClass) => String(schoolClass._id) === String(classId),
+  );
 
   return (
     <section className="min-h-full animate-fade-in space-y-6 p-4 sm:p-6 lg:p-8">
@@ -405,6 +423,20 @@ export default function StudentList() {
         subtitle="Manage student records, enrollment, and status."
         breadcrumbs={[{ label: "Dashboard", to: "/dashboard" }, "Students"]}
       />
+      {isTeacher && classId && classId === teacherDefaultClassId && (
+        <div className="flex">
+          <button
+            type="button"
+            className="inline-flex items-center gap-2 rounded-full border border-primary-200 bg-primary-50 px-3 py-1.5 text-sm font-medium text-primary-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-500 dark:border-primary-800 dark:bg-primary-950 dark:text-primary-200"
+            aria-label={`Remove My class filter: ${teacherDefaultClass?.className || ""}`}
+            onClick={() => { setClassId(""); setPage(1); }}
+          >
+            My class: {teacherDefaultClass?.className || "Class"}
+            {teacherDefaultClass?.section ? `-${teacherDefaultClass.section}` : ""}
+            <span aria-hidden="true">×</span>
+          </button>
+        </div>
+      )}
 
       <div className="grid gap-4 sm:grid-cols-2">
         <StatCard label="Total students" value={summary?.total ?? "—"} loading={summaryLoading} icon={<FaUsers />} />

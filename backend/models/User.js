@@ -7,13 +7,24 @@ const userSchema = new mongoose.Schema(
       type: String,
       required: true,
       trim: true,
-      maxlength: 50,
+      maxlength: 60,
+      match: /^[\p{L} .'-]{2,60}$/u,
     },
     email: {
       type: String,
       required: true,
       unique: true,
       lowercase: true,
+    },
+    phone: {
+      type: String,
+      trim: true,
+      maxlength: 13,
+      default: "",
+      validate: {
+        validator: (value) => !value || /^(?:\+91)?\d{10}$/.test(value),
+        message: "Phone must be 10 digits, with an optional +91 prefix.",
+      },
     },
     password: {
       type: String,
@@ -49,6 +60,7 @@ const userSchema = new mongoose.Schema(
       enum: ["active", "inactive"],
       default: "active",
     },
+    loginEnabled: { type: Boolean, default: true },
     mustChangePassword: { type: Boolean, default: false, required: true },
     teacherProfile: {
       employeeId: { type: String, trim: true, uppercase: true, maxlength: 30 },
@@ -59,6 +71,10 @@ const userSchema = new mongoose.Schema(
       department: { type: String, trim: true, maxlength: 80 },
       qualification: { type: String, trim: true, maxlength: 200 },
       specialization: { type: String, trim: true, maxlength: 150 },
+      subjectIds: {
+        type: [{ type: mongoose.Schema.Types.ObjectId, ref: "Subject" }],
+        default: [],
+      },
       joiningDate: Date,
       employmentType: {
         type: String,
@@ -89,6 +105,8 @@ const userSchema = new mongoose.Schema(
   },
   { timestamps: true },
 );
+
+userSchema.set("tenantBranchMembershipField", "branchIds");
 
 // 🔐 Hash password
 userSchema.pre("save", async function () {

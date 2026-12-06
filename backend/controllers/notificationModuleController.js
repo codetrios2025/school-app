@@ -5,12 +5,14 @@ const Notification = require("../models/Notification");
 const SchoolSettings = require("../models/SchoolSettings");
 const User = require("../models/User");
 const Student = require("../models/Student");
-const TeacherAssignment = require("../models/TeacherAssignment");
+const StudentEnrollment = require("../models/StudentEnrollment");
 const Class = require("../models/Class");
+const { getTeacherScope } = require("../services/teacherScope");
 const { sendEmail } = require("../utils/sendEmail");
 const { sendWhatsApp } = require("../utils/sendWhatsApp");
 const { notificationEmailTemplate } = require("../utils/emailTemplates");
 const { uploadDirectory: schoolUploadDirectory } = require("../middleware/schoolLogoUpload");
+const { createUserNotifications } = require("../services/userNotifications");
 
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const toId = (value) => String(value?._id || value);
@@ -21,12 +23,24 @@ const studentPhone = (student) =>
   student.motherContactNumber ||
   student.contactNumber;
 
-const ensureTeacherCanAccessClass = async (teacherId, classId) => {
-  const [subjectAssignment, classTeacherAssignment] = await Promise.all([
-    TeacherAssignment.exists({ teacherId, classId }),
-    Class.exists({ _id: classId, classTeacherId: teacherId }),
-  ]);
-  return Boolean(subjectAssignment || classTeacherAssignment);
+const teacherClassIds = (scope) => [...new Set([
+  ...scope.classTeacherOf.map((schoolClass) => toId(schoolClass)),
+  ...scope.teachingMap.map((mapping) => toId(mapping.classId)),
+])];
+
+const getTeacherClassStudents = async (req, classId, scope) => {
+  const enrollments = await StudentEnrollment.find({
+    organizationId: req.user.organizationId,
+    branchId: req.user.branchId || null,
+    academicYearId: req.academicYear._id,
+    classId,
+    studentId: { $in: scope.allowedStudentIds },
+    status: { $in: ["enrolled", "repeated", "promoted"] },
+  }).distinct("studentId");
+  return Student.find({
+    _id: { $in: enrollments },
+    ...getActiveStudentQuery(),
+  }).populate("userId", "email");
 };
 
 const addStudentRecipients = async (students, recipientIds, deliveries) => {
@@ -60,19 +74,13 @@ const getActiveStudentQuery = () => ({ status: { $ne: "inactive" } });
 
 exports.getNotificationClasses = async (req, res) => {
   try {
-    if (req.user.role === "admin") {
+    if (req.user.role !== "teacher") {
       const classes = await Class.find().sort({ className: 1, section: 1 });
       return res.json({ success: true, data: classes });
     }
-    if (req.user.role !== "teacher") {
-      return res.status(403).json({ success: false, message: "Only administrators and teachers can send notifications" });
-    }
 
-    const [assignments, classTeacherClasses] = await Promise.all([
-      TeacherAssignment.find({ teacherId: req.user.id }).distinct("classId"),
-      Class.find({ classTeacherId: req.user.id }).distinct("_id"),
-    ]);
-    const ids = [...new Set([...assignments, ...classTeacherClasses].map(toId))];
+    const scope = await getTeacherScope(req.user, req.academicYear?._id);
+    const ids = teacherClassIds(scope);
     const classes = await Class.find({ _id: { $in: ids } }).sort({
       className: 1,
       section: 1,
@@ -96,19 +104,37 @@ exports.getNotificationRecipients = async (req, res) => {
     if (classId && !mongoose.Types.ObjectId.isValid(classId)) {
       return res.status(400).json({ success: false, message: "Select a valid class" });
     }
+    const scope = req.user.role === "teacher"
+      ? await getTeacherScope(req.user, req.academicYear?._id)
+      : null;
     if (req.user.role === "teacher") {
       if (!classId || !mongoose.Types.ObjectId.isValid(classId)) {
         return res.status(400).json({ success: false, message: "Select a valid class" });
       }
-      if (!(await ensureTeacherCanAccessClass(req.user.id, classId))) {
+      if (!teacherClassIds(scope).includes(String(classId))) {
         return res.status(403).json({ success: false, message: "You are not assigned to this class" });
       }
     }
 
     const filter = {
       ...getActiveStudentQuery(),
-      ...(classId && { classId }),
+      ...(classId && req.user.role !== "teacher" && { classId }),
     };
+    if (scope) {
+      let studentIds = scope.allowedStudentIds;
+      if (classId) {
+        const enrollments = await StudentEnrollment.find({
+          organizationId: req.user.organizationId,
+          branchId: req.user.branchId || null,
+          academicYearId: req.academicYear._id,
+          classId,
+          studentId: { $in: studentIds },
+          status: { $in: ["enrolled", "repeated", "promoted"] },
+        }).distinct("studentId");
+        studentIds = enrollments;
+      }
+      filter._id = { $in: studentIds };
+    }
     if (search) {
       const expression = new RegExp(escapeRegex(search), "i");
       const users = await User.find({
@@ -196,6 +222,7 @@ exports.getNotificationRecipients = async (req, res) => {
 };
 
 exports.sendNotification = async (req, res) => {
+  let notificationPersisted = null;
   try {
     const title = String(req.body.title || "").trim();
     const message = String(req.body.message || "").trim();
@@ -249,7 +276,10 @@ exports.sendNotification = async (req, res) => {
       if (!classId || !mongoose.Types.ObjectId.isValid(classId)) {
         return res.status(400).json({ success: false, message: "Select a valid class" });
       }
-      if (!isAdmin && !(await ensureTeacherCanAccessClass(req.user.id, classId))) {
+      const teacherScope = isAdmin
+        ? null
+        : await getTeacherScope(req.user, req.academicYear?._id);
+      if (!isAdmin && !teacherClassIds(teacherScope).includes(String(classId))) {
         return res.status(403).json({ success: false, message: "You are not assigned to this class" });
       }
       const schoolClass = await Class.findById(classId).select("_id");
@@ -257,10 +287,9 @@ exports.sendNotification = async (req, res) => {
         return res.status(404).json({ success: false, message: "Class not found" });
       }
       notificationClassId = schoolClass._id;
-      const students = await Student.find({
-        classId,
-        ...getActiveStudentQuery(),
-      }).populate("userId", "email");
+      const students = isAdmin
+        ? await Student.find({ classId, ...getActiveStudentQuery() }).populate("userId", "email")
+        : await getTeacherClassStudents(req, classId, teacherScope);
       await addStudentRecipients(students, recipientIds, deliveries);
     } else if (target === "individual") {
       if (!recipientId || !mongoose.Types.ObjectId.isValid(recipientId)) {
@@ -270,7 +299,8 @@ exports.sendNotification = async (req, res) => {
         if (!classId || !mongoose.Types.ObjectId.isValid(classId)) {
           return res.status(400).json({ success: false, message: "Select a valid class" });
         }
-        if (!(await ensureTeacherCanAccessClass(req.user.id, classId))) {
+        const teacherScope = await getTeacherScope(req.user, req.academicYear?._id);
+        if (!teacherClassIds(teacherScope).includes(String(classId))) {
           return res.status(403).json({ success: false, message: "You are not assigned to this class" });
         }
       }
@@ -285,7 +315,15 @@ exports.sendNotification = async (req, res) => {
       recipientIds.add(toId(recipient));
       if (recipient.role === "student") {
         const student = await getStudentByRecipient(recipient._id);
-        if (!student || (!isAdmin && toId(student.classId) !== String(classId))) {
+        const enrolledForClass = isAdmin || await StudentEnrollment.exists({
+          organizationId: req.user.organizationId,
+          branchId: req.user.branchId || null,
+          academicYearId: req.academicYear._id,
+          classId,
+          studentId: student?._id,
+          status: { $in: ["enrolled", "repeated", "promoted"] },
+        });
+        if (!student || (!isAdmin && !enrolledForClass)) {
           return res.status(403).json({ success: false, message: "Student is not available in this class" });
         }
         notificationClassId = student.classId;
@@ -316,24 +354,14 @@ exports.sendNotification = async (req, res) => {
     }
 
     const settings = await SchoolSettings.findOne({ key: "school" }).lean();
-    if (channels.includes("whatsapp")) {
-      if (!settings?.whatsappNotificationsEnabled) {
-        return res.status(400).json({
-          success: false,
-          message: "WhatsApp notifications are disabled by the school administrator",
-        });
-      }
-      if (
-        !process.env.TWILIO_ACCOUNT_SID ||
-        !process.env.TWILIO_AUTH_TOKEN ||
-        !process.env.TWILIO_WHATSAPP_NUMBER
-      ) {
-        return res.status(400).json({
-          success: false,
-          message: "WhatsApp is enabled but Twilio credentials are not configured",
-        });
-      }
-    }
+    const emailConfigured = ["SMTP_HOST", "SMTP_PORT", "SMTP_USER", "SMTP_PASS", "SMTP_FROM"]
+      .every((key) => String(process.env[key] || "").trim());
+    const whatsappConfigured = Boolean(
+      settings?.whatsappNotificationsEnabled &&
+      process.env.TWILIO_ACCOUNT_SID &&
+      process.env.TWILIO_AUTH_TOKEN &&
+      process.env.TWILIO_WHATSAPP_NUMBER,
+    );
 
     const emails = new Set(
       deliveries.map((item) => item.email.trim().toLowerCase()).filter(Boolean),
@@ -342,21 +370,37 @@ exports.sendNotification = async (req, res) => {
       deliveries.map((item) => item.phone.trim()).filter(Boolean),
     );
     const deliverySummary = {
+      inApp: {
+        delivered: true,
+        recipients: recipientIds.size,
+      },
       email: {
-        attempted: channels.includes("email") ? emails.size : 0,
+        attempted: channels.includes("email") && emailConfigured ? emails.size : 0,
         sent: 0,
         failed: 0,
         unavailable: channels.includes("email")
-          ? deliveries.filter((item) => !item.email.trim()).length
+          ? deliveries.filter((item) => !item.email.trim()).length +
+            (emailConfigured ? 0 : emails.size)
           : 0,
+        unavailableReason: channels.includes("email") && !emailConfigured
+          ? "Email is not configured."
+          : "",
+        errors: [],
       },
       whatsapp: {
-        attempted: channels.includes("whatsapp") ? phoneNumbers.size : 0,
+        attempted: channels.includes("whatsapp") && whatsappConfigured ? phoneNumbers.size : 0,
         sent: 0,
         failed: 0,
         unavailable: channels.includes("whatsapp")
-          ? deliveries.filter((item) => !item.phone.trim()).length
+          ? deliveries.filter((item) => !item.phone.trim()).length +
+            (whatsappConfigured ? 0 : phoneNumbers.size)
           : 0,
+        unavailableReason: channels.includes("whatsapp") && !whatsappConfigured
+          ? settings?.whatsappNotificationsEnabled
+            ? "WhatsApp is not configured."
+            : "WhatsApp is disabled or not configured."
+          : "",
+        errors: [],
       },
     };
 
@@ -369,6 +413,17 @@ exports.sendNotification = async (req, res) => {
       recipients: [...recipientIds],
       channels: [...new Set([...channels, "inApp"])],
       deliverySummary,
+    });
+    notificationPersisted = notification;
+    await createUserNotifications({
+      recipientIds: [...recipientIds],
+      category: "announcement",
+      title,
+      message,
+      link: "/notification-inbox",
+      organizationId: req.user.organizationId,
+      branchId: req.user.branchId,
+      io: req.app.get("io"),
     });
 
     let logoAttachment;
@@ -387,12 +442,11 @@ exports.sendNotification = async (req, res) => {
           cid: "school-notification-logo",
         };
       } catch (error) {
-        if (error.code !== "ENOENT") throw error;
-        console.error("Configured school logo is missing from storage");
+        console.error("Unable to attach configured school logo to notification:", error.message);
       }
     }
 
-    const emailTasks = channels.includes("email")
+    const emailTasks = channels.includes("email") && emailConfigured
       ? [...emails].map((email) =>
           sendEmail({
             to: email,
@@ -421,7 +475,7 @@ exports.sendNotification = async (req, res) => {
           }),
         )
       : [];
-    const whatsappTasks = channels.includes("whatsapp")
+    const whatsappTasks = channels.includes("whatsapp") && whatsappConfigured
       ? [...phoneNumbers].map((phone) =>
           sendWhatsApp(phone, `${title}\n\n${message}`, { throwOnError: true }),
         )
@@ -440,33 +494,44 @@ exports.sendNotification = async (req, res) => {
     ).length;
     deliverySummary.whatsapp.failed =
       whatsappResults.length - deliverySummary.whatsapp.sent;
+    deliverySummary.email.errors = emailResults
+      .filter((result) => result.status === "rejected")
+      .slice(0, 20)
+      .map((result) => String(result.reason?.message || "Email delivery failed").slice(0, 300));
+    deliverySummary.whatsapp.errors = whatsappResults
+      .filter((result) => result.status === "rejected")
+      .slice(0, 20)
+      .map((result) => String(result.reason?.message || "WhatsApp delivery failed").slice(0, 300));
     notification.deliverySummary = deliverySummary;
-    await notification.save();
-
-    const io = req.app.get("io");
-    if (io) {
-      for (const id of recipientIds) {
-        io.to(id).emit("new_notification", {
-          id: notification._id,
-          title: notification.title,
-          message: notification.message,
-          createdAt: notification.createdAt,
-        });
-      }
+    try {
+      await notification.save();
+    } catch (error) {
+      console.error("Unable to persist external notification delivery summary:", error.message);
     }
 
-    return res.status(
-      deliverySummary.email.failed || deliverySummary.whatsapp.failed ? 207 : 200,
-    ).json({
+    const externalUnavailable = deliverySummary.email.unavailable > 0 ||
+      deliverySummary.whatsapp.unavailable > 0;
+    return res.status(200).json({
       success: true,
       message:
-        deliverySummary.email.failed || deliverySummary.whatsapp.failed
-          ? "Notification was added to recipient dashboards, but some external deliveries failed"
-          : "Notification sent successfully",
+        externalUnavailable
+          ? "Delivered in-app. Email/SMS not configured."
+          : deliverySummary.email.failed || deliverySummary.whatsapp.failed
+            ? "Delivered in-app, but some external deliveries failed."
+            : channels.some((channel) => ["email", "whatsapp"].includes(channel))
+              ? "Notification sent successfully."
+              : "Notification saved in-app.",
       data: notification,
     });
   } catch (error) {
     console.error("Unable to send notification:", error);
+    if (notificationPersisted) {
+      return res.status(200).json({
+        success: true,
+        message: "Delivered in-app. External delivery could not be completed.",
+        data: notificationPersisted,
+      });
+    }
     return res.status(500).json({
       success: false,
       message: "Unable to send notification",

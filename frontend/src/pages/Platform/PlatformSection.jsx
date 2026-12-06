@@ -13,7 +13,9 @@ import PrimaryButton from "../../components/UI/PrimaryButton";
 import SecondaryButton from "../../components/UI/SecondaryButton";
 import StatCard from "../../components/UI/StatCard";
 import Input from "../../components/UI/Input";
+import { EmailInput, EntityNameInput, NameInput, PhoneInput } from "../../components/UI/ValidatedInputs";
 import Select from "../../components/UI/Select";
+import SingleSelect from "../../components/UI/SingleSelect";
 import { PersonCell, StatusBadge, DateCell, CurrencyCell } from "../../components/UI/tableTemplates";
 import { notify } from "../../utils/toast.jsx";
 import { loginSuccess } from "../../features/auth/authSlice";
@@ -59,7 +61,8 @@ const sections = {
       { field: "createdAt", header: "Created", body: (row) => <DateCell value={row.createdAt} />, style: { minWidth: "10rem" } },
     ],
     fields: [
-      ["name", "Organization name"], ["contactName", "Contact name"], ["contactEmail", "Contact email"],
+      ["name", "Organization name"], ["type", "Organization type"], ["planId", "Plan"],
+      ["contactName", "Contact name"], ["contactEmail", "Contact email"],
       ["adminName", "First admin name"], ["adminEmail", "First admin email"],
     ],
     addLabel: "Onboard organization",
@@ -80,6 +83,9 @@ const sections = {
       { header: "Organization", body: (row) => row.organizationId?.name || "—" },
       { header: "Plan", body: (row) => row.planId?.name || "—" },
       ["status", "Status"], ["startDate", "Start date"], ["endDate", "End date"],
+      { header: "Plan change request", body: (row) => row.planChangeRequest?.requestedPlanId?.name || "—" },
+      { header: "Request status", body: (row) => row.planChangeRequest ? <StatusBadge status={row.planChangeRequest.status} /> : "—" },
+      { header: "Preferred start", body: (row) => row.planChangeRequest ? <DateCell value={row.planChangeRequest.preferredStartDate} /> : "—" },
     ],
   },
   plans: {
@@ -109,12 +115,27 @@ const sections = {
       ["invoiceNumber", "Invoice"], { header: "Organization", body: (row) => row.organizationId?.name || "—" },
       ["total", "Total"], ["status", "Status"], ["dueDate", "Due date"],
     ],
-    fields: [["organizationId", "Organization ID"], ["dueDate", "Due date"], ["description", "Item description"], ["unitPrice", "Unit price"], ["gstPercent", "GST percentage"]],
+    fields: [
+      ["organizationId", "Organization"], ["billingName", "Billing name"],
+      ["billingEmail", "Billing email"], ["billingPhone", "Billing phone"],
+      ["billingAddress", "Billing address"], ["issuedAt", "Issue date"],
+      ["dueDate", "Due date"], ["gstPercent", "GST percentage"],
+    ],
     buildPayload: (values) => ({
       organizationId: values.organizationId,
+      subscriptionId: values.subscriptionId || undefined,
+      billingName: values.billingName,
+      billingEmail: values.billingEmail,
+      billingPhone: values.billingPhone,
+      billingAddress: values.billingAddress,
+      issuedAt: values.issuedAt,
       dueDate: values.dueDate,
-      gstPercent: Number(values.gstPercent || 0),
-      items: [{ description: values.description, quantity: 1, unitPrice: Number(values.unitPrice) }],
+      gstPercent: Number(values.gstPercent),
+      items: (values.items || []).map((item) => ({
+        description: item.description,
+        quantity: Number(item.quantity),
+        unitPrice: Number(item.unitPrice),
+      })),
     }),
     addLabel: "Create invoice",
   },
@@ -135,7 +156,7 @@ const sections = {
   modules: {
     title: "Module / Feature Control",
     endpoint: "/platform/modules",
-    columns: [["name", "Module"], ["key", "Key"], ["category", "Category"], ["defaultEnabled", "Included by default"], ["comingSoon", "Coming soon"]],
+    columns: [["name", "Module"], ["key", "Key"], ["group", "Group"], ["status", "Status"], ["defaultEnabled", "Included by default"]],
   },
   "audit-logs": {
     title: "Audit Logs",
@@ -156,7 +177,12 @@ const sections = {
     endpoint: "/platform/settings",
     method: "patch",
     columns: [["platformName", "Platform name"], ["defaultTrialDays", "Default trial days"], ["gstPercent", "GST %"], ["invoicePrefix", "Invoice prefix"], ["maintenanceMode", "Maintenance mode"]],
-    fields: [["platformName", "Platform name"], ["platformLogoUrl", "Platform logo URL"], ["defaultTrialDays", "Default trial days"], ["gstPercent", "GST percentage"], ["invoicePrefix", "Invoice prefix"]],
+    fields: [
+      ["platformName", "Platform name"], ["platformLogoUrl", "Platform logo URL"],
+      ["defaultTrialDays", "Default trial days"], ["gstPercent", "GST percentage"],
+      ["invoicePrefix", "Invoice prefix"], ["paymentBankDetails", "Payment bank details"],
+      ["paymentUpiId", "UPI ID"], ["paymentContact", "Payment contact"],
+    ],
   },
 };
 
@@ -199,24 +225,29 @@ export default function PlatformSection({ section }) {
   const [actionDialog, setActionDialog] = useState(null);
   const [actionForm, setActionForm] = useState({});
   const [plans, setPlans] = useState([]);
+  const [invoiceOrganizations, setInvoiceOrganizations] = useState([]);
+  const [invoiceGstPercent, setInvoiceGstPercent] = useState(18);
   const [ticketDetail, setTicketDetail] = useState(null);
   const [ticketReply, setTicketReply] = useState("");
   const [ticketLoading, setTicketLoading] = useState(false);
   const [credentials, setCredentials] = useState(null);
   const [catalogModules, setCatalogModules] = useState([]);
+  const [syncingModules, setSyncingModules] = useState(false);
   const [search, setSearch] = useState("");
   const [userTab, setUserTab] = useState("users");
+  const [subscriptionTab, setSubscriptionTab] = useState("subscriptions");
   const [platformRoles, setPlatformRoles] = useState([]);
   const [platformRoleMenuItems, setPlatformRoleMenuItems] = useState([]);
   const [platformRoleActions, setPlatformRoleActions] = useState([]);
   const [platformRolesLoading, setPlatformRolesLoading] = useState(false);
   const [platformRolesError, setPlatformRolesError] = useState("");
   const [platformRoleRefresh, setPlatformRoleRefresh] = useState(0);
+  const [syncingRoles, setSyncingRoles] = useState(false);
 
-  const canPlatformPermission = (permission) =>
+  const canPlatformPermission = useCallback((permission) =>
     user?.role === "super_admin" ||
     user?.permissions?.includes("*") ||
-    user?.permissions?.includes(permission);
+    user?.permissions?.includes(permission), [user]);
 
   const fetchRows = useCallback(async () => {
     if (!config) return;
@@ -236,6 +267,38 @@ export default function PlatformSection({ section }) {
       setLoading(false);
     }
   }, [fetchRows]);
+
+  const syncModules = async () => {
+    setSyncingModules(true);
+    try {
+      const { data } = await API.post("/platform/modules/sync");
+      const modules = data.data.modules || [];
+      setRows(modules);
+      setCatalogModules(modules);
+      setError("");
+      const { created = 0, filled = 0, skipped = 0 } = data.data.summary || {};
+      notify.success(`Module catalog synced: ${created} created, ${filled} completed, ${skipped} unchanged.`);
+    } catch (requestError) {
+      notify.error(requestError.response?.data?.message || "Unable to sync modules");
+    } finally {
+      setSyncingModules(false);
+    }
+  };
+
+  const syncRoles = async () => {
+    setSyncingRoles(true);
+    try {
+      const { data } = await API.post("/platform/roles/sync");
+      setPlatformRoles(data.data.roles || []);
+      setPlatformRolesError("");
+      setPlatformRoleRefresh((value) => value + 1);
+      notify.success("Platform roles synced.");
+    } catch (requestError) {
+      notify.error(requestError.response?.data?.message || "Unable to sync platform roles");
+    } finally {
+      setSyncingRoles(false);
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -266,7 +329,38 @@ export default function PlatformSection({ section }) {
   }, [section]);
 
   useEffect(() => {
-    if (section !== "users" || userTab !== "roles") return undefined;
+    if (section !== "organizations" || !canPlatformPermission("organizations:create")) return undefined;
+    let active = true;
+    API.get("/platform/plans", { params: { availableForNewOrganizations: true } })
+      .then(({ data }) => {
+        if (active) setPlans(data.data || []);
+      })
+      .catch((requestError) => {
+        if (active) notify.error(requestError.response?.data?.message || "Unable to load active plans");
+      });
+    return () => { active = false; };
+  }, [section, canPlatformPermission]);
+
+  useEffect(() => {
+    if (section !== "invoices") return undefined;
+    let active = true;
+    Promise.all([
+      API.get("/platform/organizations"),
+      API.get("/platform/invoices/settings"),
+    ])
+      .then(([organizationsResponse, settingsResponse]) => {
+        if (!active) return;
+        setInvoiceOrganizations(organizationsResponse.data.data || []);
+        setInvoiceGstPercent(Number(settingsResponse.data.data?.gstPercent ?? 18));
+      })
+      .catch((requestError) => {
+        if (active) notify.error(requestError.response?.data?.message || "Unable to load invoice setup details");
+      });
+    return () => { active = false; };
+  }, [section]);
+
+  useEffect(() => {
+    if (section !== "users") return undefined;
     let active = true;
     API.get("/platform/roles")
       .then(({ data }) => {
@@ -321,7 +415,11 @@ export default function PlatformSection({ section }) {
 
   const recordManualPayment = useCallback(async (invoice) => {
     try {
-      await API.post(`/platform/invoices/${invoice._id}/payments`, { paymentMethod: "manual" });
+      await API.post(`/platform/invoices/${invoice._id}/payments`, {
+        amount: invoice.total,
+        paymentMethod: "manual",
+        paidAt: new Date().toISOString(),
+      });
       notify.success("Manual payment recorded");
       await load();
     } catch (requestError) {
@@ -492,7 +590,9 @@ export default function PlatformSection({ section }) {
 
   const loadPlans = async () => {
     try {
-      const { data } = await API.get("/platform/plans");
+      const { data } = await API.get("/platform/plans", {
+        params: { availableForNewOrganizations: true },
+      });
       setPlans(data.data || []);
       return data.data || [];
     } catch (requestError) {
@@ -506,6 +606,18 @@ export default function PlatformSection({ section }) {
       const availablePlans = await loadPlans();
       if (!availablePlans.length) return;
       setActionForm({ planId: row.planId?._id || "" });
+    } else if (action === "record_payment") {
+      setActionForm({
+        amount: String(row.total ?? ""),
+        paymentMethod: "bank_transfer",
+        paymentReference: "",
+        paidAt: new Date().toISOString().slice(0, 10),
+      });
+    } else if (action === "approve_plan_request" || action === "reject_plan_request") {
+      setActionForm({
+        requestId: row.planChangeRequest?._id || "",
+        decisionNote: "",
+      });
     } else {
       setActionForm({ days: "7" });
     }
@@ -516,14 +628,43 @@ export default function PlatformSection({ section }) {
     if (!actionDialog) return false;
     setSaving(true);
     try {
-      await API.patch(`/platform/subscriptions/${actionDialog.row._id}`, {
-        action: actionDialog.action,
-        ...(actionDialog.action === "change_plan"
-          ? { planId: actionForm.planId }
-          : { days: Number(actionForm.days) }),
-      });
+      let response;
+      if (actionDialog.action === "record_payment") {
+        response = await API.post(`/platform/invoices/${actionDialog.row._id}/payments`, {
+          amount: Number(actionForm.amount),
+          paymentMethod: actionForm.paymentMethod,
+          paymentReference: actionForm.paymentReference,
+          paidAt: actionForm.paidAt,
+        });
+      } else if (["approve_plan_request", "reject_plan_request"].includes(actionDialog.action)) {
+        response = await API.patch(`/platform/subscriptions/${actionDialog.row._id}/plan-change-request`, {
+          requestId: actionForm.requestId,
+          action: actionDialog.action === "approve_plan_request" ? "approve" : "reject",
+          reason: actionForm.decisionNote,
+          decisionNote: actionForm.decisionNote,
+        });
+        window.dispatchEvent(new Event("plan-requests-updated"));
+      } else {
+        response = await API.patch(`/platform/subscriptions/${actionDialog.row._id}`, {
+          action: actionDialog.action,
+          ...(actionDialog.action === "change_plan"
+            ? { planId: actionForm.planId }
+            : { days: Number(actionForm.days) }),
+        });
+      }
       setActionDialog(null);
-      notify.success("Subscription updated");
+      const delivery = response.data.data?.delivery;
+      notify.success(actionDialog.action === "record_payment"
+        ? "Payment recorded"
+        : actionDialog.action.includes("plan_request")
+          ? "Plan-change request reviewed"
+          : "Subscription updated");
+      if (delivery && (!delivery.email?.sent || !delivery.notification?.created)) {
+        notify.error([
+          !delivery.email?.sent ? `Email: ${delivery.email?.error || "not sent"}` : "",
+          !delivery.notification?.created ? `Notification: ${delivery.notification?.error || "not created"}` : "",
+        ].filter(Boolean).join(" · "));
+      }
       await load();
       return true;
     } catch (requestError) {
@@ -630,11 +771,14 @@ export default function PlatformSection({ section }) {
 
   if (!config) return <p role="alert">This platform section is not available.</p>;
 
-  const activeCount = rows.filter((row) => ["active", "paid", "success"].includes(String(row.status || "").toLowerCase())).length;
+  const displayRows = section === "subscriptions" && subscriptionTab === "requests"
+    ? rows.filter((row) => row.planChangeRequest?.status === "pending")
+    : rows;
+  const activeCount = displayRows.filter((row) => ["active", "paid", "success"].includes(String(row.status || "").toLowerCase())).length;
   const statCards = [
-    { label: `Total ${config.title.toLowerCase()}`, value: rows.length, icon: section === "organizations" ? <FiBriefcase /> : section === "invoices" ? <FiDollarSign /> : section === "users" ? <FiUsers /> : <FiFileText /> },
+    { label: `Total ${config.title.toLowerCase()}`, value: displayRows.length, icon: section === "organizations" ? <FiBriefcase /> : section === "invoices" ? <FiDollarSign /> : section === "users" ? <FiUsers /> : <FiFileText /> },
     { label: "Active", value: activeCount, icon: <FiActivity /> },
-    { label: "Showing", value: rows.length, icon: section === "subscriptions" ? <FiCreditCard /> : section === "support" ? undefined : <FiBookOpen /> },
+    { label: "Showing", value: displayRows.length, icon: section === "subscriptions" ? <FiCreditCard /> : section === "support" ? undefined : <FiBookOpen /> },
   ];
 
   const rowActions = {
@@ -695,9 +839,20 @@ export default function PlatformSection({ section }) {
       }
       if (section === "subscriptions") {
         if (!canPlatformPermission("subscriptions:edit")) return [];
+        if (subscriptionTab === "requests") {
+          if (!row.planChangeRequest) return [];
+          return [
+            { label: `Approve ${row.planChangeRequest.requestedPlanId?.name || "request"}`, onSelect: () => openSubscriptionAction(row, "approve_plan_request") },
+            { label: "Reject plan request", onSelect: () => openSubscriptionAction(row, "reject_plan_request") },
+          ];
+        }
         return [
           { label: "Change plan", onSelect: () => openSubscriptionAction(row, "change_plan") },
           ...(row.status === "trial" ? [{ label: "Extend trial", onSelect: () => openSubscriptionAction(row, "extend_trial") }] : []),
+          ...(row.planChangeRequest ? [
+            { label: `Approve request: ${row.planChangeRequest.requestedPlanId?.name || "plan"}`, onSelect: () => openSubscriptionAction(row, "approve_plan_request") },
+            { label: "Reject plan request", onSelect: () => openSubscriptionAction(row, "reject_plan_request") },
+          ] : []),
           { label: "Renew", onSelect: () => setConfirmAction({ kind: "subscription-renew", row }) },
           ...(row.status !== "suspended" ? [{ label: "Suspend", onSelect: () => setConfirmAction({ kind: "subscription-suspend", row }) }] : []),
           ...(row.status !== "cancelled" ? [{ label: "Cancel", onSelect: () => setConfirmAction({ kind: "subscription-cancel", row }) }] : []),
@@ -716,7 +871,7 @@ export default function PlatformSection({ section }) {
         return [
           ...(canPlatformPermission("invoices:export") ? [{ label: "Download PDF", onSelect: downloadInvoicePdf }] : []),
           ...(row.status !== "paid" && row.status !== "void" && canPlatformPermission("invoices:edit") ? [
-            { label: "Record payment", onSelect: () => setConfirmAction({ kind: "invoice-paid", row }) },
+            { label: "Record payment", onSelect: () => openSubscriptionAction(row, "record_payment") },
           ] : []),
           ...(row.status !== "paid" && row.status !== "void" && canPlatformPermission("invoices:edit") ? [
             { label: "Void invoice", onSelect: () => setConfirmAction({ kind: "invoice-void", row }) },
@@ -740,9 +895,32 @@ export default function PlatformSection({ section }) {
     },
   };
 
-  const openDialog = () => {
+  const openDialog = async () => {
     setEditingRow(null);
-    setForm(section === "plans"
+    let activePlans = plans;
+    if (section === "organizations" && !activePlans.length) {
+      activePlans = await loadPlans();
+    }
+    const now = new Date();
+    const localDate = (date) => {
+      const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+      return local.toISOString().slice(0, 10);
+    };
+    const trialPlan = activePlans.find((plan) => plan.name.toLowerCase() === "trial")
+      || activePlans.find((plan) => Number(plan.trialDays) > 0);
+    setForm(section === "organizations"
+      ? {
+        type: "independent",
+        planId: trialPlan?._id || "",
+      }
+      : section === "invoices"
+        ? {
+          issuedAt: localDate(now),
+          dueDate: localDate(new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000)),
+          gstPercent: invoiceGstPercent,
+          items: [{ description: "", quantity: 1, unitPrice: "" }],
+        }
+        : section === "plans"
       ? {
         includedModules: catalogModules.filter((module) => module.defaultEnabled && !module.comingSoon).map((module) => module.key),
       }
@@ -781,17 +959,34 @@ export default function PlatformSection({ section }) {
       ["teacherLimit", "Teacher limit", "number"],
       ["storageLimit", "Storage (GB)", "number"],
     ],
-    invoices: [
-      ["dueDate", "Due date", "date"],
-      ["gstPercent", "GST percentage", "number"],
-    ],
+    invoices: [["dueDate", "Due date", "date"], ["gstPercent", "GST percentage", "number"]],
     users: [
       ["name", "Name", "text"],
       ["email", "Email", "email"],
+      ...(!editingRow ? [["password", "Temporary password", "password"]] : []),
     ],
   }[section] || []) : config.fields;
 
+  const selectedInvoiceOrganization = invoiceOrganizations.find(
+    (organization) => String(organization._id) === String(form.organizationId || ""),
+  );
+  const invoiceSubtotal = (form.items || []).reduce(
+    (total, item) => total + (Number(item.quantity) || 0) * (Number(item.unitPrice) || 0),
+    0,
+  );
+  const invoiceGstAmount = invoiceSubtotal * (Number(form.gstPercent) || 0) / 100;
+  const invoiceCurrency = selectedInvoiceOrganization?.subscription?.planId?.currency || "INR";
+  const formattedInvoiceTotal = new Intl.NumberFormat("en-IN", {
+    style: "currency",
+    currency: invoiceCurrency,
+    maximumFractionDigits: 2,
+  }).format(invoiceSubtotal + invoiceGstAmount);
+
   const submit = async () => {
+    if (section === "invoices" && !editingRow && !form.organizationId) {
+      notify.error("Select an organization for this invoice.");
+      return false;
+    }
     setSaving(true);
     try {
       let payload = config.buildPayload ? config.buildPayload(form) : form;
@@ -800,7 +995,7 @@ export default function PlatformSection({ section }) {
         if (section === "invoices") {
           payload = {
             dueDate: form.dueDate,
-            gstPercent: Number(form.gstPercent || 0),
+            gstPercent: Number(form.gstPercent),
             items: (form.items || []).map((item) => ({
               description: item.description,
               quantity: Number(item.quantity),
@@ -818,9 +1013,16 @@ export default function PlatformSection({ section }) {
       }
       const response = await request;
       if (section === "organizations" && !editingRow) setCredentials(response.data.data.firstAdmin);
+      const delivery = section === "invoices" && !editingRow ? response.data.data.delivery : null;
       setDialogOpen(false);
       setEditingRow(null);
       notify.success(`${config.title} ${editingRow ? "updated" : "created"} successfully`);
+      if (delivery && (!delivery.email?.sent || !delivery.notification?.created)) {
+        notify.error([
+          !delivery.email?.sent ? `Invoice created; email not sent: ${delivery.email?.error || "unknown error"}` : "",
+          !delivery.notification?.created ? `Invoice created; in-app notification not created: ${delivery.notification?.error || "unknown error"}` : "",
+        ].filter(Boolean).join(" · "));
+      }
       await load();
       return true;
     } catch (requestError) {
@@ -837,7 +1039,11 @@ export default function PlatformSection({ section }) {
         title={config.title}
         subtitle={`Manage ${config.title.toLowerCase()} for the platform.`}
         breadcrumbs={[{ label: "Platform", to: "/platform/dashboard" }, config.title]}
-        actions={config.fields && canAdd && <PrimaryButton onClick={openDialog}>{config.addLabel || `Add ${config.title}`}</PrimaryButton>}
+        actions={section === "modules" && user?.role === "super_admin"
+          ? <SecondaryButton disabled={syncingModules} onClick={syncModules}>{syncingModules ? "Syncing…" : "Sync modules"}</SecondaryButton>
+          : section === "users" && userTab === "roles" && canPlatformPermission("platform_users:edit")
+            ? <SecondaryButton disabled={syncingRoles} onClick={syncRoles}>{syncingRoles ? "Syncing…" : "Sync roles"}</SecondaryButton>
+          : config.fields && canAdd && <PrimaryButton onClick={openDialog}>{config.addLabel || `Add ${config.title}`}</PrimaryButton>}
       />
       {section === "users" && (
         <Tabs
@@ -853,76 +1059,15 @@ export default function PlatformSection({ section }) {
           ]}
         />
       )}
-      {section === "invoices" && editingRow && (
-        <fieldset className="space-y-3 md:col-span-2">
-          <div className="flex items-center justify-between gap-3">
-            <legend className="text-sm font-semibold">Invoice items</legend>
-            <SecondaryButton
-              type="button"
-              icon={<FiPlus aria-hidden="true" />}
-              onClick={() => setForm((current) => ({
-                ...current,
-                items: [...(current.items || []), { description: "", quantity: 1, unitPrice: 0 }],
-              }))}
-            >
-              Add item
-            </SecondaryButton>
-          </div>
-          {(form.items || []).map((item, index) => (
-            <div key={`invoice-item-${index}`} className="grid items-end gap-3 rounded-card border border-[var(--color-border)] p-3 sm:grid-cols-[minmax(0,1fr)_8rem_10rem_auto]">
-              <Input
-                label={`Description ${index + 1} *`}
-                required
-                maxLength={200}
-                value={item.description}
-                onChange={(event) => setForm((current) => ({
-                  ...current,
-                  items: current.items.map((currentItem, itemIndex) => itemIndex === index
-                    ? { ...currentItem, description: event.target.value }
-                    : currentItem),
-                }))}
-              />
-              <Input
-                label="Quantity *"
-                type="number"
-                min="1"
-                step="1"
-                required
-                value={item.quantity}
-                onChange={(event) => setForm((current) => ({
-                  ...current,
-                  items: current.items.map((currentItem, itemIndex) => itemIndex === index
-                    ? { ...currentItem, quantity: event.target.value }
-                    : currentItem),
-                }))}
-              />
-              <Input
-                label="Unit price *"
-                type="number"
-                min="0"
-                step="0.01"
-                required
-                value={item.unitPrice}
-                onChange={(event) => setForm((current) => ({
-                  ...current,
-                  items: current.items.map((currentItem, itemIndex) => itemIndex === index
-                    ? { ...currentItem, unitPrice: event.target.value }
-                    : currentItem),
-                }))}
-              />
-              <IconButton
-                icon={<FiTrash2 aria-hidden="true" />}
-                aria-label={`Remove invoice item ${index + 1}`}
-                variant="danger"
-                disabled={form.items.length <= 1}
-                onClick={() => setForm((current) => ({
-                  ...current,
-                  items: current.items.filter((_, itemIndex) => itemIndex !== index),
-                }))}
-              />
-            </div>
-          ))}
-        </fieldset>
+      {section === "subscriptions" && (
+        <Tabs
+          value={subscriptionTab}
+          onChange={setSubscriptionTab}
+          tabs={[
+            { value: "subscriptions", label: "Subscriptions" },
+            { value: "requests", label: `Plan requests${rows.filter((row) => row.planChangeRequest?.status === "pending").length ? ` (${rows.filter((row) => row.planChangeRequest?.status === "pending").length})` : ""}` },
+          ]}
+        />
       )}
       {section === "users" && userTab === "roles" ? (
         <div className="space-y-4">
@@ -1013,7 +1158,7 @@ export default function PlatformSection({ section }) {
       <PremiumDataTable
         subtitle={`Search and manage ${config.title.toLowerCase()}.`}
         columns={columns}
-        data={rows}
+        data={displayRows}
         loading={loading}
         onExport={section === "reports" && canPlatformPermission("reports:export") ? exportReport : undefined}
         hideExport={!canPlatformPermission(`${section === "users" ? "platform_users" : section}:export`)}
@@ -1032,8 +1177,11 @@ export default function PlatformSection({ section }) {
         }
         rowActions={section === "audit-logs" ? undefined : rowActions}
         globalFilterFields={columns.map((column) => column.filterField || column.field).filter(Boolean)}
-        emptyTitle={`No ${config.title.toLowerCase()} yet`}
-        emptyMessage="New records will appear here."
+        emptyTitle={section === "subscriptions" && subscriptionTab === "requests" ? "No pending plan requests" : section === "modules" && !error ? "Module catalog is empty" : `No ${config.title.toLowerCase()} yet`}
+        emptyMessage={section === "subscriptions" && subscriptionTab === "requests" ? "Pending plan-change requests will appear here for review." : "There are no records to display."}
+        emptyMessage={section === "modules" && !error
+          ? "Sync modules to populate the platform catalog."
+          : "New records will appear here."}
       />
       {(editingRow || (config.fields && canAdd)) && (
         <FormDialog
@@ -1045,8 +1193,84 @@ export default function PlatformSection({ section }) {
           saving={saving}
           submitLabel={editingRow ? "Save changes" : "Save"}
         >
-          {editFields.map(([name, label, explicitType]) => (
-            section === "plans" && name === "billingCycle" ? (
+          {editFields.map(([name, label, explicitType]) => {
+            const isPersonName = (section === "organizations" && ["contactName", "adminName"].includes(name)) ||
+              (section === "users" && name === "name");
+            const isEntityName = (section === "organizations" && name === "name") ||
+              (section === "branches" && name === "name") ||
+              (section === "plans" && name === "name") ||
+              (section === "settings" && name === "platformName");
+            const FieldInput = name.toLowerCase().includes("email")
+              ? EmailInput
+              : name.toLowerCase().includes("phone")
+                ? PhoneInput
+                : isPersonName
+                  ? NameInput
+                  : isEntityName
+                    ? EntityNameInput
+                    : Input;
+            return (
+            section === "organizations" && name === "type" ? (
+              <Select
+                key={name}
+                label="Type *"
+                required
+                value={form.type || ""}
+                onChange={(event) => setForm((current) => ({ ...current, type: event.target.value }))}
+              >
+                <option value="">Select organization type</option>
+                <option value="independent">Independent School</option>
+                <option value="group">School Group</option>
+              </Select>
+            ) : section === "organizations" && name === "planId" ? (
+              <Select
+                key={name}
+                label="Plan *"
+                required
+                value={form.planId || ""}
+                onChange={(event) => setForm((current) => ({ ...current, planId: event.target.value }))}
+              >
+                <option value="">Select an active plan</option>
+                {plans.filter((plan) => plan.isActive && !plan.isSystem && !/^Legacy Unlimited/i.test(plan.name)).map((plan) => (
+                  <option key={plan._id} value={plan._id}>{plan.name} · {plan.trialDays > 0 ? `${plan.trialDays}-day trial` : plan.billingCycle}</option>
+                ))}
+              </Select>
+            ) : section === "invoices" && name === "organizationId" ? (
+              <div key={name} className="premium-field block">
+                <span className="premium-field-label mb-1.5 block">Organization *</span>
+                <SingleSelect
+                  options={invoiceOrganizations.map((organization) => ({
+                    value: organization._id,
+                    label: `${organization.name} · ${organization.slug}`,
+                  }))}
+                  value={form.organizationId || null}
+                  placeholder="Search organizations..."
+                  onChange={(organizationId) => {
+                    const organization = invoiceOrganizations.find((item) => String(item._id) === String(organizationId));
+                    const plan = organization?.subscription?.planId;
+                    setForm((current) => ({
+                      ...current,
+                      organizationId: organizationId || "",
+                      subscriptionId: organization?.subscription?._id || "",
+                      billingName: organization?.contactName || organization?.name || "",
+                      billingEmail: organization?.contactEmail || "",
+                      billingPhone: organization?.contactPhone || "",
+                      billingAddress: organization?.billingAddress || "",
+                      items: [{
+                        description: plan ? `${plan.name} subscription · ${plan.billingCycle}` : "",
+                        quantity: 1,
+                        unitPrice: plan?.price ?? "",
+                      }],
+                    }));
+                  }}
+                />
+                {selectedInvoiceOrganization?.subscription?.planId && (
+                  <span className="premium-field-hint mt-1.5 block">
+                    Plan and billing details filled from {selectedInvoiceOrganization.subscription.planId.name}.
+                  </span>
+                )}
+              </div>
+            ) : section === "plans" && name === "billingCycle" ? (
               <Select
                 key={name}
                 label={`${label} *`}
@@ -1058,17 +1282,17 @@ export default function PlatformSection({ section }) {
                 <option value="yearly">Yearly</option>
               </Select>
             ) : (
-              <Input
+              <FieldInput
                 key={name}
-                label={`${label}${["contactName", "contactEmail", "contactPhone", "description"].includes(name) ? "" : " *"}`}
+                label={`${label}${["contactName", "contactPhone", "description", "platformLogoUrl", "paymentBankDetails", "paymentUpiId", "paymentContact", "billingEmail", "billingPhone", "billingAddress"].includes(name) ? "" : " *"}`}
                 name={name}
-                required={!["contactName", "contactEmail", "contactPhone", "description"].includes(name)}
+                required={!["contactName", "contactPhone", "description", "platformLogoUrl", "paymentBankDetails", "paymentUpiId", "paymentContact", "billingEmail", "billingPhone", "billingAddress"].includes(name)}
                 type={explicitType || (
                   name.toLowerCase().includes("email")
                     ? "email"
                     : name.toLowerCase().includes("password")
                       ? "password"
-                      : name.toLowerCase().includes("date")
+                      : name.toLowerCase().includes("date") || name === "issuedAt"
                         ? "date"
                         : ["price", "trialDays", "unitPrice", "gstPercent"].includes(name)
                           ? "number"
@@ -1078,7 +1302,106 @@ export default function PlatformSection({ section }) {
                 onChange={(event) => setForm((current) => ({ ...current, [name]: event.target.value }))}
               />
             )
-          ))}
+          );
+          })}
+          {section === "users" && (
+            <Select
+              label="Platform role *"
+              required
+              value={form.role || ""}
+              onChange={(event) => setForm((current) => ({ ...current, role: event.target.value }))}
+            >
+              <option value="">Select a platform role</option>
+              {platformRoles.map((platformRole) => (
+                <option key={platformRole.role} value={platformRole.role}>{platformRole.name}</option>
+              ))}
+            </Select>
+          )}
+          {section === "users" && !platformRoles.length && (
+            <div className="flex items-center justify-between gap-3 text-sm text-muted">
+              <span>{platformRolesError || "No platform roles are available yet."}</span>
+              <SecondaryButton type="button" disabled={syncingRoles} onClick={syncRoles}>
+                {syncingRoles ? "Syncing…" : "Sync roles"}
+              </SecondaryButton>
+            </div>
+          )}
+          {section === "invoices" && (
+            <fieldset className="space-y-3 md:col-span-2">
+              <div className="flex items-center justify-between gap-3">
+                <legend className="text-sm font-semibold">Invoice items</legend>
+                <SecondaryButton
+                  type="button"
+                  icon={<FiPlus aria-hidden="true" />}
+                  onClick={() => setForm((current) => ({
+                    ...current,
+                    items: [...(current.items || []), { description: "", quantity: 1, unitPrice: "" }],
+                  }))}
+                >
+                  Add item
+                </SecondaryButton>
+              </div>
+              {(form.items || []).map((item, index) => (
+                <div key={`invoice-item-${index}`} className="grid items-end gap-3 rounded-card border border-[var(--color-border)] p-3 sm:grid-cols-[minmax(0,1fr)_8rem_10rem_auto]">
+                  <Input
+                    label={`Description ${index + 1} *`}
+                    required
+                    maxLength={200}
+                    value={item.description}
+                    onChange={(event) => setForm((current) => ({
+                      ...current,
+                      items: current.items.map((currentItem, itemIndex) => itemIndex === index
+                        ? { ...currentItem, description: event.target.value }
+                        : currentItem),
+                    }))}
+                  />
+                  <Input
+                    label="Quantity *"
+                    type="number"
+                    min="1"
+                    step="1"
+                    required
+                    value={item.quantity}
+                    onChange={(event) => setForm((current) => ({
+                      ...current,
+                      items: current.items.map((currentItem, itemIndex) => itemIndex === index
+                        ? { ...currentItem, quantity: event.target.value }
+                        : currentItem),
+                    }))}
+                  />
+                  <Input
+                    label="Unit price *"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    required
+                    hint="Price of one unit, for example one month of the plan."
+                    value={item.unitPrice}
+                    onChange={(event) => setForm((current) => ({
+                      ...current,
+                      items: current.items.map((currentItem, itemIndex) => itemIndex === index
+                        ? { ...currentItem, unitPrice: event.target.value }
+                        : currentItem),
+                    }))}
+                  />
+                  <IconButton
+                    icon={<FiTrash2 aria-hidden="true" />}
+                    aria-label={`Remove invoice item ${index + 1}`}
+                    variant="danger"
+                    disabled={form.items.length <= 1}
+                    onClick={() => setForm((current) => ({
+                      ...current,
+                      items: current.items.filter((_, itemIndex) => itemIndex !== index),
+                    }))}
+                  />
+                </div>
+              ))}
+              <div className="flex flex-wrap justify-end gap-x-6 gap-y-2 border-t border-[var(--color-border)] pt-3 text-sm">
+                <span className="text-muted">Subtotal: {new Intl.NumberFormat("en-IN", { style: "currency", currency: invoiceCurrency }).format(invoiceSubtotal)}</span>
+                <span className="text-muted">GST ({Number(form.gstPercent) || 0}%): {new Intl.NumberFormat("en-IN", { style: "currency", currency: invoiceCurrency }).format(invoiceGstAmount)}</span>
+                <strong className="text-[var(--color-text)]">Total: {formattedInvoiceTotal}</strong>
+              </div>
+            </fieldset>
+          )}
           {(section === "organizations" || section === "branches") && editingRow && (
             <Select
               label="Status"
@@ -1102,9 +1425,6 @@ export default function PlatformSection({ section }) {
           )}
           {section === "users" && editingRow && (
             <>
-              <Select label="Platform role" value={form.role || "support"} onChange={(event) => setForm((current) => ({ ...current, role: event.target.value }))}>
-                {["super_admin", "support", "billing"].map((role) => <option key={role} value={role}>{role.replace("_", " ")}</option>)}
-              </Select>
               <Select label="Status" value={form.status || "active"} onChange={(event) => setForm((current) => ({ ...current, status: event.target.value }))}>
                 <option value="active">Active</option>
                 <option value="inactive">Inactive</option>
@@ -1139,7 +1459,7 @@ export default function PlatformSection({ section }) {
                     <label key={module.key} className="flex items-center gap-2 text-sm text-muted">
                       <input
                         type="checkbox"
-                        disabled={module.comingSoon}
+                        disabled={module.comingSoon || module.status === "coming_soon"}
                         checked={(form.includedModules || []).includes(module.key)}
                         onChange={(event) => setForm((current) => ({
                           ...current,
@@ -1148,7 +1468,7 @@ export default function PlatformSection({ section }) {
                             : (current.includedModules || []).filter((key) => key !== module.key),
                         }))}
                       />
-                      {module.name}{module.comingSoon ? " · Coming soon" : ""}
+                      {module.name}{module.comingSoon || module.status === "coming_soon" ? " · Coming soon" : ""}
                     </label>
                   ))}
                 </div>
@@ -1198,16 +1518,55 @@ export default function PlatformSection({ section }) {
     <FormDialog
       visible={Boolean(actionDialog)}
       onHide={() => setActionDialog(null)}
-      title={actionDialog?.action === "change_plan" ? "Change subscription plan" : "Extend trial"}
+      title={actionDialog?.action === "change_plan"
+        ? "Change subscription plan"
+        : actionDialog?.action === "record_payment"
+          ? "Record payment"
+          : actionDialog?.action === "approve_plan_request" || actionDialog?.action === "reject_plan_request"
+            ? `${actionDialog.action === "approve_plan_request" ? "Approve" : "Reject"} plan-change request`
+            : "Extend trial"}
       onSubmit={submitSubscriptionAction}
       saving={saving}
-      submitLabel={actionDialog?.action === "change_plan" ? "Change plan" : "Extend trial"}
+      submitLabel={actionDialog?.action === "change_plan"
+        ? "Change plan"
+        : actionDialog?.action === "record_payment"
+          ? "Record payment"
+          : actionDialog?.action === "approve_plan_request"
+            ? "Approve request"
+            : actionDialog?.action === "reject_plan_request"
+              ? "Reject request"
+              : "Extend trial"}
     >
       {actionDialog?.action === "change_plan" ? (
         <Select label="Plan *" required value={actionForm.planId || ""} onChange={(event) => setActionForm((current) => ({ ...current, planId: event.target.value }))}>
           <option value="">Select a plan</option>
-          {plans.filter((plan) => plan.isActive).map((plan) => <option key={plan._id} value={plan._id}>{plan.name} · {plan.billingCycle}</option>)}
+          {plans.filter((plan) => plan.isActive && !plan.isSystem && !/^Legacy Unlimited/i.test(plan.name)).map((plan) => <option key={plan._id} value={plan._id}>{plan.name} · {plan.billingCycle}</option>)}
         </Select>
+      ) : actionDialog?.action === "record_payment" ? (
+        <>
+          <Input label="Amount *" type="number" min="0.01" step="0.01" required value={actionForm.amount || ""} onChange={(event) => setActionForm((current) => ({ ...current, amount: event.target.value }))} />
+          <Select label="Payment mode *" required value={actionForm.paymentMethod || ""} onChange={(event) => setActionForm((current) => ({ ...current, paymentMethod: event.target.value }))}>
+            <option value="bank_transfer">Bank transfer</option>
+            <option value="upi">UPI</option>
+            <option value="cash">Cash</option>
+            <option value="cheque">Cheque</option>
+            <option value="other">Other</option>
+          </Select>
+          <Input label="Reference" maxLength={160} value={actionForm.paymentReference || ""} onChange={(event) => setActionForm((current) => ({ ...current, paymentReference: event.target.value }))} />
+          <Input label="Payment date *" type="date" required value={actionForm.paidAt || ""} onChange={(event) => setActionForm((current) => ({ ...current, paidAt: event.target.value }))} />
+        </>
+      ) : ["approve_plan_request", "reject_plan_request"].includes(actionDialog?.action) ? (
+        <>
+          <div className="md:col-span-2 rounded-card border border-[var(--color-border)] bg-[var(--color-app-bg)] p-3 text-sm text-[var(--color-text)]">
+            <p><strong>Requested plan:</strong> {actionDialog.row.planChangeRequest?.requestedPlanId?.name || "—"}</p>
+            {actionDialog.row.planChangeRequest?.preferredStartDate && <p><strong>Preferred start:</strong> <DateCell value={actionDialog.row.planChangeRequest.preferredStartDate} /></p>}
+            {actionDialog.row.planChangeRequest?.note && <p className="mt-2 whitespace-pre-wrap">{actionDialog.row.planChangeRequest.note}</p>}
+          </div>
+          <label className="grid gap-1.5 text-sm font-medium md:col-span-2">
+            {actionDialog.action === "reject_plan_request" ? "Rejection reason *" : "Decision note"}
+            <textarea required={actionDialog.action === "reject_plan_request"} maxLength={2000} rows={3} value={actionForm.decisionNote || ""} onChange={(event) => setActionForm((current) => ({ ...current, decisionNote: event.target.value }))} className="rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-card)] p-3 text-[var(--color-text)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]" />
+          </label>
+        </>
       ) : (
         <Input label="Additional trial days *" type="number" min="1" max="365" required value={actionForm.days || ""} onChange={(event) => setActionForm((current) => ({ ...current, days: event.target.value }))} />
       )}
@@ -1260,7 +1619,7 @@ export default function PlatformSection({ section }) {
       message={confirmAction?.kind === "organization-delete" ? (
         <div className="space-y-3">
           <p>Type <strong>{confirmAction.row.name}</strong> to soft-delete this organization. Its data will be retained.</p>
-          <Input label="Organization name" value={deleteName} onChange={(event) => setDeleteName(event.target.value)} />
+          <EntityNameInput label="Organization name" value={deleteName} onChange={(event) => setDeleteName(event.target.value)} />
         </div>
       ) : confirmAction?.kind === "branch-delete" ? (
         `Delete branch "${confirmAction.row.name}"? This is blocked while the branch contains school data.`

@@ -2,7 +2,18 @@ const ExamSchedule = require("../models/ExamSchedule");
 const ExamResult = require("../models/ExamResult");
 const GradingScheme = require("../models/GradingScheme");
 const Mark = require("../models/Mark");
+const ExamType = require("../models/ExamType");
 const StudentEnrollment = require("../models/StudentEnrollment");
+
+const validateExamTypeWeightages = (types) => {
+  const total = types.reduce((sum, type) => sum + Number(type.weightage || 0), 0);
+  if (Math.abs(total - 100) > 0.01) {
+    throw Object.assign(
+      new Error(`Active exam type weightages must total 100% (currently ${Number(total.toFixed(2))}%)`),
+      { status: 409 },
+    );
+  }
+};
 
 const gradeFor = (percentage, scheme) => {
   const range = [...scheme.ranges]
@@ -32,7 +43,7 @@ const calculateExamResults = async (exam) => {
     academicYearId: exam.academicYearId,
     schoolId: exam.schoolId || null,
   };
-  const [schedules, enrollments, scheme] = await Promise.all([
+  const [schedules, enrollments, scheme, examTypes] = await Promise.all([
     ExamSchedule.find({ ...scope, examId: exam._id })
       .populate("subjectId", "name")
       .sort({ date: 1, startTime: 1, _id: 1 })
@@ -46,7 +57,9 @@ const calculateExamResults = async (exam) => {
       .sort({ rollNumber: 1, _id: 1 })
       .lean(),
     GradingScheme.findOne({ ...scope, isDefault: true }).lean(),
+    ExamType.find({ ...scope, isActive: true }).select("weightage").lean(),
   ]);
+  validateExamTypeWeightages(examTypes);
   if (!schedules.length) throw Object.assign(new Error("Add at least one subject to the exam schedule"), { status: 409 });
   const activeEnrollments = enrollments.filter((enrollment) => enrollment.studentId);
   if (!activeEnrollments.length) throw Object.assign(new Error("The selected class has no active students"), { status: 409 });
@@ -128,4 +141,9 @@ const calculateExamResults = async (exam) => {
   return { count: rankedRows.length, passCount: rankedRows.filter((row) => row.isPassed).length };
 };
 
-module.exports = { calculateExamResults, gradeFor, rankResults };
+module.exports = {
+  calculateExamResults,
+  gradeFor,
+  rankResults,
+  validateExamTypeWeightages,
+};

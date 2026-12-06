@@ -1,16 +1,17 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSelector } from "react-redux";
-import { FiBookOpen, FiGrid, FiLayers, FiPlus, FiUsers } from "react-icons/fi";
+import { useNavigate } from "react-router-dom";
+import { FiBookOpen, FiClock, FiFileText, FiPlus, FiUsers } from "react-icons/fi";
 import API from "../services/api";
 import FormDialog from "../components/UI/FormDialog";
 import Input from "../components/UI/Input";
+import { EntityNameInput } from "../components/UI/ValidatedInputs";
 import PageHeader from "../components/UI/PageHeader";
-import PremiumCard from "../components/UI/PremiumCard";
 import PremiumDataTable from "../components/UI/PremiumDataTable";
 import PrimaryButton from "../components/UI/PrimaryButton";
-import SecondaryButton from "../components/UI/SecondaryButton";
 import Select from "../components/UI/Select";
 import StatCard from "../components/UI/StatCard";
+import ViewDialog from "../components/UI/ViewDialog";
 import { DateCell, PersonCell, StatusBadge } from "../components/UI/tableTemplates";
 import { notify } from "../utils/toast.jsx";
 import { usePermission } from "../features/auth/permissions";
@@ -18,851 +19,526 @@ import { usePermission } from "../features/auth/permissions";
 const EMPTY_FORM = {
   title: "",
   description: "",
-  teacherId: "",
   classId: "",
   subjectId: "",
+  dueDate: "",
+  allowLateSubmission: false,
+  allowMarkAsDone: false,
+  maxMarks: "",
 };
-const classLabel = (schoolClass) =>
-  schoolClass ? `${schoolClass.className} - ${schoolClass.section}` : "Class unavailable";
 const optionData = (response) =>
   Array.isArray(response?.data?.data) ? response.data.data : [];
+const classLabel = (schoolClass) =>
+  schoolClass ? `${schoolClass.className} · ${schoolClass.section}` : "Class unavailable";
+const statusFor = (assignment) =>
+  assignment.status || (new Date(assignment.dueDate).getTime() < Date.now() ? "overdue" : "active");
 
 export default function AssignmentPage() {
+  const navigate = useNavigate();
   const user = useSelector((state) => state.auth.user);
-  const isAdmin = user?.role === "admin";
-  const canCreateAssignments = usePermission("assignments", "create");
-  const canEditAssignments = usePermission("assignments", "edit");
-  const canEditClasses = usePermission("classes", "edit");
+  const selectedYearId = useSelector((state) => state.academicYear.selectedYearId);
+  const selectedYear = useSelector((state) =>
+    state.academicYear.years.find((year) => year._id === selectedYearId),
+  );
+  const yearReadOnly = selectedYear?.status === "closed";
+  const isTeacher = user?.role === "teacher";
+  const userId = user?._id || user?.id || "";
+  const canCreate = usePermission("assignments", "create") && !yearReadOnly;
+  const canEdit = usePermission("assignments", "edit") && !yearReadOnly;
+  const canDelete = usePermission("assignments", "delete") && !yearReadOnly;
   const [assignments, setAssignments] = useState([]);
-  const [teachers, setTeachers] = useState([]);
-  const [classes, setClasses] = useState([]);
-  const [subjects, setSubjects] = useState([]);
-  const [teacherFilter, setTeacherFilter] = useState("");
-  const [classFilter, setClassFilter] = useState("");
-  const [subjectFilter, setSubjectFilter] = useState("");
-  const [search, setSearch] = useState("");
-  const [refresh, setRefresh] = useState(0);
-  const [optionsRefresh, setOptionsRefresh] = useState(0);
-  const [modalOpen, setModalOpen] = useState(false);
-  const [editAssignment, setEditAssignment] = useState(null);
-  const [form, setForm] = useState(EMPTY_FORM);
-  const [formErrors, setFormErrors] = useState({});
+  const [mappings, setMappings] = useState([]);
   const [loading, setLoading] = useState(true);
   const [optionsLoading, setOptionsLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
   const [pageError, setPageError] = useState("");
-  const [optionsError, setOptionsError] = useState("");
-  const [savingAssignment, setSavingAssignment] = useState(false);
-  const [classworkOpen, setClassworkOpen] = useState(false);
-  const [classworkSaving, setClassworkSaving] = useState(false);
-  const [classworkForm, setClassworkForm] = useState({
-    title: "",
-    description: "",
-    classId: "",
-    subjectId: "",
-    dueDate: "",
-  });
+  const [refresh, setRefresh] = useState(0);
+  const [classFilter, setClassFilter] = useState("");
+  const [statusFilter, setStatusFilter] = useState("");
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [editing, setEditing] = useState(null);
+  const [viewing, setViewing] = useState(null);
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [attachmentFile, setAttachmentFile] = useState(null);
+  const [removeAttachment, setRemoveAttachment] = useState(false);
 
-  const [selectedClassId, setSelectedClassId] = useState("");
-  const [selectedTeacherId, setSelectedTeacherId] = useState("");
-  const [classTeacherFilter, setClassTeacherFilter] = useState("");
-  const [savingClassTeacher, setSavingClassTeacher] = useState(false);
+  const classes = useMemo(() => {
+    const byId = new Map();
+    mappings.forEach((mapping) => {
+      if (mapping.classId?._id) byId.set(String(mapping.classId._id), mapping.classId);
+    });
+    return [...byId.values()].sort((left, right) =>
+      classLabel(left).localeCompare(classLabel(right)),
+    );
+  }, [mappings]);
 
-  useEffect(() => {
-    let active = true;
-    const requests = [
-      API.get("/classes", { params: { page: 1, limit: 100 } }),
-      API.get("/subjects", { params: { limit: 100 } }),
-    ];
-    if (isAdmin && (canCreateAssignments || canEditAssignments || canEditClasses)) {
-      requests.push(API.get("/teachers", { params: { page: 1, limit: 100, status: "active" } }));
+  const subjects = useMemo(
+    () => [...new Map(mappings
+      .filter((mapping) => String(mapping.classId?._id) === String(form.classId))
+      .map((mapping) => mapping.subjectId)
+      .filter((subject) => subject?._id)
+      .map((subject) => [String(subject._id), subject])).values()],
+    [form.classId, mappings],
+  );
+
+  const loadAssignments = useCallback(async () => {
+    setLoading(true);
+    try {
+      const response = await API.get("/portal/assignments/manage");
+      setAssignments(optionData(response));
+      setPageError("");
+    } catch (error) {
+      const message = error.response?.data?.message || "Unable to load classwork";
+      setPageError(message);
+      notify.error(message);
+    } finally {
+      setLoading(false);
     }
-
-    Promise.all(requests)
-      .then(([classResponse, subjectResponse, teacherResponse]) => {
-        if (!active) return;
-        setClasses(optionData(classResponse));
-        setSubjects(optionData(subjectResponse));
-        if (teacherResponse) setTeachers(optionData(teacherResponse));
-        setOptionsError("");
-      })
-      .catch((error) => {
-        if (!active) return;
-        const message = error.response?.data?.message || "Failed to load assignment options";
-        setOptionsError(message);
-        notify.error(message);
-      })
-      .finally(() => {
-        if (active) setOptionsLoading(false);
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [isAdmin, canCreateAssignments, canEditAssignments, canEditClasses, optionsRefresh]);
+  }, []);
 
   useEffect(() => {
     let active = true;
-    API.get("/assignments", { params: { page: 1, limit: 100 } })
-      .then((response) => {
-        if (!active) return;
-        setAssignments(optionData(response));
-        setPageError("");
-      })
-      .catch((error) => {
-        if (!active) return;
-        const message = error.response?.data?.message || "Failed to load teacher assignments";
-        setPageError(message);
-        notify.error(message);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-
+    const timeoutId = window.setTimeout(() => {
+      setOptionsLoading(true);
+      API.get("/portal/assignments/options")
+        .then((response) => {
+          if (active) setMappings(optionData(response));
+        })
+        .catch((error) => {
+          if (!active) return;
+          const message = error.response?.data?.message || "Unable to load class and subject options";
+          setPageError(message);
+          notify.error(message);
+        })
+        .finally(() => {
+          if (active) setOptionsLoading(false);
+        });
+    }, 0);
     return () => {
       active = false;
+      window.clearTimeout(timeoutId);
     };
-  }, [refresh]);
+  }, [selectedYearId]);
 
-  const filteredAssignments = useMemo(
-    () =>
-      assignments.filter((assignment) => {
-        if (teacherFilter && assignment.teacherId?._id !== teacherFilter) return false;
-        if (classFilter && assignment.classId?._id !== classFilter) return false;
-        if (subjectFilter && assignment.subjectId?._id !== subjectFilter) return false;
-        return true;
-      }),
-    [assignments, classFilter, subjectFilter, teacherFilter],
+  useEffect(() => {
+    const timeoutId = window.setTimeout(loadAssignments, 0);
+    return () => window.clearTimeout(timeoutId);
+  }, [loadAssignments, refresh, selectedYearId]);
+
+  const visibleAssignments = useMemo(
+    () => assignments.filter((assignment) => {
+      if (classFilter && String(assignment.classId?._id) !== classFilter) return false;
+      if (statusFilter && statusFor(assignment) !== statusFilter) return false;
+      return true;
+    }),
+    [assignments, classFilter, statusFilter],
   );
 
   const stats = useMemo(() => ({
-    allocations: assignments.length,
-    teachers: new Set(assignments.map((item) => item.teacherId?._id).filter(Boolean)).size,
-    classes: new Set(assignments.map((item) => item.classId?._id).filter(Boolean)).size,
-    subjects: new Set(assignments.map((item) => item.subjectId?._id).filter(Boolean)).size,
+    total: assignments.length,
+    upcoming: assignments.filter((assignment) => statusFor(assignment) === "active").length,
+    overdue: assignments.filter((assignment) => statusFor(assignment) === "overdue").length,
+    classes: new Set(assignments.map((assignment) => assignment.classId?._id).filter(Boolean)).size,
   }), [assignments]);
 
-  const filteredClasses = useMemo(
-    () =>
-      classes.filter((schoolClass) => {
-        if (classTeacherFilter === "unassigned") return !schoolClass.classTeacherId;
-        if (classTeacherFilter) return schoolClass.classTeacherId?._id === classTeacherFilter;
-        return true;
-      }),
-    [classes, classTeacherFilter],
-  );
+  const closeDialog = () => {
+    setDialogOpen(false);
+    setEditing(null);
+    const classId = classes.length === 1 ? String(classes[0]._id) : "";
+    const classSubjects = mappings.filter((mapping) =>
+      String(mapping.classId?._id) === classId && mapping.subjectId?._id);
+    const uniqueSubjects = [...new Set(classSubjects.map((mapping) => String(mapping.subjectId._id)))];
+    setForm({
+      ...EMPTY_FORM,
+      classId,
+      subjectId: uniqueSubjects.length === 1 ? uniqueSubjects[0] : "",
+    });
+    setAttachmentFile(null);
+    setRemoveAttachment(false);
+  };
 
-  const assignmentColumns = useMemo(() => [
+  const openCreate = () => {
+    if (!selectedYearId || yearReadOnly) {
+      notify.warning(yearReadOnly ? "This academic year is closed and read-only" : "Select an academic year first");
+      return;
+    }
+    if (!classes.length) {
+      notify.warning("Assign subjects to a class first in Classes > Subjects");
+      return;
+    }
+    setEditing(null);
+    setForm(EMPTY_FORM);
+    setAttachmentFile(null);
+    setRemoveAttachment(false);
+    setDialogOpen(true);
+  };
+
+  const openEdit = (assignment) => {
+    setViewing(null);
+    setEditing(assignment);
+    setForm({
+      title: assignment.title || "",
+      description: assignment.description || "",
+      classId: assignment.classId?._id || "",
+      subjectId: assignment.subjectId?._id || "",
+      dueDate: assignment.dueDate ? new Date(assignment.dueDate).toISOString().slice(0, 10) : "",
+      allowLateSubmission: Boolean(assignment.allowLateSubmission),
+      allowMarkAsDone: Boolean(assignment.allowMarkAsDone),
+      maxMarks: assignment.maxMarks ?? "",
+    });
+    setAttachmentFile(null);
+    setRemoveAttachment(false);
+    setDialogOpen(true);
+  };
+
+  const submitClasswork = async () => {
+    if (!form.classId || !form.subjectId || !form.title.trim() || !form.dueDate) {
+      notify.error("Complete the required classwork fields");
+      return false;
+    }
+    const payload = new FormData();
+    Object.entries(form).forEach(([key, value]) => payload.append(key, value));
+    payload.append("removeAttachment", String(removeAttachment));
+    if (attachmentFile) payload.append("attachment", attachmentFile);
+
+    setSaving(true);
+    try {
+      if (editing) {
+        await API.put(`/portal/assignments/${editing._id}`, payload);
+        notify.success("Classwork updated");
+      } else {
+        await API.post("/portal/assignments", payload);
+        notify.success("Classwork added");
+      }
+      closeDialog();
+      setRefresh((value) => value + 1);
+      return true;
+    } catch (error) {
+      notify.error(error.response?.data?.message || "Unable to save classwork");
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const deleteClasswork = async (assignment) => {
+    try {
+      await API.delete(`/portal/assignments/${assignment._id}`);
+      notify.success("Classwork deleted");
+      setRefresh((value) => value + 1);
+      return true;
+    } catch (error) {
+      notify.error(error.response?.data?.message || "Unable to delete classwork");
+      return false;
+    }
+  };
+
+  const downloadAttachment = async (assignment, portal = false) => {
+    try {
+      const endpoint = portal
+        ? `/portal/assignments/${assignment._id}/attachment`
+        : `/portal/assignments/manage/${assignment._id}/attachment`;
+      const response = await API.get(endpoint, { responseType: "blob" });
+      const url = URL.createObjectURL(response.data);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = assignment.attachment?.originalName || "classwork-attachment";
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      notify.error(error.response?.data?.message || "Unable to download attachment");
+    }
+  };
+
+  const columns = useMemo(() => [
     {
-      field: "teacherId.name",
-      header: "Teacher",
+      field: "title",
+      header: "Classwork",
       body: (assignment) => (
-        <PersonCell
-          name={assignment.teacherId?.name || "Teacher"}
-          subtext={
-            assignment.teacherId?.email ||
-            assignment.teacherId?.teacherProfile?.employeeId
-          }
-        />
+        <div className="min-w-[12rem]">
+          <p className="font-semibold text-[var(--color-text)]">{assignment.title}</p>
+          {assignment.description && <p className="mt-1 line-clamp-1 text-xs text-muted">{assignment.description}</p>}
+        </div>
       ),
       style: { minWidth: "15rem" },
     },
     {
       field: "classId.className",
-      header: "Class",
-      body: (assignment) => (
-        <StatusBadge status={classLabel(assignment.classId)} />
-      ),
-      style: { minWidth: "11rem" },
+      header: "Class & section",
+      body: (assignment) => classLabel(assignment.classId),
+      style: { minWidth: "9rem" },
     },
     {
       field: "subjectId.name",
       header: "Subject",
-      body: (assignment) => (
-        <StatusBadge status={assignment.subjectId?.name || "Subject unavailable"} />
-      ),
-      style: { minWidth: "11rem" },
+      body: (assignment) => assignment.subjectId?.name || "—",
+      style: { minWidth: "8rem" },
     },
     {
-      field: "title",
-      header: "Title / Notes",
-      body: (assignment) => {
-        const title = assignment.title || "Subject teaching assignment";
-        const description = assignment.description || "";
-        return (
-          <div
-            className="max-w-sm min-w-0"
-            title={[title, description].filter(Boolean).join("\n")}
-          >
-            <p className="truncate text-table-cell font-medium text-[var(--color-text)]">{title}</p>
-            <p className="mt-0.5 truncate text-muted-copy text-muted">
-              {description || "No notes"}
-            </p>
-          </div>
-        );
-      },
-      style: { minWidth: "16rem" },
-    },
-    {
-      field: "createdAt",
-      header: "Created",
-      body: (assignment) => <DateCell value={assignment.createdAt} />,
+      field: "teacherId.name",
+      header: "Teacher",
+      body: (assignment) => <PersonCell name={assignment.teacherId?.name || assignment.createdBy?.name || user?.name || "Teacher"} />,
       style: { minWidth: "10rem" },
     },
-  ], []);
-
-  const classTeacherColumns = useMemo(() => [
     {
-      field: "className",
-      header: "Class",
-      body: (schoolClass) => (
-        <StatusBadge status={classLabel(schoolClass)} />
+      field: "dueDate",
+      header: "Due date",
+      body: (assignment) => <DateCell value={assignment.dueDate} />,
+      style: { minWidth: "8rem" },
+    },
+    {
+      field: "submittedCount",
+      header: "Submitted",
+      body: (assignment) => (
+        <span className="tabular-nums text-[var(--color-text)]">
+          {assignment.submittedCount ?? 0} / {assignment.totalStudents ?? 0}
+        </span>
       ),
-      style: { minWidth: "11rem" },
+      style: { minWidth: "8rem" },
     },
     {
-      field: "classTeacherId.name",
-      header: "Class teacher",
-      body: (schoolClass) => (
-        <PersonCell
-          name={schoolClass.classTeacherId?.name || "Not assigned"}
-          subtext={schoolClass.classTeacherId?.email}
-        />
-      ),
-      style: { minWidth: "15rem" },
-    },
-    {
-      field: "classTeacherId.teacherProfile.employeeId",
-      header: "Employee ID",
-      body: (schoolClass) =>
-        schoolClass.classTeacherId?.teacherProfile?.employeeId || "—",
-      style: { minWidth: "9rem" },
-    },
-    {
-      field: "classTeacherId",
+      field: "status",
       header: "Status",
-      sortable: false,
-      body: (schoolClass) => (
-        <StatusBadge status={schoolClass.classTeacherId ? "Assigned" : "Unassigned"} />
+      body: (assignment) => <StatusBadge status={statusFor(assignment)} />,
+      style: { minWidth: "7rem" },
+    },
+    {
+      field: "submissions",
+      header: "Submissions",
+      body: (assignment) => (
+        <PrimaryButton
+          className="min-h-9 px-3 py-1.5 text-xs"
+          onClick={() => navigate(`/assignments/${assignment._id}/submissions`)}
+        >
+          Submissions
+        </PrimaryButton>
       ),
+      sortable: false,
       style: { minWidth: "9rem" },
     },
-  ], []);
+  ], [navigate, user?.name]);
 
-  const resetFilters = () => {
-    setSearch("");
-    setTeacherFilter("");
-    setClassFilter("");
-    setSubjectFilter("");
-  };
+  const rowActions = useMemo(() => ({
+    getLabel: (assignment) => assignment.title,
+    view: (assignment) => setViewing(assignment),
+    edit: canEdit ? openEdit : undefined,
+    delete: canDelete ? deleteClasswork : undefined,
+    canEdit: (assignment) => canEdit && (!isTeacher || String(assignment.createdBy?._id) === String(userId)),
+    canDelete: (assignment) => canDelete && (!isTeacher || String(assignment.createdBy?._id) === String(userId)),
+  }), [canDelete, canEdit, isTeacher, userId]);
 
-  const openCreateDialog = () => {
-    setEditAssignment(null);
-    setForm(EMPTY_FORM);
-    setFormErrors({});
-    setModalOpen(true);
-  };
-
-  const openEditDialog = (assignment) => {
-    setEditAssignment(assignment);
-    setForm({
-      title: assignment.title || "",
-      description: assignment.description || "",
-      teacherId: assignment.teacherId?._id || "",
-      classId: assignment.classId?._id || "",
-      subjectId: assignment.subjectId?._id || "",
-    });
-    setFormErrors({});
-    setModalOpen(true);
-  };
-
-  const closeDialog = () => {
-    setModalOpen(false);
-    setEditAssignment(null);
-    setFormErrors({});
-  };
-
-  const updateFormField = (field, value) => {
+  const setField = (field, value) =>
     setForm((current) => ({ ...current, [field]: value }));
-    setFormErrors((current) => ({ ...current, [field]: "" }));
-  };
-
-  const handleAssignmentSubmit = async () => {
-    const nextErrors = {};
-    if (!form.title.trim()) nextErrors.title = "Enter a title.";
-    if (form.title.trim().length > 120) nextErrors.title = "Title must be 120 characters or fewer.";
-    if (form.description.length > 1000) nextErrors.description = "Description must be 1,000 characters or fewer.";
-    if (!form.teacherId) nextErrors.teacherId = "Select a teacher.";
-    if (!form.classId) nextErrors.classId = "Select a class.";
-    if (!form.subjectId) nextErrors.subjectId = "Select a subject.";
-    setFormErrors(nextErrors);
-    if (Object.keys(nextErrors).length) return false;
-
-    const payload = {
-      teacherId: form.teacherId,
-      classId: form.classId,
-      subjectId: form.subjectId,
-      title: form.title.trim(),
-      description: form.description.trim(),
-    };
-
-    setSavingAssignment(true);
-    try {
-      await notify.promise(
-        editAssignment
-          ? API.put(`/assignments/${editAssignment._id}`, payload)
-          : API.post("/assignments", {
-            teacherId: payload.teacherId,
-            allocations: [{ classId: payload.classId, subjectId: payload.subjectId }],
-            title: payload.title,
-            description: payload.description,
-          }),
-        {
-          loading: "Saving assignment...",
-          success: (result) => result.data.emailSent === false
-            ? { type: "warning", message: result.data.message || "Assignment saved, but the teacher could not be notified." }
-            : result.data.message || "Teacher assignment saved",
-          error: (requestError) => requestError.response?.data?.message ||
-            `Unable to ${editAssignment ? "update" : "save"} teacher assignment`,
-        },
-      );
-
-      setModalOpen(false);
-      setEditAssignment(null);
-      setLoading(true);
-      setRefresh((value) => value + 1);
-      return true;
-    } catch (error) {
-      notify.error(
-        error.response?.data?.message ||
-          `Unable to ${editAssignment ? "update" : "save"} teacher assignment`,
-      );
-      return false;
-    } finally {
-      setSavingAssignment(false);
-    }
-  };
-
-  const handleClassworkSubmit = async () => {
-    if (!classworkForm.title.trim() || !classworkForm.classId || !classworkForm.subjectId || !classworkForm.dueDate) {
-      notify.warning("Enter a title, class, subject, and due date");
-      return false;
-    }
-    setClassworkSaving(true);
-    try {
-      await notify.promise(
-        API.post("/portal/assignments", {
-          ...classworkForm,
-          title: classworkForm.title.trim(),
-          description: classworkForm.description.trim(),
-        }),
-        {
-          loading: "Publishing classwork...",
-          success: "Classwork published to the student portal",
-          error: (requestError) => requestError.response?.data?.message || "Unable to publish classwork",
-        },
-      );
-      setClassworkOpen(false);
-      setClassworkForm({ title: "", description: "", classId: "", subjectId: "", dueDate: "" });
-      return true;
-    } catch (error) {
-      notify.error(error.response?.data?.message || "Unable to publish classwork");
-      return false;
-    } finally {
-      setClassworkSaving(false);
-    }
-  };
-
-  const handleDelete = async (assignment) => {
-    try {
-      await notify.promise(
-        API.delete(`/assignments/${assignment._id}`),
-        {
-          loading: "Deleting assignment...",
-          success: "Teacher assignment removed",
-          error: (requestError) => requestError.response?.data?.message || "Unable to remove teacher assignment",
-        },
-      );
-      setLoading(true);
-      setRefresh((value) => value + 1);
-    } catch (error) {
-      notify.error(error.response?.data?.message || "Unable to remove teacher assignment");
-    }
-  };
-
-  const updateClassTeacher = async (classId, teacherId) => {
-    const response = await API.patch(`/classes/${classId}/class-teacher`, {
-      teacherId: teacherId || null,
-    });
-    setClasses((current) =>
-      current.map((schoolClass) =>
-        schoolClass._id === classId ? response.data.data : schoolClass,
-      ),
-    );
-    return response.data.data;
-  };
-
-  const handleClassTeacherSave = async (event) => {
-    event.preventDefault();
-    if (!selectedClassId) {
-      notify.warning("Select a class");
-      return;
-    }
-    setSavingClassTeacher(true);
-    try {
-      await notify.promise(
-        updateClassTeacher(selectedClassId, selectedTeacherId),
-        {
-          loading: "Updating class teacher...",
-          success: selectedTeacherId
-            ? "Class teacher assignment saved"
-            : "Class teacher assignment removed",
-          error: (requestError) => requestError.response?.data?.message || "Unable to update class teacher",
-        },
-      );
-    } catch (error) {
-      notify.error(error.response?.data?.message || "Unable to update class teacher");
-    } finally {
-      setSavingClassTeacher(false);
-    }
-  };
-
-  const editClassTeacher = (schoolClass) => {
-    setSelectedClassId(schoolClass._id);
-    setSelectedTeacherId(schoolClass.classTeacherId?._id || "");
-    window.scrollTo({ top: 0, behavior: "smooth" });
-  };
-
-  const removeClassTeacher = async (schoolClass) => {
-    if (!schoolClass.classTeacherId) return;
-    try {
-      await notify.promise(
-        updateClassTeacher(schoolClass._id, ""),
-        {
-          loading: "Removing class teacher...",
-          success: (updatedClass) => `Class teacher removed from ${classLabel(updatedClass)}`,
-          error: (requestError) => requestError.response?.data?.message || "Unable to remove class teacher",
-        },
-      );
-      if (selectedClassId === schoolClass._id) setSelectedTeacherId("");
-    } catch (error) {
-      notify.error(error.response?.data?.message || "Unable to remove class teacher");
-    }
-  };
-
-  const handleClassChange = (classId) => {
-    setSelectedClassId(classId);
-    const schoolClass = classes.find((item) => item._id === classId);
-    setSelectedTeacherId(schoolClass?.classTeacherId?._id || "");
-  };
-
-  const selectedClass = classes.find((schoolClass) => schoolClass._id === selectedClassId);
-  const assignmentFilters = (
-    <>
-      {isAdmin && (
-        <div className="w-full sm:w-44">
-          <Select
-            name="assignment-teacher-filter"
-            aria-label="Filter by teacher"
-            value={teacherFilter}
-            disabled={optionsLoading}
-            onChange={(event) => setTeacherFilter(event.target.value)}
-          >
-            <option value="">All teachers</option>
-            {teachers.map((teacher) => (
-              <option key={teacher._id} value={teacher._id}>{teacher.name}</option>
-            ))}
-          </Select>
-        </div>
-      )}
-      <div className="w-full sm:w-40">
-        <Select
-          name="assignment-class-filter"
-          aria-label="Filter by class"
-          value={classFilter}
-          disabled={optionsLoading}
-          onChange={(event) => setClassFilter(event.target.value)}
-        >
-          <option value="">All classes</option>
-          {classes.map((schoolClass) => (
-            <option key={schoolClass._id} value={schoolClass._id}>{classLabel(schoolClass)}</option>
-          ))}
-        </Select>
-      </div>
-      <div className="w-full sm:w-40">
-        <Select
-          name="assignment-subject-filter"
-          aria-label="Filter by subject"
-          value={subjectFilter}
-          disabled={optionsLoading}
-          onChange={(event) => setSubjectFilter(event.target.value)}
-        >
-          <option value="">All subjects</option>
-          {subjects.map((subject) => (
-            <option key={subject._id} value={subject._id}>{subject.name}</option>
-          ))}
-        </Select>
-      </div>
-      {(search || teacherFilter || classFilter || subjectFilter) && (
-        <SecondaryButton onClick={resetFilters}>Reset</SecondaryButton>
-      )}
-    </>
-  );
-
-  const classTeacherFilters = (
-    <div className="w-full sm:w-56">
-      <Select
-        name="class-teacher-filter"
-        aria-label="Filter class teacher assignments"
-        value={classTeacherFilter}
-        disabled={optionsLoading}
-        onChange={(event) => setClassTeacherFilter(event.target.value)}
-      >
-        <option value="">All class teachers</option>
-        <option value="unassigned">Unassigned</option>
-        {teachers.map((teacher) => (
-          <option key={teacher._id} value={teacher._id}>{teacher.name}</option>
-        ))}
-      </Select>
-    </div>
-  );
 
   return (
-    <section className="min-h-full space-y-6 p-4 sm:p-6 lg:p-8">
+    <section className="space-y-6">
       <PageHeader
-        title="Teacher Assignments"
-        subtitle="Allocate teachers to classes and subjects."
-        breadcrumbs={[{ label: "Dashboard", to: "/dashboard" }, "Teacher Assignments"]}
-        actions={canCreateAssignments && (
-          <>
-            <PrimaryButton
-              onClick={() => setClassworkOpen(true)}
-              icon={<FiPlus aria-hidden="true" />}
-              disabled={optionsLoading || Boolean(optionsError)}
-            >
-              Add Classwork
-            </PrimaryButton>
-            {isAdmin && <PrimaryButton
-                onClick={openCreateDialog}
-                icon={<FiPlus aria-hidden="true" />}
-                disabled={optionsLoading || Boolean(optionsError)}
-              >
-                Assign Teacher
-              </PrimaryButton>}
-          </>
+        title="Assignments"
+        description="Create and manage classwork for students and parents."
+        breadcrumbs={[{ label: "Dashboard", to: "/dashboard" }, "Assignments"]}
+        actions={canCreate && (
+          <PrimaryButton icon={<FiPlus aria-hidden="true" />} onClick={openCreate}>
+            Add Classwork
+          </PrimaryButton>
         )}
       />
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <StatCard
-          label="Total allocations"
-          value={loading ? "—" : stats.allocations}
-          icon={<FiLayers />}
-        />
-        <StatCard
-          label="Teachers assigned"
-          value={loading ? "—" : stats.teachers}
-          icon={<FiUsers />}
-        />
-        <StatCard
-          label="Classes covered"
-          value={loading ? "—" : stats.classes}
-          icon={<FiGrid />}
-        />
-        <StatCard
-          label="Subjects covered"
-          value={loading ? "—" : stats.subjects}
-          icon={<FiBookOpen />}
-        />
-      </div>
-
-      {optionsError && (
-        <PremiumCard className="!p-4">
-          <div role="alert" className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-sm text-[var(--color-text)]">{optionsError}</p>
-            <SecondaryButton
-              onClick={() => {
-                setOptionsLoading(true);
-                setOptionsError("");
-                setOptionsRefresh((value) => value + 1);
-              }}
-            >
-              Retry loading options
-            </SecondaryButton>
-          </div>
-        </PremiumCard>
+      {yearReadOnly && (
+        <p role="status" className="rounded-card border border-[var(--color-border)] bg-[var(--color-app-bg)] px-4 py-3 text-sm text-muted">
+          This academic year is closed. Classwork is read-only.
+        </p>
       )}
+
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <StatCard label="Total classwork" value={stats.total} icon={<FiBookOpen />} loading={loading} />
+        <StatCard label="Upcoming" value={stats.upcoming} icon={<FiClock />} loading={loading} />
+        <StatCard label="Overdue" value={stats.overdue} icon={<FiFileText />} loading={loading} />
+        <StatCard label="Classes" value={stats.classes} icon={<FiUsers />} loading={loading} />
+      </div>
 
       <PremiumDataTable
         permissionModule="assignments"
-        columns={assignmentColumns}
-        data={filteredAssignments}
-        loading={loading}
+        columns={columns}
+        data={visibleAssignments}
+        loading={loading || optionsLoading}
         error={pageError}
         onRetry={() => {
-          setPageError("");
-          setLoading(true);
           setRefresh((value) => value + 1);
+          setPageError("");
         }}
-        title="Teacher to class and subject"
-        subtitle="Search and filter the loaded teacher allocations."
-        searchPlaceholder="Search teacher, class, subject, or title..."
-        searchValue={search}
-        onSearchChange={setSearch}
-        filters={assignmentFilters}
-        rowActions={isAdmin ? {
-          edit: openEditDialog,
-          delete: handleDelete,
-          getLabel: (assignment) => assignment.title || "teacher assignment",
-        } : undefined}
-        emptyTitle="No teacher assignments"
-        emptyMessage="No allocations match your search and filters."
-        rows={10}
-        rowsPerPageOptions={[10, 25, 50]}
-        globalFilterFields={[
-          "title",
-          "description",
-          "teacherId.name",
-          "teacherId.email",
-          "classId.className",
-          "classId.section",
-          "subjectId.name",
-        ]}
+        title="Classwork"
+        subtitle="Classwork appears in the student and parent portal for its class and academic year."
+        searchPlaceholder="Search classwork"
+        filters={(
+          <div className="flex flex-wrap gap-2">
+            <Select aria-label="Filter by class" value={classFilter} onChange={(event) => setClassFilter(event.target.value)}>
+              <option value="">All classes</option>
+              {classes.map((schoolClass) => <option key={schoolClass._id} value={schoolClass._id}>{classLabel(schoolClass)}</option>)}
+            </Select>
+            <Select aria-label="Filter by status" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+              <option value="">All statuses</option>
+              <option value="active">Active</option>
+              <option value="overdue">Overdue</option>
+              <option value="closed">Closed</option>
+            </Select>
+          </div>
+        )}
+        onAdd={canCreate ? openCreate : undefined}
+        addLabel="Add Classwork"
+        rowActions={rowActions}
+        emptyTitle="No classwork yet"
+        emptyMessage="Create classwork with a class, mapped subject, and due date to show it in the student and parent portal."
       />
 
-      {isAdmin && canEditClasses && (
-        <PremiumCard>
-          <div className="mb-5">
-            <h2 className="premium-heading text-section-title font-semibold text-[var(--color-text)]">
-              Class teacher assignments
-            </h2>
-            <p className="mt-1 text-muted-copy text-muted">Assign one teacher to each class.</p>
-          </div>
-          {!optionsError && (
-            <>
-              <form
-                onSubmit={handleClassTeacherSave}
-                className="mb-5 grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end"
-              >
-                <Select
-                  label="Class"
-                  name="class-teacher-class"
-                  value={selectedClassId}
-                  disabled={optionsLoading}
-                  onChange={(event) => handleClassChange(event.target.value)}
-                >
-                  <option value="">Select class</option>
-                  {classes.map((schoolClass) => (
-                    <option key={schoolClass._id} value={schoolClass._id}>{classLabel(schoolClass)}</option>
-                  ))}
-                </Select>
-                <Select
-                  label="Class teacher"
-                  name="class-teacher-teacher"
-                  value={selectedTeacherId}
-                  disabled={optionsLoading}
-                  onChange={(event) => setSelectedTeacherId(event.target.value)}
-                >
-                  <option value="">No class teacher</option>
-                  {teachers.map((teacher) => (
-                    <option key={teacher._id} value={teacher._id}>{teacher.name}</option>
-                  ))}
-                </Select>
-                <PrimaryButton
-                  type="submit"
-                  disabled={!selectedClassId || savingClassTeacher || optionsLoading}
-                  loading={savingClassTeacher}
-                >
-                  {selectedClass?.classTeacherId ? "Update" : "Assign"}
-                </PrimaryButton>
-              </form>
-
-              <PremiumDataTable
-                permissionModule="classes"
-                key={classTeacherFilter}
-                columns={classTeacherColumns}
-                data={filteredClasses}
-                loading={optionsLoading}
-                title="Class directory"
-                subtitle="Review and update class teacher assignments."
-                searchPlaceholder="Search classes..."
-                filters={classTeacherFilters}
-                rowActions={{
-                  edit: editClassTeacher,
-                  delete: removeClassTeacher,
-                  permissionActions: { delete: "edit" },
-                  getLabel: classLabel,
-                }}
-                emptyTitle="No classes match"
-                emptyMessage="Try another class teacher filter."
-                rows={8}
-                rowsPerPageOptions={[8]}
-                globalFilterFields={[
-                  "className",
-                  "section",
-                  "classTeacherId.name",
-                  "classTeacherId.email",
-                  "classTeacherId.teacherProfile.employeeId",
-                ]}
-              />
-            </>
-          )}
-        </PremiumCard>
-      )}
-
-      {isAdmin && (canCreateAssignments || canEditAssignments) && (
-        <FormDialog
-          visible={modalOpen}
-          onHide={closeDialog}
-          title={editAssignment ? "Edit teacher assignment" : "Assign teacher"}
-          onSubmit={handleAssignmentSubmit}
-          saving={savingAssignment}
-          submitLabel={editAssignment ? "Save changes" : "Assign teacher"}
-          className="sm:max-w-3xl"
+      <FormDialog
+        visible={dialogOpen}
+        onHide={closeDialog}
+        title={editing ? "Edit classwork" : "Add classwork"}
+        subtitle="Choose a class and one of its assigned subjects."
+        size="lg"
+        onSubmit={submitClasswork}
+        saving={saving}
+        submitLabel={editing ? "Save changes" : "Add Classwork"}
+        submitDisabled={optionsLoading || !classes.length}
+      >
+        {!classes.length && !optionsLoading && (
+          <p role="status" className="rounded-control border border-[var(--color-border)] bg-[var(--color-app-bg)] p-3 text-sm text-muted md:col-span-2">
+            Assign subjects to a class first in Classes &gt; Subjects.
+          </p>
+        )}
+        <EntityNameInput
+          label="Title *"
+          required
+          value={form.title}
+          onChange={(event) => setField("title", event.target.value)}
+          placeholder="e.g. Fractions practice"
+        />
+        <Input
+          label="Due date *"
+          required
+          type="date"
+          value={form.dueDate}
+          onChange={(event) => setField("dueDate", event.target.value)}
+        />
+        <Select
+          label="Class *"
+          required
+          value={form.classId}
+          disabled={optionsLoading}
+          onChange={(event) => setForm((current) => ({ ...current, classId: event.target.value, subjectId: "" }))}
         >
-          <div className="sm:col-span-2">
-            <Input
-              label="Title *"
-              name="assignment-title"
-              value={form.title}
-              maxLength={120}
-              required
-              error={formErrors.title}
-              hint="Use a short name to identify this teaching allocation."
-              onChange={(event) => updateFormField("title", event.target.value)}
+          <option value="">Select class</option>
+          {classes.map((schoolClass) => <option key={schoolClass._id} value={schoolClass._id}>{classLabel(schoolClass)}</option>)}
+        </Select>
+        <Select
+          label="Subject *"
+          required
+          value={form.subjectId}
+          disabled={!form.classId || optionsLoading}
+          onChange={(event) => setField("subjectId", event.target.value)}
+        >
+          <option value="">Select mapped subject</option>
+          {subjects.map((subject) => <option key={subject._id} value={subject._id}>{subject.name}</option>)}
+        </Select>
+        <Input
+          label="Maximum marks (optional)"
+          type="number"
+          min="0"
+          value={form.maxMarks}
+          onChange={(event) => setField("maxMarks", event.target.value)}
+        />
+        <div className="space-y-3 self-center">
+          <label className="flex items-center gap-2 text-sm text-[var(--color-text)]">
+            <input
+              type="checkbox"
+              checked={form.allowLateSubmission}
+              onChange={(event) => setField("allowLateSubmission", event.target.checked)}
+              className="h-4 w-4 accent-primary-600"
             />
-          </div>
-          <Select
-            label="Teacher *"
-            name="assignment-teacher"
-            value={form.teacherId}
-            required
-            disabled={optionsLoading}
-            error={formErrors.teacherId}
-            onChange={(event) => updateFormField("teacherId", event.target.value)}
-          >
-            <option value="">Select teacher</option>
-            {teachers.map((teacher) => (
-              <option key={teacher._id} value={teacher._id}>
-                {teacher.name} · {teacher.teacherProfile?.employeeId || teacher.email}
-              </option>
-            ))}
-          </Select>
-          <Select
-            label="Class *"
-            name="assignment-class"
-            value={form.classId}
-            required
-            disabled={optionsLoading}
-            error={formErrors.classId}
-            onChange={(event) => updateFormField("classId", event.target.value)}
-          >
-            <option value="">Select class</option>
-            {classes.map((schoolClass) => (
-              <option key={schoolClass._id} value={schoolClass._id}>
-                {classLabel(schoolClass)}
-              </option>
-            ))}
-          </Select>
-          <Select
-            label="Subject *"
-            name="assignment-subject"
-            value={form.subjectId}
-            required
-            disabled={optionsLoading}
-            error={formErrors.subjectId}
-            onChange={(event) => updateFormField("subjectId", event.target.value)}
-          >
-            <option value="">Select subject</option>
-            {subjects.map((subject) => (
-              <option key={subject._id} value={subject._id}>{subject.name}</option>
-            ))}
-          </Select>
-          <label className="premium-field block md:col-span-2" htmlFor="assignment-description">
-            <span className="premium-field-label mb-1.5 block">Description</span>
-            <textarea
-              id="assignment-description"
-              name="assignment-description"
-              value={form.description}
-              maxLength={1000}
-              rows={4}
-              aria-invalid={Boolean(formErrors.description)}
-              aria-describedby={formErrors.description ? "assignment-description-error" : undefined}
-              className="premium-form-control mt-1.5 w-full resize-y rounded-[var(--radius-control)] border px-3.5 py-2.5 text-sm"
-              placeholder="Add optional notes for this allocation"
-              onChange={(event) => updateFormField("description", event.target.value)}
-            />
-            {formErrors.description && (
-              <span id="assignment-description-error" className="premium-field-error mt-1.5 block">
-                {formErrors.description}
-              </span>
-            )}
+            Allow late submissions
           </label>
-        </FormDialog>
-      )}
-      {canCreateAssignments && (
-        <FormDialog
-          visible={classworkOpen}
-          onHide={() => setClassworkOpen(false)}
-          title="Add classwork"
-          subtitle="Publish an assignment with a due date to a class portal."
-          onSubmit={handleClassworkSubmit}
-          saving={classworkSaving}
-          submitLabel="Publish classwork"
-          className="sm:max-w-3xl"
-        >
-          <div className="sm:col-span-2">
-            <Input
-              label="Title *"
-              name="classwork-title"
-              maxLength={160}
-              required
-              value={classworkForm.title}
-              onChange={(event) => setClassworkForm((current) => ({ ...current, title: event.target.value }))}
+          <label className="flex items-center gap-2 text-sm text-[var(--color-text)]">
+            <input
+              type="checkbox"
+              checked={form.allowMarkAsDone}
+              onChange={(event) => setField("allowMarkAsDone", event.target.checked)}
+              className="h-4 w-4 accent-primary-600"
             />
-          </div>
-          <Select
-            label="Class *"
-            name="classwork-class"
-            required
-            value={classworkForm.classId}
-            disabled={optionsLoading}
-            onChange={(event) => setClassworkForm((current) => ({ ...current, classId: event.target.value, subjectId: "" }))}
-          >
-            <option value="">Select class</option>
-            {classes.map((schoolClass) => <option key={schoolClass._id} value={schoolClass._id}>{classLabel(schoolClass)}</option>)}
-          </Select>
-          <Select
-            label="Subject *"
-            name="classwork-subject"
-            required
-            value={classworkForm.subjectId}
-            disabled={!classworkForm.classId || optionsLoading}
-            onChange={(event) => setClassworkForm((current) => ({ ...current, subjectId: event.target.value }))}
-          >
-            <option value="">Select subject</option>
-            {subjects.map((subject) => <option key={subject._id} value={subject._id}>{subject.name}</option>)}
-          </Select>
-          <Input
-            label="Due date *"
-            name="classwork-due-date"
-            type="date"
-            required
-            value={classworkForm.dueDate}
-            onChange={(event) => setClassworkForm((current) => ({ ...current, dueDate: event.target.value }))}
+            Allow “Mark as done”
+          </label>
+        </div>
+        <label className="premium-field block md:col-span-2" htmlFor="classwork-description">
+          <span className="premium-field-label mb-1.5 block">Description / instructions</span>
+          <textarea
+            id="classwork-description"
+            value={form.description}
+            maxLength={4000}
+            rows={4}
+            className="premium-form-control mt-1.5 w-full resize-y rounded-[var(--radius-control)] border px-3.5 py-2.5 text-sm"
+            onChange={(event) => setField("description", event.target.value)}
           />
-          <label className="premium-field block md:col-span-2" htmlFor="classwork-description">
-            <span className="premium-field-label mb-1.5 block">Instructions</span>
-            <textarea
-              id="classwork-description"
-              value={classworkForm.description}
-              maxLength={4000}
-              rows={4}
-              className="premium-form-control mt-1.5 w-full resize-y rounded-[var(--radius-control)] border px-3.5 py-2.5 text-sm"
-              onChange={(event) => setClassworkForm((current) => ({ ...current, description: event.target.value }))}
-            />
-          </label>
-        </FormDialog>
-      )}
+        </label>
+        <label className="premium-field block md:col-span-2" htmlFor="classwork-attachment">
+          <span className="premium-field-label mb-1.5 block">Optional attachment (PDF, JPG, PNG, or WebP; up to 10 MB)</span>
+          {editing?.attachment?.originalName && !removeAttachment && (
+            <span className="mb-2 block text-sm text-muted">Current file: {editing.attachment.originalName}</span>
+          )}
+          <input
+            id="classwork-attachment"
+            type="file"
+            accept=".pdf,.jpg,.jpeg,.png,.webp"
+            className="premium-form-control w-full rounded-[var(--radius-control)] border p-2 text-sm"
+            onChange={(event) => {
+              setAttachmentFile(event.target.files?.[0] || null);
+              if (event.target.files?.[0]) setRemoveAttachment(false);
+            }}
+          />
+          {editing?.attachment?.filename && (
+            <span className="mt-2 flex items-center gap-2 text-sm text-muted">
+              <input
+                id="remove-classwork-attachment"
+                type="checkbox"
+                checked={removeAttachment}
+                onChange={(event) => setRemoveAttachment(event.target.checked)}
+              />
+              <label htmlFor="remove-classwork-attachment">Remove current attachment</label>
+            </span>
+          )}
+        </label>
+      </FormDialog>
+
+      <ViewDialog
+        visible={Boolean(viewing)}
+        onHide={() => setViewing(null)}
+        title={viewing?.title || "Classwork"}
+        subtitle={viewing ? `${classLabel(viewing.classId)} · ${viewing.subjectId?.name || "Subject"}` : ""}
+        status={viewing && <StatusBadge status={statusFor(viewing)} />}
+        onEdit={canEdit ? () => openEdit(viewing) : undefined}
+      >
+        {viewing && (
+          <>
+            <div className="rounded-control border border-[var(--color-border)] p-3">
+              <p className="text-xs text-muted">Due date</p>
+              <p className="mt-1 text-sm font-medium text-[var(--color-text)]"><DateCell value={viewing.dueDate} /></p>
+            </div>
+            <div className="rounded-control border border-[var(--color-border)] p-3">
+              <p className="text-xs text-muted">Teacher</p>
+              <p className="mt-1 text-sm font-medium text-[var(--color-text)]">{viewing.teacherId?.name || viewing.createdBy?.name || "Teacher"}</p>
+            </div>
+            <div className="md:col-span-2">
+              <h3 className="font-semibold text-[var(--color-text)]">Instructions</h3>
+              <p className="mt-2 whitespace-pre-wrap text-sm text-muted">{viewing.description || "No additional instructions."}</p>
+            </div>
+            {viewing.attachment?.filename && (
+              <div className="md:col-span-2">
+                <PrimaryButton onClick={() => downloadAttachment(viewing)}>
+                  Download {viewing.attachment.originalName || "attachment"}
+                </PrimaryButton>
+              </div>
+            )}
+          </>
+        )}
+      </ViewDialog>
     </section>
   );
 }

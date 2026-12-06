@@ -7,6 +7,7 @@ const {
   MODULES,
   SYSTEM_ROLE_TO_LEGACY_ROLE,
 } = require("../constants/rolePermissions");
+const { roleKeyForName } = require("../utils/roleKey");
 
 const roleScope = (user) => ({
   organizationId: user.organizationId || null,
@@ -34,7 +35,7 @@ const rolePayload = (role) => ({
 
 exports.listRoles = async (req, res) => {
   try {
-    const roles = await Role.find(visibleRoleScope(req.user))
+    const roles = await Role.find(roleScope(req.user))
       .sort({ isSystem: -1, name: 1 })
       .lean();
     return res.json({ success: true, data: roles });
@@ -50,6 +51,7 @@ exports.createRole = async (req, res) => {
   try {
     const role = await Role.create({
       name: req.body.name,
+      roleKey: roleKeyForName(req.body.name),
       description: req.body.description || "",
       permissions: req.body.permissions,
       isSystem: false,

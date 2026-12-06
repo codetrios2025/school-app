@@ -41,7 +41,7 @@ export default function PermissionRoute({
           onRetry={() => dispatch(fetchMyPermissions())}
         />
       ) : (
-        !hasPermission(permissions, module, action, user?.moduleAvailability) ||
+        !hasPermission(permissions, module, action, user?.moduleAvailability, user?.roleName) ||
         (roles && !roles.includes(user?.role)) ? (
           <Navigate
             to="/no-access"

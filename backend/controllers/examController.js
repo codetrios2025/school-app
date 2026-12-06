@@ -6,12 +6,14 @@ const ExamType = require("../models/ExamType");
 const ExamResult = require("../models/ExamResult");
 const GradingScheme = require("../models/GradingScheme");
 const Mark = require("../models/Mark");
+const ClassSubject = require("../models/ClassSubject");
 const Student = require("../models/Student");
 const StudentEnrollment = require("../models/StudentEnrollment");
 const Subject = require("../models/Subject");
-const TeacherAssignment = require("../models/TeacherAssignment");
 const User = require("../models/User");
 const { calculateExamResults } = require("../services/examResults");
+const { validateEntityName } = require("../utils/contactValidation");
+const { createUserNotifications, getClassPortalRecipientIds } = require("../services/userNotifications");
 
 const yearScope = (req) => ({
   schoolId: req.user.branchId || req.user.schoolId || null,
@@ -23,7 +25,7 @@ const sendError = (res, error, fallback) =>
     message: error.code === 11000 ? "A record with these details already exists" : error.message || fallback,
   });
 const isLeadership = (req) =>
-  ["Super Admin", "Admin", "Principal"].includes(req.user.roleName);
+  ["Super Admin", "Admin", "Org Admin", "Branch Admin", "Principal"].includes(req.user.roleName);
 const assertLeadership = (req) => {
   if (!isLeadership(req)) {
     throw Object.assign(new Error("Only an Admin or Principal can perform this action"), { status: 403 });
@@ -38,14 +40,30 @@ const examForRequest = async (req, examId = req.params.id) => {
 
 const assertTeacherAssignment = async (req, exam, subjectId) => {
   if (req.user.role !== "teacher") return;
-  const assigned = await TeacherAssignment.exists({
+  const assigned = await ClassSubject.exists({
+    organizationId: req.user.organizationId,
+    branchId: req.user.branchId || null,
     teacherId: req.user.id,
     classId: exam.classId,
+    sectionId: exam.section,
     subjectId,
     academicYearId: exam.academicYearId,
   });
   if (!assigned) {
     throw Object.assign(new Error("You can only enter marks for your assigned classes and subjects"), { status: 403 });
+  }
+};
+const assertClassSubject = async (req, exam, subjectId) => {
+  const assigned = await ClassSubject.exists({
+    organizationId: req.user.organizationId,
+    branchId: req.user.branchId || null,
+    academicYearId: req.academicYear._id,
+    classId: exam.classId,
+    sectionId: exam.section,
+    subjectId,
+  });
+  if (!assigned) {
+    throw Object.assign(new Error("Assign this subject to the selected class before scheduling it"), { status: 400 });
   }
 };
 
@@ -139,6 +157,8 @@ exports.getExamSettings = async (req, res) => {
 
 exports.createGradingScheme = async (req, res) => {
   try {
+    const nameError = validateEntityName(req.body.name, "Grading scheme name");
+    if (nameError) return res.status(400).json({ success: false, message: nameError });
     validateRanges(req.body.ranges);
     const scope = yearScope(req);
     const scheme = await GradingScheme.create({
@@ -161,6 +181,8 @@ exports.createGradingScheme = async (req, res) => {
 
 exports.updateGradingScheme = async (req, res) => {
   try {
+    const nameError = validateEntityName(req.body.name, "Grading scheme name");
+    if (nameError) return res.status(400).json({ success: false, message: nameError });
     validateRanges(req.body.ranges);
     const scope = yearScope(req);
     const scheme = await GradingScheme.findOne({ _id: req.params.id, ...scope });
@@ -205,6 +227,8 @@ const validateWeightage = async (req, currentId = null) => {
 
 exports.createExamType = async (req, res) => {
   try {
+    const nameError = validateEntityName(req.body.name, "Exam type name");
+    if (nameError) return res.status(400).json({ success: false, message: nameError });
     await validateWeightage(req);
     const type = await ExamType.create({
       ...yearScope(req),
@@ -221,6 +245,8 @@ exports.createExamType = async (req, res) => {
 
 exports.updateExamType = async (req, res) => {
   try {
+    const nameError = validateEntityName(req.body.name, "Exam type name");
+    if (nameError) return res.status(400).json({ success: false, message: nameError });
     const scope = yearScope(req);
     const type = await ExamType.findOne({ _id: req.params.id, ...scope });
     if (!type) return res.status(404).json({ success: false, message: "Exam type not found" });
@@ -257,7 +283,7 @@ exports.listExams = async (req, res) => {
     if (req.query.classId) filter.classId = req.query.classId;
     if (req.query.status) filter.status = req.query.status;
     if (req.user.role === "teacher") {
-      const classIds = await TeacherAssignment.distinct("classId", {
+      const classIds = await ClassSubject.distinct("classId", {
         teacherId: req.user.id,
         academicYearId: req.academicYear._id,
       });
@@ -297,6 +323,11 @@ exports.listExams = async (req, res) => {
 
 exports.createExam = async (req, res) => {
   try {
+    const nameError = validateEntityName(req.body.name, "Exam name");
+    if (nameError) return res.status(400).json({ success: false, message: nameError });
+    if (req.body.status === "marks_entry") {
+      return res.status(400).json({ success: false, message: "Exam status changes to marks entry after marks are saved" });
+    }
     const [schoolClass, examType] = await Promise.all([
       Class.findById(req.body.classId),
       ExamType.findOne({ _id: req.body.examTypeId, ...yearScope(req), isActive: true }),
@@ -330,8 +361,16 @@ exports.createExam = async (req, res) => {
 
 exports.updateExam = async (req, res) => {
   try {
+    const nameError = validateEntityName(req.body.name, "Exam name");
+    if (nameError) return res.status(400).json({ success: false, message: nameError });
     const exam = await examForRequest(req);
     if (exam.status === "published") return res.status(403).json({ success: false, message: "Published exams are locked; unlock them before editing" });
+    if (req.body.status === "marks_entry" && exam.status !== "marks_entry") {
+      return res.status(409).json({ success: false, message: "Exam status changes to marks entry after marks are saved" });
+    }
+    if (exam.status === "marks_entry" && req.body.status !== "marks_entry") {
+      return res.status(409).json({ success: false, message: "An exam with entered marks cannot return to setup status" });
+    }
     const [schoolClass, examType] = await Promise.all([
       Class.findById(req.body.classId),
       ExamType.findOne({ _id: req.body.examTypeId, ...yearScope(req), isActive: true }),
@@ -367,7 +406,7 @@ exports.updateExam = async (req, res) => {
       section: schoolClass.section,
       startDate,
       endDate,
-      status: req.body.status || exam.status,
+      status: exam.status === "marks_entry" ? exam.status : req.body.status || exam.status,
     });
     await exam.save();
     return res.json({ success: true, data: exam });
@@ -408,6 +447,7 @@ exports.createSchedule = async (req, res) => {
     if (exam.status === "published") return res.status(403).json({ success: false, message: "Published exams are locked" });
     const subject = await Subject.findById(req.body.subjectId);
     if (!subject) return res.status(404).json({ success: false, message: "Subject not found" });
+    await assertClassSubject(req, exam, subject._id);
     const date = new Date(req.body.date);
     if (date < exam.startDate || date > exam.endDate) {
       return res.status(400).json({ success: false, message: "Schedule date must fall within the exam date range" });
@@ -445,6 +485,7 @@ exports.updateSchedule = async (req, res) => {
     if (!schedule) return res.status(404).json({ success: false, message: "Schedule entry not found" });
     const subject = await Subject.findById(req.body.subjectId);
     if (!subject) return res.status(404).json({ success: false, message: "Subject not found" });
+    await assertClassSubject(req, exam, subject._id);
     const hasMarks = await Mark.exists({ ...yearScope(req), scheduleId: schedule._id });
     if (hasMarks && String(schedule.subjectId) !== String(subject._id)) {
       return res.status(409).json({ success: false, message: "Subject cannot change after marks have been entered" });
@@ -603,6 +644,9 @@ exports.changeExamState = async (req, res) => {
     if (req.params.action === "unlock" || req.params.action === "unpublish") assertLeadership(req);
     if (req.params.action === "publish") {
       assertLeadership(req);
+      if (exam.status !== "marks_entry") {
+        return res.status(409).json({ success: false, message: "Enter marks before publishing this exam" });
+      }
       await calculateExamResults(exam);
       exam.status = "published";
     } else if (req.params.action === "unlock" || req.params.action === "unpublish") {
@@ -615,6 +659,24 @@ exports.changeExamState = async (req, res) => {
       return res.status(400).json({ success: false, message: "Invalid exam action" });
     }
     await exam.save();
+    if (req.params.action === "publish") {
+      const recipients = await getClassPortalRecipientIds({
+        organizationId: req.user.organizationId,
+        branchId: req.user.branchId,
+        academicYearId: exam.academicYearId,
+        classId: exam.classId,
+      });
+      await createUserNotifications({
+        recipientIds: recipients,
+        category: "exam",
+        title: "Exam results published",
+        message: `${exam.name} results are now available.`,
+        link: "/portal/results",
+        organizationId: req.user.organizationId,
+        branchId: req.user.branchId,
+        io: req.app.get("io"),
+      });
+    }
     return res.json({ success: true, data: exam });
   } catch (error) {
     return sendError(res, error, "Unable to change exam status");

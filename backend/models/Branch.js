@@ -8,7 +8,7 @@ const branchSchema = new mongoose.Schema(
       required: true,
       index: true,
     },
-    name: { type: String, required: true, trim: true, maxlength: 120 },
+    name: { type: String, required: true, trim: true, maxlength: 100 },
     slug: { type: String, required: true, trim: true, lowercase: true, maxlength: 80 },
     address: { type: String, trim: true, maxlength: 500 },
     phone: { type: String, trim: true, maxlength: 30 },

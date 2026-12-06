@@ -5,6 +5,8 @@ const {
   register,
   login,
   switchBranch,
+  getMe,
+  logout,
   createTeacher,
   getTeachers,
   deleteTeacher,
@@ -20,6 +22,8 @@ const { enforcePlanLimit } = require("../middleware/planLimits");
 
 router.post("/register", registerValidator, validate, register);
 router.post("/login", login);
+router.get("/me", protect, getMe);
+router.post("/logout", protect, logout);
 router.post("/switch-branch", protectBranchSelection, switchBranch);
 router.post(
   "/change-password",

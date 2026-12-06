@@ -2,7 +2,7 @@ const mongoose = require("mongoose");
 
 const examTypeSchema = new mongoose.Schema(
   {
-    name: { type: String, required: true, trim: true, maxlength: 80 },
+    name: { type: String, required: true, trim: true, maxlength: 100 },
     weightage: { type: Number, required: true, min: 0, max: 100 },
     order: { type: Number, required: true, min: 0, default: 0 },
     isActive: { type: Boolean, default: true },

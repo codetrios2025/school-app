@@ -633,9 +633,33 @@ textarea::placeholder {
 .premium-confirm-dialog .p-dialog-footer {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  align-items: center;
+  gap: 12px;
   padding: 16px 20px;
   border-top: 1px solid var(--color-border);
+}
+
+.premium-confirm-dialog .p-dialog-footer > .p-button {
+  min-width: 6rem;
+  height: 2.5rem;
+  border-radius: var(--radius-control);
+}
+
+.premium-confirm-dialog .p-dialog-footer > .premium-confirm-cancel {
+  color: var(--color-text);
+  border-color: var(--color-border);
+}
+
+.premium-confirm-dialog .p-dialog-footer > .premium-confirm-danger {
+  color: #fff;
+  border-color: var(--color-danger);
+  background: var(--color-danger);
+}
+
+.premium-confirm-dialog .p-dialog-footer > .p-button:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--color-primary) 40%, transparent);
+  outline-offset: 2px;
+  box-shadow: none;
 }
 
 @media (max-width: 639px) {

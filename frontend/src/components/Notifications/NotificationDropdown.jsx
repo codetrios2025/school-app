@@ -1,31 +1,67 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
-import { FiBell, FiCheck } from "react-icons/fi";
+import { useNavigate } from "react-router-dom";
+import {
+  FiAward,
+  FiBell,
+  FiBookOpen,
+  FiCalendar,
+  FiDollarSign,
+  FiFileText,
+  FiLifeBuoy,
+  FiSettings,
+} from "react-icons/fi";
 import IconButton from "../UI/IconButton";
 import { setCount, setNotifications } from "../../features/notification/notificationSlice";
 import API from "../../services/api";
 import { notify } from "../../utils/toast.jsx";
 
+const categoryIcons = {
+  announcement: FiBell,
+  fees: FiDollarSign,
+  exam: FiAward,
+  assignment: FiFileText,
+  attendance: FiCalendar,
+  support: FiLifeBuoy,
+  plan_request: FiBookOpen,
+  system: FiSettings,
+};
+
+const timeAgo = (value) => {
+  const timestamp = new Date(value).getTime();
+  if (!Number.isFinite(timestamp)) return "";
+  const seconds = Math.round((timestamp - Date.now()) / 1000);
+  const unit = Math.abs(seconds) < 60
+    ? ["second", 1]
+    : Math.abs(seconds) < 3600
+      ? ["minute", 60]
+      : Math.abs(seconds) < 86400
+        ? ["hour", 3600]
+        : ["day", 86400];
+  return new Intl.RelativeTimeFormat(undefined, { numeric: "auto" })
+    .format(Math.round(seconds / unit[1]), unit[0]);
+};
+
 export default function NotificationDropdown({ onNavigate }) {
   const dispatch = useDispatch();
+  const navigate = useNavigate();
   const notifications = useSelector((state) => state.notification.list);
   const unreadCount = useSelector((state) => state.notification.count);
-  const userId = useSelector((state) => state.auth.user?.id);
+  const user = useSelector((state) => state.auth.user);
   const [loading, setLoading] = useState(true);
   const [updating, setUpdating] = useState(false);
 
+  const inboxPath = user?.userType === "platform"
+    ? "/platform/notifications"
+    : "/notification-inbox";
+
   const loadNotifications = useCallback(async () => {
     try {
-      const response = await API.get("/notifications", {
-        params: { page: 1, limit: 10 },
-      });
+      const response = await API.get("/notifications/my");
       dispatch(setNotifications(response.data.data || []));
       dispatch(setCount(response.data.unreadCount || 0));
     } catch (error) {
-      notify.error(
-        error.response?.data?.message || "Unable to load notifications",
-      );
+      notify.error(error.response?.data?.message || "Unable to load notifications");
     } finally {
       setLoading(false);
     }
@@ -33,62 +69,56 @@ export default function NotificationDropdown({ onNavigate }) {
 
   useEffect(() => {
     loadNotifications();
-  }, [loadNotifications, userId]);
+  }, [loadNotifications, user?.id]);
 
-  const isRead = (notification) =>
-    notification.readBy?.some((id) => String(id) === String(userId));
-
-  const markAsRead = async (id) => {
+  const markAllAsRead = async () => {
     setUpdating(true);
     try {
-      await API.put(`/notifications/${id}/read`);
+      await API.put("/notifications/my/read-all");
       await loadNotifications();
     } catch (error) {
-      notify.error(
-        error.response?.data?.message || "Unable to mark notification as read",
-      );
+      notify.error(error.response?.data?.message || "Unable to mark notifications as read");
     } finally {
       setUpdating(false);
     }
   };
 
-  const markAllAsRead = async () => {
-    setUpdating(true);
-    try {
-      await notify.promise(
-        API.put("/notifications/read-all"),
-        {
-          loading: "Updating notifications...",
-          success: "All notifications marked as read",
-          error: (requestError) => requestError.response?.data?.message || "Unable to mark notifications as read",
-        },
-      );
-      await loadNotifications();
-    } catch (error) {
-      notify.error(
-        error.response?.data?.message || "Unable to mark notifications as read",
-      );
-    } finally {
+  const openNotification = async (notification) => {
+    if (!notification.isRead) {
+      setUpdating(true);
+      try {
+        await API.put(`/notifications/my/${notification._id}/read`);
+        dispatch(setNotifications(notifications.map((item) =>
+          item._id === notification._id ? { ...item, isRead: true } : item)));
+        dispatch(setCount(Math.max(0, unreadCount - 1)));
+      } catch (error) {
+        notify.error(error.response?.data?.message || "Unable to mark notification as read");
+        setUpdating(false);
+        return;
+      }
       setUpdating(false);
     }
+    onNavigate?.();
+    const link = notification.link?.startsWith("/") ? notification.link : inboxPath;
+    navigate(link || inboxPath);
   };
 
   return (
     <section
       role="dialog"
       aria-label="Notifications"
-      className="absolute right-0 top-full z-50 mt-3 w-[min(26rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-slate-200 bg-white text-left shadow-xl dark:border-slate-700 dark:bg-slate-900"
+      className="absolute right-0 top-full z-[1300] mt-3 w-[min(26rem,calc(100vw-2rem))] overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] text-left shadow-dropdown"
     >
-      <header className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+      <header className="flex items-center justify-between border-b border-[var(--color-border)] px-4 py-3">
         <div>
-          <h2 className="font-semibold text-slate-900">Notifications</h2>
-          <p className="text-xs text-slate-500">Recent dashboard alerts</p>
+          <h2 className="font-semibold text-[var(--color-text)]">Notifications</h2>
+          <p className="text-xs text-muted">{unreadCount ? `${unreadCount} unread` : "You're all caught up"}</p>
         </div>
         <button
           type="button"
           disabled={updating || unreadCount === 0}
           onClick={markAllAsRead}
-          className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 disabled:cursor-not-allowed disabled:opacity-40"
+          className="text-xs font-semibold text-[var(--color-primary)] hover:underline disabled:cursor-not-allowed disabled:opacity-40"
         >
           Mark all as read
         </button>
@@ -96,67 +126,53 @@ export default function NotificationDropdown({ onNavigate }) {
 
       <div className="max-h-[min(65vh,30rem)] overflow-y-auto">
         {loading ? (
-          <p className="px-4 py-10 text-center text-sm text-slate-500">
-            Loading notifications...
-          </p>
+          <p className="px-4 py-10 text-center text-sm text-muted" role="status">Loading notifications…</p>
         ) : notifications.length === 0 ? (
           <div className="px-4 py-10 text-center">
-            <FiBell className="mx-auto text-2xl text-slate-300" />
-            <p className="mt-2 text-sm text-slate-500">You are all caught up.</p>
+            <FiBell className="mx-auto text-2xl text-muted" aria-hidden="true" />
+            <p className="mt-2 text-sm text-muted">You are all caught up.</p>
           </div>
-        ) : notifications.map((notification) => {
-          const read = isRead(notification);
+        ) : notifications.slice(0, 10).map((notification) => {
+          const Icon = categoryIcons[notification.category] || FiBell;
           return (
-            <article
+            <button
               key={notification._id}
-              className={`border-b border-slate-100 px-4 py-3 last:border-0 ${
-                read ? "bg-white" : "bg-indigo-50/50"
+              type="button"
+              disabled={updating}
+              onClick={() => openNotification(notification)}
+              className={`flex w-full items-start gap-3 border-b border-[var(--color-border)] px-4 py-3 text-left transition-colors hover:bg-[var(--color-app-bg)] disabled:cursor-wait ${
+                notification.isRead ? "" : "bg-[var(--color-accent-soft)]/40"
               }`}
             >
-              <div className="flex items-start gap-3">
-                <span
-                  className={`mt-1 h-2 w-2 shrink-0 rounded-full ${
-                    read ? "bg-slate-200" : "bg-indigo-500"
-                  }`}
-                />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-start justify-between gap-2">
-                    <h3 className="text-sm font-semibold text-slate-900">
-                      {notification.title}
-                    </h3>
-                    {!read && (
-                      <IconButton
-                        icon={<FiCheck aria-hidden="true" />}
-                        aria-label="Mark as read"
-                        variant="success"
-                        size="sm"
-                        disabled={updating}
-                        onClick={() => markAsRead(notification._id)}
-                      />
-                    )}
-                  </div>
-                  <p className="mt-1 whitespace-pre-wrap break-words text-sm text-slate-600">
-                    {notification.message}
-                  </p>
-                  <p className="mt-2 text-xs text-slate-400">
-                    {notification.sender?.name || "School"} ·{" "}
-                    {new Date(notification.createdAt).toLocaleString()}
-                  </p>
-                </div>
-              </div>
-            </article>
+              <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--color-app-bg)] text-[var(--color-primary)]">
+                <Icon aria-hidden="true" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="flex items-start justify-between gap-2">
+                  <span className="text-sm font-semibold text-[var(--color-text)]">{notification.title}</span>
+                  {!notification.isRead && <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[var(--color-primary)]" aria-label="Unread" />}
+                </span>
+                <span className="mt-1 block line-clamp-2 whitespace-pre-wrap text-sm text-muted">{notification.message}</span>
+                <time className="mt-2 block text-xs text-muted" dateTime={notification.createdAt}>
+                  {timeAgo(notification.createdAt)}
+                </time>
+              </span>
+            </button>
           );
         })}
       </div>
 
-      <footer className="border-t border-slate-100 px-4 py-3 text-center">
-        <Link
-          to="/notification-inbox"
-          onClick={onNavigate}
-          className="text-sm font-semibold text-indigo-600 hover:text-indigo-800"
+      <footer className="border-t border-[var(--color-border)] px-4 py-3 text-center">
+        <button
+          type="button"
+          onClick={() => {
+            onNavigate?.();
+            navigate(inboxPath);
+          }}
+          className="text-sm font-semibold text-[var(--color-primary)] hover:underline"
         >
-          View all notifications
-        </Link>
+          View all
+        </button>
       </footer>
     </section>
   );

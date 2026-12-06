@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { FaBookOpen } from "react-icons/fa";
 import API from "../services/api";
-import { DateCell, PersonCell } from "../components/UI/tableTemplates";
+import { DateCell, PersonCell, StatusBadge } from "../components/UI/tableTemplates";
 import PageHeader from "../components/UI/PageHeader";
 import PremiumDataTable from "../components/UI/PremiumDataTable";
 import SecondaryButton from "../components/UI/SecondaryButton";
@@ -140,6 +140,15 @@ export default function SubjectPage() {
       header: "Created",
       body: (subject) => <DateCell value={subject.createdAt} />,
       style: { minWidth: "10rem" },
+    },
+    {
+      field: "classes",
+      header: "Used in classes",
+      sortable: false,
+      body: (subject) => subject.classes?.length
+        ? <div className="flex flex-wrap gap-1.5">{subject.classes.map((name) => <StatusBadge key={name} status={name} />)}</div>
+        : <span className="text-muted">Not assigned</span>,
+      style: { minWidth: "15rem" },
     },
   ];
 

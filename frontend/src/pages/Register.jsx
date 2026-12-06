@@ -8,6 +8,7 @@ import API from "../services/api";
 import AuthLayout from "../components/AuthLayout";
 import { notify } from "../utils/toast.jsx";
 import IconButton from "../components/UI/IconButton";
+import { EmailInput, NameInput } from "../components/UI/ValidatedInputs";
 import styles from "../components/AuthLayout.module.css";
 
 export default function Register() {
@@ -17,7 +18,7 @@ export default function Register() {
   const formik = useFormik({
     initialValues: { name: "", email: "", password: "", role: "teacher" },
     validationSchema: Yup.object({
-      name: Yup.string().required("Name is required"),
+      name: Yup.string().matches(/^[\p{L} .'-]{2,60}$/u, "Name must be 2–60 characters and use letters, spaces, periods, apostrophes, or hyphens").required("Name is required"),
       email: Yup.string().email("Enter a valid email address").required("Email is required"),
       password: Yup.string().min(6, "Use at least 6 characters").required("Password is required"),
       role: Yup.string().oneOf(["teacher"], "Portal accounts are created by the school").required(),
@@ -68,48 +69,46 @@ export default function Register() {
             <label className={styles.label} htmlFor="register-name">Full name <span className={styles.requiredMarker}>*</span></label>
             <div className={styles.inputWrap}>
               <span className={styles.inputIcon} aria-hidden="true"><FaUser /></span>
-              <input
+              <NameInput
                 id="register-name"
-                type="text"
+                label={null}
+                aria-label="Full name"
                 autoComplete="name"
                 placeholder="Your name"
                 className={styles.input}
-                aria-invalid={Boolean(fieldError("name"))}
-                aria-describedby={fieldError("name")}
-                {...formik.getFieldProps("name")}
+                name="name"
+                value={formik.values.name}
+                error={formik.touched.name ? formik.errors.name : undefined}
+                onBlur={formik.handleBlur}
                 onChange={(event) => {
-                  formik.handleChange(event);
+                  formik.setFieldValue("name", event.target.value);
                   if (error) setError("");
                 }}
               />
             </div>
-            {fieldError("name") && (
-              <span id="name-error" className={styles.fieldError}>{formik.errors.name}</span>
-            )}
           </div>
 
           <div className={styles.field}>
             <label className={styles.label} htmlFor="register-email">Email address <span className={styles.requiredMarker}>*</span></label>
             <div className={styles.inputWrap}>
               <span className={styles.inputIcon} aria-hidden="true"><FaEnvelope /></span>
-              <input
+              <EmailInput
                 id="register-email"
-                type="email"
+                label={null}
+                aria-label="Email address"
                 autoComplete="email"
                 placeholder="you@school.edu"
                 className={styles.input}
-                aria-invalid={Boolean(fieldError("email"))}
-                aria-describedby={fieldError("email")}
-                {...formik.getFieldProps("email")}
+                name="email"
+                value={formik.values.email}
+                error={formik.touched.email ? formik.errors.email : undefined}
+                onBlur={formik.handleBlur}
                 onChange={(event) => {
-                  formik.handleChange(event);
+                  formik.setFieldValue("email", event.target.value);
                   if (error) setError("");
                 }}
               />
             </div>
-            {fieldError("email") && (
-              <span id="email-error" className={styles.fieldError}>{formik.errors.email}</span>
-            )}
           </div>
 
           <div className={styles.field}>

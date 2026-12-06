@@ -9,6 +9,7 @@ const {
   removeUploadedFile,
   uploadDirectory,
 } = require("../middleware/schoolLogoUpload");
+const { validateEmail, validateEntityName, validatePhone } = require("../utils/contactValidation");
 
 const editableFields = [
   "schoolName",
@@ -58,7 +59,40 @@ exports.getSchoolSettings = async (req, res) => {
     const branding = await resolveSchoolBranding(req.user);
     return res.json({
       success: true,
-      data: { ...serializeSettings(branding.settings), schoolName: branding.schoolName, logoUrl: branding.logoUrl },
+      data: {
+        ...serializeSettings(branding.settings),
+        schoolName: branding.settings?.schoolName || "",
+        identityName: branding.schoolName,
+        branchName: branding.branchName,
+        branchCount: branding.branchCount,
+        logoUrl: branding.logoUrl,
+      },
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+exports.getSchoolBranding = async (req, res) => {
+  try {
+    const branding = await resolveSchoolBranding(req.user);
+    return res.json({
+      success: true,
+      data: {
+        schoolName: branding.schoolName,
+        identityName: branding.schoolName,
+        branchName: branding.branchName,
+        branchCount: branding.branchCount,
+        logoUrl: branding.logoUrl ? "/school-settings/branding/logo" : null,
+        whatsappNotificationsEnabled: Boolean(
+          branding.settings?.whatsappNotificationsEnabled,
+        ),
+        whatsappConfigured: Boolean(
+          process.env.TWILIO_ACCOUNT_SID &&
+          process.env.TWILIO_AUTH_TOKEN &&
+          process.env.TWILIO_WHATSAPP_NUMBER,
+        ),
+      },
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
@@ -69,12 +103,17 @@ exports.updateSchoolSettings = async (req, res) => {
   let logoSaved = false;
   try {
     const schoolName = String(req.body.schoolName || "").trim();
-    if (!schoolName || schoolName.length > 120) {
+    if (!schoolName || schoolName.length > 100) {
       removeUploadedFile(req.file);
       return res.status(400).json({
         success: false,
-        message: "School name is required and must be 120 characters or fewer",
+        message: "School name is required and must be 100 characters or fewer",
       });
+    }
+    const schoolNameError = validateEntityName(schoolName, "School name");
+    if (schoolNameError) {
+      removeUploadedFile(req.file);
+      return res.status(400).json({ success: false, message: schoolNameError });
     }
 
     const updates = { schoolName };
@@ -83,11 +122,15 @@ exports.updateSchoolSettings = async (req, res) => {
         updates[field] = String(req.body[field]).trim();
       }
     }
-    if (updates.email && !/^\S+@\S+\.\S+$/.test(updates.email)) {
+    const fieldError = [
+      validateEmail(updates.email || "", "School email", true),
+      validatePhone(updates.phone || "", "School phone", true),
+    ].find(Boolean);
+    if (fieldError) {
       removeUploadedFile(req.file);
       return res.status(400).json({
         success: false,
-        message: "Enter a valid school email address",
+        message: fieldError,
       });
     }
     for (const [field, label] of [
@@ -153,7 +196,16 @@ exports.updateSchoolSettings = async (req, res) => {
     if (req.file && previousLogo !== req.file.filename) {
       removeStoredLogo(previousLogo);
     }
-    return res.json({ success: true, data: serializeSettings(settings) });
+    const branding = await resolveSchoolBranding(req.user);
+    return res.json({
+      success: true,
+      data: {
+        ...serializeSettings(settings),
+        identityName: branding.schoolName,
+        branchName: branding.branchName,
+        branchCount: branding.branchCount,
+      },
+    });
   } catch (error) {
     if (!logoSaved) removeUploadedFile(req.file);
     return res.status(500).json({ success: false, message: error.message });

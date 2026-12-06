@@ -31,8 +31,7 @@ const planDefinitions = [
     billingCycle: "monthly",
     trialDays: 14,
     limits: { branches: 1, students: 100, teachers: 20, storageGb: 5 },
-    includedModules: MODULES.filter((module) =>
-      ["dashboard", "classes", "subjects", "students", "teachers", "assignments", "attendance", "timetable", "fees", "exams", "results", "notifications"].includes(module)),
+    includedModules: MODULES,
   },
   {
     name: "Standard",

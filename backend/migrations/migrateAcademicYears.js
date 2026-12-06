@@ -12,6 +12,9 @@ const Branch = require("../models/Branch");
 const Organization = require("../models/Organization");
 const PromotionHistory = require("../models/PromotionHistory");
 const { seedSystemRoles } = require("../seeds/roleSeed");
+const {
+  dropGlobalAcademicYearIndexes,
+} = require("./academicYearIndexes");
 
 const academicYearForDate = (dateValue) => {
   const date = new Date(dateValue);
@@ -64,19 +67,7 @@ const run = async () => {
   try {
     if (!process.env.MONGO_URI) throw new Error("MONGO_URI is required");
     await mongoose.connect(process.env.MONGO_URI);
-    const legacyIndexes = new Set([
-      "unique_academic_year_per_school",
-      "one_current_academic_year_per_school",
-    ]);
-    const academicYearIndexes = await AcademicYear.collection.indexes().catch((error) => {
-      if (error.codeName === "NamespaceNotFound") return [];
-      throw error;
-    });
-    for (const index of academicYearIndexes) {
-      if (legacyIndexes.has(index.name)) {
-        await AcademicYear.collection.dropIndex(index.name);
-      }
-    }
+    await dropGlobalAcademicYearIndexes(AcademicYear.collection);
     await seedSystemRoles();
 
     const [attendance, fees, assignments, branches, defaultOrganization, existingYears] = await Promise.all([
@@ -296,6 +287,7 @@ const run = async () => {
             academicYearId: yearId(schoolId, currentName),
             status: student.status === "inactive" ? "left" : "enrolled",
             schoolId,
+            origin: "migration_backfill",
           },
         },
         { upsert: true },

@@ -19,6 +19,7 @@ import FormDialog from "../components/UI/FormDialog";
 import ConfirmPopup from "../components/UI/ConfirmPopup";
 import IconButton from "../components/UI/IconButton";
 import Input from "../components/UI/Input";
+import { EmailInput, EntityNameInput, NameInput, PhoneInput } from "../components/UI/ValidatedInputs";
 import Select from "../components/UI/Select";
 import PrimaryButton from "../components/UI/PrimaryButton";
 import SecondaryButton from "../components/UI/SecondaryButton";
@@ -106,10 +107,15 @@ export default function TenantAdminPage({ page }) {
   const [ticketReply, setTicketReply] = useState("");
   const [ticketLoading, setTicketLoading] = useState(false);
   const [ticketCloseTarget, setTicketCloseTarget] = useState(null);
+  const [planRequestDialogOpen, setPlanRequestDialogOpen] = useState(false);
+  const [planRequestSaving, setPlanRequestSaving] = useState(false);
+  const [availablePlans, setAvailablePlans] = useState([]);
+  const [planRequestForm, setPlanRequestForm] = useState({ planId: "", preferredStartDate: "", note: "" });
   const canCreateBranch = usePermission("branch", "create");
   const canEditBranch = usePermission("branch", "edit");
-  const canCreateSupport = usePermission("support", "create");
+  const canCreateSupport = usePermission("support_tickets", "create");
   const canEditSupport = usePermission("support", "edit");
+  const isOrgAdmin = user?.roleName === "Org Admin";
   const currentBranchId = String(user?.branchId || "");
 
   const fetchData = useCallback(async () => {
@@ -137,7 +143,9 @@ export default function TenantAdminPage({ page }) {
     try {
       const data = await fetchData();
       if (data.rows) setRows(data.rows);
-      if (data.subscription) setSubscription(data.subscription);
+      if (Object.prototype.hasOwnProperty.call(data, "subscription")) {
+        setSubscription(data.subscription || null);
+      }
     } catch (requestError) {
       setError(requestError.response?.data?.message || "Unable to load this page");
     } finally {
@@ -151,7 +159,9 @@ export default function TenantAdminPage({ page }) {
       .then((data) => {
         if (!active) return;
         if (data.rows) setRows(data.rows);
-        if (data.subscription) setSubscription(data.subscription);
+        if (Object.prototype.hasOwnProperty.call(data, "subscription")) {
+          setSubscription(data.subscription || null);
+        }
         setError("");
       })
       .catch((requestError) => {
@@ -242,6 +252,40 @@ export default function TenantAdminPage({ page }) {
       setTicketSaving(false);
     }
     return true;
+  };
+
+  const openPlanRequest = async () => {
+    try {
+      const { data } = await API.get("/subscriptions/plans");
+      const plans = data.data || [];
+      if (!plans.length) {
+        notify.error("There are no active plans available to request.");
+        return;
+      }
+      setAvailablePlans(plans);
+      setPlanRequestForm({ planId: "", preferredStartDate: "", note: "" });
+      setPlanRequestDialogOpen(true);
+    } catch (requestError) {
+      notify.error(requestError.response?.data?.message || "Unable to load available plans");
+    }
+  };
+
+  const submitPlanRequest = async (event) => {
+    event.preventDefault();
+    setPlanRequestSaving(true);
+    try {
+      await API.post("/subscriptions/request-plan-change", planRequestForm);
+      setPlanRequestDialogOpen(false);
+      window.dispatchEvent(new Event("plan-requests-updated"));
+      notify.success("Plan change request sent to the platform team");
+      await load();
+      return true;
+    } catch (requestError) {
+      notify.error(requestError.response?.data?.message || "Unable to request a plan change");
+      return false;
+    } finally {
+      setPlanRequestSaving(false);
+    }
   };
 
   const openTicket = async (row) => {
@@ -431,6 +475,8 @@ export default function TenantAdminPage({ page }) {
   const activeBranchCount = rows.filter((branch) => branch.status === "active").length;
   const branchLimit = subscription?.planId?.isUnlimited ? null : subscription?.limits?.branches;
   const plan = subscription?.planId;
+  const requestedPlan = availablePlans.find((item) => String(item._id) === String(planRequestForm.planId));
+  const hasPendingPlanRequest = subscription?.planChangeRequest?.status === "pending";
   const invoices = subscription?.invoices || [];
 
   if (page === "subscription") {
@@ -440,13 +486,23 @@ export default function TenantAdminPage({ page }) {
           title="My Subscription"
           subtitle="Review your plan, usage, invoices, and renewal details."
           breadcrumbs={["Organization", "My Subscription"]}
-          actions={canCreateSupport && (
-            <PrimaryButton icon={<FiLifeBuoy aria-hidden="true" />} onClick={() => {
-              setTicketForm(emptyTicketForm());
-              setTicketDialogOpen(true);
-            }}>
-              Contact / Upgrade
-            </PrimaryButton>
+          actions={(
+            <div className="flex flex-wrap gap-2">
+              {isOrgAdmin && (
+                <PrimaryButton disabled={hasPendingPlanRequest} onClick={openPlanRequest}>
+                  {hasPendingPlanRequest ? "Request pending" : "Request plan change"}
+                </PrimaryButton>
+              )}
+              {isOrgAdmin && (
+                <button
+                  type="button"
+                  className="rounded px-2 py-2 text-sm font-medium text-[var(--color-accent)] underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+                  onClick={() => navigate("/support")}
+                >
+                  Need help? Open Support
+                </button>
+              )}
+            </div>
           )}
         />
         {error && (
@@ -454,6 +510,50 @@ export default function TenantAdminPage({ page }) {
             <p>{error}</p>
             <SecondaryButton className="mt-3" onClick={load}>Retry</SecondaryButton>
           </div>
+        )}
+        {!loading && !error && !subscription && (
+          <SectionCard title="Subscription not configured">
+            <p className="text-sm text-muted">
+              Your organization does not have a complete subscription yet. Contact the platform team to set up a plan.
+            </p>
+            {isOrgAdmin && (
+              <button
+                type="button"
+                className="mt-4 text-sm font-medium text-[var(--color-accent)] underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+                onClick={() => navigate("/support")}
+              >
+                Need help? Open Support
+              </button>
+            )}
+          </SectionCard>
+        )}
+        {subscription?.planChangeRequest && (
+          <SectionCard title="Latest plan change request">
+            <div className="flex flex-wrap items-center gap-3">
+              <StatusBadge status={{
+                pending: "Pending",
+                approved: "Approved",
+                rejected: "Rejected",
+              }[subscription.planChangeRequest.status] || subscription.planChangeRequest.status} />
+              <span className="text-sm text-[var(--color-text)]">
+                Requested plan: {subscription.planChangeRequest.requestedPlanId?.name || "—"}
+              </span>
+            </div>
+            <p className="mt-2 text-sm text-muted">
+              Requested on: <DateCell value={subscription.planChangeRequest.createdAt} />
+            </p>
+            {subscription.planChangeRequest.note && (
+              <p className="mt-3 whitespace-pre-wrap text-sm text-muted">{subscription.planChangeRequest.note}</p>
+            )}
+            <p className="mt-3 text-sm text-muted">
+              Preferred start date: <DateCell value={subscription.planChangeRequest.preferredStartDate} />
+            </p>
+            {(subscription.planChangeRequest.reason || subscription.planChangeRequest.decisionNote) && (
+              <p className="mt-3 text-sm text-[var(--color-text)]">
+                Platform response: {subscription.planChangeRequest.reason || subscription.planChangeRequest.decisionNote}
+              </p>
+            )}
+          </SectionCard>
         )}
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           <StatCard label="Current plan" value={loading ? "—" : plan?.name || "—"} icon={<FiGitBranch />} loading={loading} />
@@ -489,6 +589,22 @@ export default function TenantAdminPage({ page }) {
                 </ul>
               ) : <p className="text-sm text-muted">No modules are listed for this plan.</p>}
             </SectionCard>
+            <SectionCard title="Payment instructions">
+              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+                <div>
+                  <p className="text-xs font-medium uppercase text-muted">Bank details</p>
+                  <p className="mt-1 whitespace-pre-wrap text-sm text-[var(--color-text)]">{subscription.paymentInstructions?.bankDetails || "Contact the platform team for bank transfer details."}</p>
+                </div>
+                <div>
+                  <p className="text-xs font-medium uppercase text-muted">UPI ID</p>
+                  <p className="mt-1 break-all text-sm text-[var(--color-text)]">{subscription.paymentInstructions?.upiId || "—"}</p>
+                </div>
+                <div>
+                  <p className="text-xs font-medium uppercase text-muted">Contact</p>
+                  <p className="mt-1 whitespace-pre-wrap text-sm text-[var(--color-text)]">{subscription.paymentInstructions?.contact || "—"}</p>
+                </div>
+              </div>
+            </SectionCard>
             <PremiumDataTable
               title="Invoices"
               subtitle="Download PDF copies of your organization invoices."
@@ -504,24 +620,57 @@ export default function TenantAdminPage({ page }) {
           </>
         )}
         <FormDialog
-          visible={ticketDialogOpen}
-          onHide={() => setTicketDialogOpen(false)}
-          title="Contact the platform team"
-          subtitle="Tell us what you need and the support team will follow up."
-          onSubmit={createTicket}
-          saving={ticketSaving}
-          submitLabel="Create support ticket"
+          visible={planRequestDialogOpen}
+          onHide={() => setPlanRequestDialogOpen(false)}
+          title="Request a plan change"
+          subtitle="Choose a plan and preferred start date. The platform team will review your request."
+          onSubmit={submitPlanRequest}
+          saving={planRequestSaving}
+          submitLabel="Send request"
         >
-          <Input label="Subject *" required maxLength={160} value={ticketForm.subject} onChange={(event) => setTicketForm((current) => ({ ...current, subject: event.target.value }))} />
-          <Select label="Category *" required value={ticketForm.category} onChange={(event) => setTicketForm((current) => ({ ...current, category: event.target.value }))}>
-            {["General", "Billing", "Technical", "Upgrade"].map((item) => <option key={item} value={item}>{item}</option>)}
+          <Select
+            label="Requested plan *"
+            required
+            value={planRequestForm.planId}
+            onChange={(event) => setPlanRequestForm((current) => ({ ...current, planId: event.target.value }))}
+          >
+            <option value="">Select a plan</option>
+            {availablePlans.filter((item) => String(item._id) !== String(subscription?.planId?._id)).map((item) => (
+              <option key={item._id} value={item._id}>
+                {item.name} · {item.currency || "INR"} {Number(item.price || 0).toLocaleString()} / {item.billingCycle}
+                · {item.limits?.branches ?? "—"} branches · {item.limits?.students ?? "—"} students
+                · {item.limits?.teachers ?? "—"} teachers · {item.limits?.storageGb ?? "—"} GB
+              </option>
+            ))}
           </Select>
-          <Select label="Priority" value={ticketForm.priority} onChange={(event) => setTicketForm((current) => ({ ...current, priority: event.target.value }))}>
-            {["low", "normal", "high", "urgent"].map((item) => <option key={item} value={item}>{item}</option>)}
-          </Select>
+          {requestedPlan && (
+            <div className="rounded-card border border-[var(--color-border)] bg-[var(--color-app-bg)] p-3 text-sm text-[var(--color-text)] md:col-span-2">
+              <p className="font-semibold">
+                {requestedPlan.currency || "INR"} {Number(requestedPlan.price || 0).toLocaleString()} / {requestedPlan.billingCycle}
+              </p>
+              <p className="mt-1 text-muted">
+                Limits: {requestedPlan.limits?.branches ?? "—"} branches, {requestedPlan.limits?.students ?? "—"} students, {requestedPlan.limits?.teachers ?? "—"} teachers, {requestedPlan.limits?.storageGb ?? "—"} GB storage.
+              </p>
+              <p className="mt-2 text-muted">Included modules:</p>
+              {requestedPlan.includedModules?.length ? (
+                <ul className="mt-1 flex flex-wrap gap-2">
+                  {requestedPlan.includedModules.map((module) => (
+                    <li key={module}><StatusBadge status={module.replace(/_/g, " ")} /></li>
+                  ))}
+                </ul>
+              ) : <p className="mt-1 text-muted">No modules included.</p>}
+            </div>
+          )}
+          <Input
+            label="Preferred start date *"
+            type="date"
+            required
+            value={planRequestForm.preferredStartDate}
+            onChange={(event) => setPlanRequestForm((current) => ({ ...current, preferredStartDate: event.target.value }))}
+          />
           <label className="grid gap-1.5 text-sm font-medium md:col-span-2">
-            Message *
-            <textarea required maxLength={10000} rows={4} value={ticketForm.body} onChange={(event) => setTicketForm((current) => ({ ...current, body: event.target.value }))} className="rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-card)] p-3 text-[var(--color-text)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]" />
+            Note
+            <textarea maxLength={2000} rows={4} value={planRequestForm.note} onChange={(event) => setPlanRequestForm((current) => ({ ...current, note: event.target.value }))} className="rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-card)] p-3 text-[var(--color-text)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]" />
           </label>
         </FormDialog>
       </section>
@@ -577,15 +726,15 @@ export default function TenantAdminPage({ page }) {
           saving={branchSaving}
           submitLabel={editingBranch ? "Save changes" : "Create branch"}
         >
-          <Input label="Branch name *" required maxLength={120} value={branchForm.name} onChange={(event) => setBranchForm((current) => ({ ...current, name: event.target.value }))} />
+          <EntityNameInput label="Branch name *" required value={branchForm.name} onChange={(event) => setBranchForm((current) => ({ ...current, name: event.target.value }))} />
           <Input label="Branch code *" required maxLength={80} value={branchForm.slug} onChange={(event) => setBranchForm((current) => ({ ...current, slug: event.target.value }))} />
           <Input label="Address" maxLength={500} value={branchForm.address} onChange={(event) => setBranchForm((current) => ({ ...current, address: event.target.value }))} />
-          <Input label="Phone" value={branchForm.phone} onChange={(event) => setBranchForm((current) => ({ ...current, phone: event.target.value }))} />
-          <Input label="Branch email" type="email" value={branchForm.email} onChange={(event) => setBranchForm((current) => ({ ...current, email: event.target.value }))} />
+          <PhoneInput label="Phone" value={branchForm.phone} onChange={(event) => setBranchForm((current) => ({ ...current, phone: event.target.value }))} />
+          <EmailInput label="Branch email" value={branchForm.email} onChange={(event) => setBranchForm((current) => ({ ...current, email: event.target.value }))} />
           {!editingBranch && (
             <>
-              <Input label="Branch Admin name *" required value={branchForm.adminName} onChange={(event) => setBranchForm((current) => ({ ...current, adminName: event.target.value }))} />
-              <Input label="Branch Admin email *" type="email" required value={branchForm.adminEmail} onChange={(event) => setBranchForm((current) => ({ ...current, adminEmail: event.target.value }))} />
+              <NameInput label="Branch Admin name *" required value={branchForm.adminName} onChange={(event) => setBranchForm((current) => ({ ...current, adminName: event.target.value }))} />
+              <EmailInput label="Branch Admin email *" required value={branchForm.adminEmail} onChange={(event) => setBranchForm((current) => ({ ...current, adminEmail: event.target.value }))} />
               <Input label="Temporary password (optional)" type="password" minLength={8} value={branchForm.adminPassword} onChange={(event) => setBranchForm((current) => ({ ...current, adminPassword: event.target.value }))} placeholder="Leave blank to generate one" />
             </>
           )}
@@ -609,7 +758,7 @@ export default function TenantAdminPage({ page }) {
         actions={canCreateSupport && <PrimaryButton icon={<FiLifeBuoy aria-hidden="true" />} onClick={() => {
           setTicketForm(emptyTicketForm());
           setTicketDialogOpen(true);
-        }}>Raise ticket</PrimaryButton>}
+        }}>New Ticket</PrimaryButton>}
       />
       {error && (
         <div className="rounded-card border border-danger/30 bg-danger/5 p-4 text-sm text-danger" role="alert">

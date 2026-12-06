@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
+import { Link } from "react-router-dom";
 import { FiKey, FiShield, FiUsers } from "react-icons/fi";
 import API from "../services/api";
 import Can from "../components/Can";
@@ -328,6 +329,13 @@ export default function RolesPage() {
           </Can>
         }
       />
+
+      <aside className="flex flex-col gap-3 rounded-card border border-[var(--color-border)] bg-[var(--color-card)] p-4 text-sm text-muted sm:flex-row sm:items-center sm:justify-between">
+        <p>A role needs a user. Create a user in Users &amp; Staff and choose this role.</p>
+        <Link to="/users-staff" className="shrink-0 font-semibold text-[var(--color-accent)] hover:underline">
+          Open Users &amp; Staff
+        </Link>
+      </aside>
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         <StatCard label="Total roles" value={roles.length} icon={<FiShield />} loading={rolesLoading} />

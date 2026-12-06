@@ -9,7 +9,15 @@ const {
   recordPayment,
   reviewPaymentSubmission,
   submitPayment,
+  sendFeeReminder,
+  sendBulkFeeReminders,
 } = require("../controllers/feeController");
+const {
+  createConcession,
+  deleteConcession,
+  getConcessions,
+  updateConcession,
+} = require("../controllers/feeConcessionController");
 const { protect, authorize } = require("../middleware/authMiddleware");
 const { resolveAcademicYear, requireWritableAcademicYear } = require("../middleware/academicYear");
 const validate = require("../middleware/validate");
@@ -20,8 +28,69 @@ const {
   recordPaymentValidator,
   reviewPaymentSubmissionValidator,
   submitPaymentValidator,
+  feeReminderValidator,
+  bulkFeeReminderValidator,
+  concessionValidator,
+  concessionIdValidator,
 } = require("../validators/feeValidator");
 
+router.get(
+  "/concessions",
+  protect,
+  authorize("fees", "view", { legacyRoles: ["admin"] }),
+  resolveAcademicYear,
+  getConcessions,
+);
+router.post(
+  "/concessions",
+  protect,
+  authorize("fees", "edit", { legacyRoles: ["admin"] }),
+  resolveAcademicYear,
+  requireWritableAcademicYear,
+  concessionValidator,
+  validate,
+  createConcession,
+);
+router.put(
+  "/concessions/:id",
+  protect,
+  authorize("fees", "edit", { legacyRoles: ["admin"] }),
+  resolveAcademicYear,
+  requireWritableAcademicYear,
+  concessionIdValidator,
+  concessionValidator,
+  validate,
+  updateConcession,
+);
+router.delete(
+  "/concessions/:id",
+  protect,
+  authorize("fees", "edit", { legacyRoles: ["admin"] }),
+  resolveAcademicYear,
+  requireWritableAcademicYear,
+  concessionIdValidator,
+  validate,
+  deleteConcession,
+);
+
+router.post(
+  "/reminders",
+  protect,
+  authorize("fees", "edit", { legacyRoles: ["admin"] }),
+  resolveAcademicYear,
+  bulkFeeReminderValidator,
+  validate,
+  sendBulkFeeReminders,
+);
+router.post(
+  "/:id/reminder",
+  protect,
+  authorize("fees", "edit", { legacyRoles: ["admin"] }),
+  resolveAcademicYear,
+  feeReminderValidator,
+  validate,
+  sendFeeReminder,
+);
 router.post(
   "/import",
   protect,

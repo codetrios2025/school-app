@@ -31,17 +31,25 @@ const notificationSchema = new mongoose.Schema(
       default: ["inApp"],
     },
     deliverySummary: {
+      inApp: {
+        delivered: { type: Boolean, default: true },
+        recipients: { type: Number, default: 0 },
+      },
       email: {
         attempted: { type: Number, default: 0 },
         sent: { type: Number, default: 0 },
         failed: { type: Number, default: 0 },
         unavailable: { type: Number, default: 0 },
+        unavailableReason: { type: String, default: "" },
+        errors: { type: [String], default: [] },
       },
       whatsapp: {
         attempted: { type: Number, default: 0 },
         sent: { type: Number, default: 0 },
         failed: { type: Number, default: 0 },
         unavailable: { type: Number, default: 0 },
+        unavailableReason: { type: String, default: "" },
+        errors: { type: [String], default: [] },
       },
     },
 

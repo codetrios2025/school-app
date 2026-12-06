@@ -3,6 +3,7 @@ import { useDispatch, useSelector } from "react-redux";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { fetchMyPermissions } from "../features/auth/authSlice";
 import AssignmentPage from "../pages/AssignmentPage";
+import AssignmentSubmissionsPage from "../pages/AssignmentSubmissionsPage";
 import AttendancePage from "../pages/AttendancePage";
 import ClassPage from "../pages/ClassPage";
 import Dashboard from "../pages/Dashboard/Dashboard";
@@ -42,6 +43,7 @@ import TenantAdminPage from "../pages/TenantAdminPage";
 import OrganizationDetail from "../pages/Platform/OrganizationDetail";
 import ChooseBranchPage from "../pages/ChooseBranchPage";
 import BranchDetailPage from "../pages/BranchDetailPage";
+import UsersStaffPage from "../pages/UsersStaffPage";
 
 export default function AppRoutes() {
   const dispatch = useDispatch();
@@ -70,6 +72,7 @@ export default function AppRoutes() {
         <Route index element={<Navigate to="dashboard" replace />} />
         <Route path="change-password" element={<ChangePassword platform />} />
         <Route path="dashboard" element={<PlatformDashboard />} />
+        <Route path="notifications" element={<NotificationInbox platform />} />
         <Route path="organizations/:id" element={<OrganizationDetail />} />
         {["organizations", "branches", "subscriptions", "plans", "invoices", "users", "tickets", "modules", "reports", "audit-logs"].map((section) => (
           <Route key={section} path={section} element={<PlatformSection section={section} />} />
@@ -225,16 +228,12 @@ export default function AppRoutes() {
         />
         <Route
           path="/notification-inbox"
-          element={
-            <PermissionRoute module="notifications" action="view">
-              <NotificationInbox />
-            </PermissionRoute>
-          }
+          element={<NotificationInbox />}
         />
         <Route
           path="/school-settings"
           element={
-            <PermissionRoute module="settings" action="view">
+            <PermissionRoute module="school_settings" action="view">
               <SchoolSettingsPage />
             </PermissionRoute>
           }
@@ -242,7 +241,7 @@ export default function AppRoutes() {
         <Route
           path="/branches"
           element={
-            <PermissionRoute module="branch" action="view">
+            <PermissionRoute module="branches" action="view">
               <TenantAdminPage page="branches" />
             </PermissionRoute>
           }
@@ -250,7 +249,7 @@ export default function AppRoutes() {
         <Route
           path="/branches/:id"
           element={
-            <PermissionRoute module="branch" action="view">
+            <PermissionRoute module="branches" action="view">
               <BranchDetailPage />
             </PermissionRoute>
           }
@@ -258,7 +257,7 @@ export default function AppRoutes() {
         <Route
           path="/my-subscription"
           element={
-            <PermissionRoute module="subscription" action="view">
+            <PermissionRoute module="my_subscription" action="view">
               <TenantAdminPage page="subscription" />
             </PermissionRoute>
           }
@@ -266,7 +265,7 @@ export default function AppRoutes() {
         <Route
           path="/support"
           element={
-            <PermissionRoute module="support" action="view">
+            <PermissionRoute module="support_tickets" action="view">
               <TenantAdminPage page="support" />
             </PermissionRoute>
           }
@@ -276,6 +275,14 @@ export default function AppRoutes() {
           element={
             <PermissionRoute module="roles" action="view">
               <RolesPage />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/users-staff"
+          element={
+            <PermissionRoute module="roles" action="view">
+              <UsersStaffPage />
             </PermissionRoute>
           }
         />
@@ -312,6 +319,18 @@ export default function AppRoutes() {
               roles={["admin", "teacher"]}
             >
               <AssignmentPage />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/assignments/:id/submissions"
+          element={
+            <PermissionRoute
+              module="assignments"
+              action="view"
+              roles={["admin", "teacher"]}
+            >
+              <AssignmentSubmissionsPage />
             </PermissionRoute>
           }
         />

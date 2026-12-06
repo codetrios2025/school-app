@@ -20,6 +20,8 @@ const serializeFee = (fee) => {
     title: fee.title,
     academicYear: fee.academicYear,
     amount: fee.amount,
+    grossAmount: fee.grossAmount ?? fee.amount,
+    concessionAmount: fee.concessionAmount || 0,
     currency: fee.currency,
     dueDate: fee.dueDate,
     paidAmount: paid,

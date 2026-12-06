@@ -17,6 +17,7 @@ const supportTicketSchema = new mongoose.Schema(
     branchId: { type: mongoose.Schema.Types.ObjectId, ref: "Branch", default: null, index: true },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
     assignedTo: { type: mongoose.Schema.Types.ObjectId, ref: "PlatformUser", default: null, index: true },
+    planChangeRequestId: { type: mongoose.Schema.Types.ObjectId, ref: "PlanChangeRequest", default: null, index: true },
     subject: { type: String, required: true, trim: true, maxlength: 160 },
     priority: { type: String, enum: ["low", "normal", "high", "urgent"], default: "normal" },
     category: { type: String, required: true, trim: true, maxlength: 80 },

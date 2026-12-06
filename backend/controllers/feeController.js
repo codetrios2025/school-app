@@ -1,10 +1,15 @@
 const Fee = require("../models/Fee");
+const Class = require("../models/Class");
 const Student = require("../models/Student");
 const User = require("../models/User");
 const Notification = require("../models/Notification");
 const mongoose = require("mongoose");
 const AcademicYear = require("../models/AcademicYear");
 const StudentEnrollment = require("../models/StudentEnrollment");
+const ParentStudentLink = require("../models/ParentStudentLink");
+const FeeConcession = require("../models/FeeConcession");
+const { calculateFeeAmounts, selectFeeConcession } = require("../services/feeConcessions");
+const { createUserNotifications } = require("../services/userNotifications");
 
 const toMinorUnits = (amount) => Math.round(Number(amount) * 100);
 
@@ -22,8 +27,8 @@ const getFeeStatus = (fee, paidAmount, balance) => {
 };
 
 const serializeFee = (fee) => {
-  const data = fee.toObject();
-  const paidMinor = data.payments.reduce(
+  const data = typeof fee.toObject === "function" ? fee.toObject() : fee;
+  const paidMinor = (data.payments || []).reduce(
     (sum, payment) => sum + toMinorUnits(payment.amount),
     0,
   );
@@ -34,6 +39,8 @@ const serializeFee = (fee) => {
 
   return {
     ...data,
+    grossAmount: data.grossAmount ?? data.amount,
+    concessionAmount: data.concessionAmount || 0,
     paidAmount,
     balance,
     status: getFeeStatus(data, paidAmount, balance),
@@ -43,35 +50,33 @@ const serializeFee = (fee) => {
 const notifyUsers = async (req, recipientIds, title, message) => {
   const uniqueIds = [...new Set(recipientIds.map(String))];
   if (!uniqueIds.length) return;
-  try {
-    const notification = await Notification.create({
-      title,
-      message,
-      sender: req.user.id,
-      type: "individual",
-      recipients: uniqueIds,
-      channels: ["inApp"],
-    });
-    const io = req.app.get("io");
-    if (io) {
-      uniqueIds.forEach((id) =>
-        io.to(id).emit("new_notification", {
-          id: notification._id,
-          title,
-          message,
-          createdAt: notification.createdAt,
-        }),
-      );
-    }
-  } catch (error) {
-    console.error("Unable to create fee notification:", error);
-  }
+  const notification = await Notification.create({
+    title,
+    message,
+    sender: req.user.id,
+    type: "individual",
+    recipients: uniqueIds,
+    channels: ["inApp"],
+  });
+  await createUserNotifications({
+    recipientIds: uniqueIds,
+    category: "fees",
+    title,
+    message,
+    link: "/fees",
+    organizationId: req.user.organizationId,
+    branchId: req.user.branchId,
+    io: req.app.get("io"),
+  });
+  return notification;
 };
 
 const getFeeContactUserIds = async (studentId) => {
   const student = await Student.findById(studentId).select("userId parentEmail");
   if (!student) return [];
   const ids = student.userId ? [String(student.userId)] : [];
+  const linkedParents = await ParentStudentLink.find({ studentId }).distinct("parentUserId");
+  ids.push(...linkedParents.map(String));
   if (student.parentEmail) {
     const parent = await User.findOne({
       role: "parent",
@@ -81,6 +86,94 @@ const getFeeContactUserIds = async (studentId) => {
     if (parent) ids.push(String(parent._id));
   }
   return ids;
+};
+
+const createFeeInvoiceNotifications = async (req, fees) => {
+  for (const fee of fees) {
+    const recipientIds = await getFeeContactUserIds(fee.studentId?._id || fee.studentId);
+    if (!recipientIds.length) continue;
+    await createUserNotifications({
+      recipientIds,
+      category: "fees",
+      title: `New fee invoice: ${fee.title}`,
+      message: `${fee.currency || "INR"} ${Number(fee.amount || 0).toFixed(2)} is due ${new Date(fee.dueDate).toLocaleDateString()}.`,
+      link: "/portal/fees",
+      organizationId: req.user.organizationId,
+      branchId: req.user.branchId,
+      io: req.app.get("io"),
+    });
+  }
+};
+
+const createFeeReminderNotifications = async (req, fees) => {
+  const studentIds = [...new Set(fees.map((fee) => String(fee.studentId?._id || fee.studentId)))];
+  const [students, parentLinks] = await Promise.all([
+    Student.find({ _id: { $in: studentIds } }).select("userId parentEmail").lean(),
+    ParentStudentLink.find({ studentId: { $in: studentIds } })
+      .select("studentId parentUserId")
+      .lean(),
+  ]);
+  const parentEmails = [...new Set(students.map((student) => student.parentEmail?.trim().toLowerCase()).filter(Boolean))];
+  const emailParents = parentEmails.length
+    ? await User.find({
+      role: "parent",
+      email: { $in: parentEmails },
+      $or: [{ status: "active" }, { status: { $exists: false } }],
+    }).select("_id email").lean()
+    : [];
+  const studentById = new Map(students.map((student) => [String(student._id), student]));
+  const parentIdsByStudent = new Map();
+  parentLinks.forEach((link) => {
+    const key = String(link.studentId);
+    if (!parentIdsByStudent.has(key)) parentIdsByStudent.set(key, []);
+    parentIdsByStudent.get(key).push(String(link.parentUserId));
+  });
+  const parentIdsByEmail = new Map(emailParents.map((parent) => [parent.email.toLowerCase(), String(parent._id)]));
+  const notifications = [];
+  let skipped = 0;
+
+  fees.forEach((fee) => {
+    const studentId = String(fee.studentId?._id || fee.studentId);
+    const student = studentById.get(studentId);
+    const recipients = new Set([
+      ...(student?.userId ? [String(student.userId)] : []),
+      ...(parentIdsByStudent.get(studentId) || []),
+      ...(student?.parentEmail && parentIdsByEmail.has(student.parentEmail.trim().toLowerCase())
+        ? [parentIdsByEmail.get(student.parentEmail.trim().toLowerCase())]
+        : []),
+    ]);
+    const { balance, status } = serializeFee(fee);
+    if (balance <= 0 || !recipients.size) {
+      skipped += 1;
+      return;
+    }
+    const dueDate = new Date(fee.dueDate).toLocaleDateString();
+    notifications.push({
+      title: `Fee reminder: ${fee.title}`,
+      message: `Outstanding balance for ${fee.title}: ${fee.currency} ${balance.toFixed(2)}. Due date: ${dueDate}. Current status: ${status}.`,
+      sender: req.user.id,
+      type: "individual",
+      recipients: [...recipients],
+      channels: ["inApp"],
+      deliverySummary: { inApp: { delivered: true, recipients: recipients.size } },
+    });
+  });
+
+  if (!notifications.length) return { sent: 0, skipped };
+  const created = await Notification.create(notifications);
+  for (const notification of notifications) {
+    await createUserNotifications({
+      recipientIds: notification.recipients,
+      category: "fees",
+      title: notification.title,
+      message: notification.message,
+      link: "/portal/fees",
+      organizationId: req.user.organizationId,
+      branchId: req.user.branchId,
+      io: req.app.get("io"),
+    });
+  }
+  return { sent: created.length, skipped };
 };
 
 const isFeeVisibleToUser = async (fee, user) => {
@@ -279,15 +372,126 @@ exports.getFees = async (req, res) => {
   }
 };
 
+exports.sendFeeReminder = async (req, res) => {
+  try {
+    const fee = await Fee.findOne({
+      _id: req.params.id,
+      ...(req.academicYear && { academicYearId: req.academicYear._id }),
+    });
+    if (!fee) {
+      return res.status(404).json({ success: false, message: "Fee record not found" });
+    }
+    const { balance } = serializeFee(fee);
+    if (balance <= 0) {
+      return res.status(409).json({ success: false, message: "This fee is already paid" });
+    }
+    const result = await createFeeReminderNotifications(req, [fee]);
+    if (!result.sent) {
+      return res.status(409).json({
+        success: false,
+        message: "No student or parent portal account is linked to this fee",
+      });
+    }
+    return res.json({
+      success: true,
+      message: "Fee reminder sent to linked portal accounts",
+      data: result,
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: error.message || "Unable to send fee reminder",
+    });
+  }
+};
+
+exports.sendBulkFeeReminders = async (req, res) => {
+  try {
+    if (!req.academicYear) {
+      return res.status(409).json({ success: false, message: "Select an academic year first" });
+    }
+    const status = req.body.status || "all";
+    if (!["all", "pending", "partial", "overdue"].includes(status)) {
+      return res.status(400).json({ success: false, message: "Choose pending, partial, overdue, or all outstanding fees" });
+    }
+    const reviewStatus = req.body.reviewStatus || "all";
+    if (!["all", "pending", "approved", "rejected"].includes(reviewStatus)) {
+      return res.status(400).json({ success: false, message: "Choose a valid payment review status" });
+    }
+    const filter = { academicYearId: req.academicYear._id };
+    if (reviewStatus !== "all") {
+      filter.paymentSubmissions = { $elemMatch: { status: reviewStatus } };
+    }
+    if (req.body.classId) {
+      if (!mongoose.Types.ObjectId.isValid(req.body.classId)) {
+        return res.status(400).json({ success: false, message: "Select a valid class" });
+      }
+      const studentIds = await StudentEnrollment.find({
+        classId: req.body.classId,
+        academicYearId: req.academicYear._id,
+      }).distinct("studentId");
+      filter.studentId = { $in: studentIds };
+    }
+    if (status === "all") {
+      const paidAmount = {
+        $sum: {
+          $map: {
+            input: { $ifNull: ["$payments", []] },
+            as: "payment",
+            in: "$$payment.amount",
+          },
+        },
+      };
+      filter.$expr = { $lt: [paidAmount, "$amount"] };
+    } else {
+      Object.assign(filter, feeStatusFilter(status));
+    }
+
+    const total = await Fee.countDocuments(filter);
+    if (total > 500) {
+      return res.status(413).json({
+        success: false,
+        message: "More than 500 fees match these filters. Narrow the class or status and send reminders in smaller batches.",
+      });
+    }
+    const fees = await Fee.find(filter).sort({ dueDate: 1, _id: 1 }).lean();
+    const result = await createFeeReminderNotifications(req, fees);
+    return res.json({
+      success: true,
+      message: `Sent ${result.sent} fee reminder${result.sent === 1 ? "" : "s"}`,
+      data: { ...result, matched: total },
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: error.message || "Unable to send fee reminders",
+    });
+  }
+};
+
 exports.getFeeStudents = async (req, res) => {
   try {
     const limit = Math.min(
-      500,
-      Math.max(1, Number.parseInt(req.query.limit, 10) || 100),
+      100,
+      Math.max(1, Number.parseInt(req.query.limit, 10) || 50),
     );
-    const enrollmentQuery = req.academicYear
-      ? { academicYearId: req.academicYear._id, status: { $in: ["enrolled", "repeated"] } }
-      : {};
+    if (!req.academicYear?._id) {
+      return res.status(409).json({ success: false, message: "Select an academic year first" });
+    }
+    const enrollmentQuery = {
+      academicYearId: req.academicYear._id,
+      status: { $in: ["enrolled", "repeated"] },
+    };
+    if (req.query.classId) {
+      if (!mongoose.Types.ObjectId.isValid(req.query.classId)) {
+        return res.status(400).json({ success: false, message: "Select a valid class and section" });
+      }
+      const schoolClass = await Class.findById(req.query.classId).select("_id");
+      if (!schoolClass) {
+        return res.status(404).json({ success: false, message: "Class or section not found in the active branch" });
+      }
+      enrollmentQuery.classId = schoolClass._id;
+    }
     const enrolledIds = await StudentEnrollment.find(enrollmentQuery).distinct("studentId");
     const filter = { _id: { $in: enrolledIds }, status: "active" };
     const search = String(req.query.search || "").trim();
@@ -338,8 +542,15 @@ exports.getFeeStudents = async (req, res) => {
 
 exports.createFee = async (req, res) => {
   try {
-    const { studentId, title, academicYear, amount, dueDate, description } =
-      req.body;
+    const {
+      studentId,
+      classId,
+      title,
+      academicYear,
+      amount,
+      dueDate,
+      description,
+    } = req.body;
     const student = await Student.findById(studentId);
 
     if (!student) {
@@ -348,17 +559,38 @@ exports.createFee = async (req, res) => {
         message: "Student not found",
       });
     }
+    const isEnrolled = await StudentEnrollment.exists({
+      studentId: student._id,
+      ...(classId && { classId }),
+      academicYearId: req.academicYear?._id,
+      status: { $in: ["enrolled", "repeated"] },
+    });
+    if (!isEnrolled) {
+      return res.status(400).json({
+        success: false,
+        message: "Select a student enrolled in the active academic year",
+      });
+    }
 
+    const activeConcessions = await FeeConcession.find({
+      studentId,
+      academicYearId: req.academicYear._id,
+      isActive: true,
+    }).sort({ feeHead: -1, createdAt: -1 }).lean();
+    const concession = selectFeeConcession(activeConcessions, title);
+    const amounts = calculateFeeAmounts(toMinorUnits(amount) / 100, concession);
     const fee = await Fee.create({
       studentId,
       title,
       academicYear: req.academicYear?.name || academicYear,
       academicYearId: req.academicYear?._id,
-      schoolId: req.academicYear?.schoolId || req.user.schoolId || null,
-      amount: toMinorUnits(amount) / 100,
+      schoolId: req.user.branchId || req.user.schoolId || null,
+      ...amounts,
+      concessionId: concession?._id || null,
       dueDate,
       description,
     });
+    await createFeeInvoiceNotifications(req, [fee]);
 
     const populatedFee = await Fee.findById(fee._id)
       .populate({
@@ -513,6 +745,16 @@ exports.importFees = async (req, res) => {
         throw new Error("This import expands to more than 5,000 fee records");
       }
       const targetIds = targets.map((target) => target._id);
+      const activeConcessions = await FeeConcession.find({
+        studentId: { $in: targetIds },
+        academicYearId: req.academicYear?._id,
+        isActive: true,
+      }).sort({ feeHead: -1, createdAt: -1 }).lean();
+      const concessionsByStudent = new Map();
+      for (const concession of activeConcessions) {
+        const key = String(concession.studentId);
+        concessionsByStudent.set(key, [...(concessionsByStudent.get(key) || []), concession]);
+      }
       const escapedTitle = title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const escapedYear = academicYear.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const existingFees = await Fee.find({
@@ -527,6 +769,8 @@ exports.importFees = async (req, res) => {
       const updates = [];
       const creates = [];
       for (const target of targets) {
+        const concession = selectFeeConcession(concessionsByStudent.get(String(target._id)) || [], title);
+        const amounts = calculateFeeAmounts(amount, concession);
         const existing = existingByStudent.get(String(target._id));
         if (existing) {
           if (
@@ -542,8 +786,9 @@ exports.importFees = async (req, res) => {
           existing.title = title;
           existing.academicYear = academicYear;
           existing.academicYearId = req.academicYear?._id;
-          existing.schoolId = req.academicYear?.schoolId || req.user.schoolId || null;
-          existing.amount = toMinorUnits(amount) / 100;
+          existing.schoolId = req.user.branchId || req.user.schoolId || null;
+          Object.assign(existing, amounts);
+          existing.concessionId = concession?._id || null;
           existing.currency = currency;
           existing.dueDate = dueDate;
           existing.description = description;
@@ -554,8 +799,9 @@ exports.importFees = async (req, res) => {
             title,
             academicYear,
             academicYearId: req.academicYear?._id,
-            schoolId: req.academicYear?.schoolId || req.user.schoolId || null,
-            amount: toMinorUnits(amount) / 100,
+            schoolId: req.user.branchId || req.user.schoolId || null,
+            ...amounts,
+            concessionId: concession?._id || null,
             currency,
             dueDate,
             description,
@@ -563,7 +809,10 @@ exports.importFees = async (req, res) => {
         }
       }
       await Promise.all(updates.map((fee) => fee.save()));
-      if (creates.length) await Fee.insertMany(creates);
+      if (creates.length) {
+        const insertedFees = await Fee.insertMany(creates);
+        await createFeeInvoiceNotifications(req, insertedFees);
+      }
       processedRecords += targets.length;
       result.updated += updates.length;
       result.created += creates.length;

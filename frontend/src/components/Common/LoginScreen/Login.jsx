@@ -10,6 +10,7 @@ import API from "../../../services/api.js";
 import { loginSuccess } from "../../../features/auth/authSlice.js";
 import { notify } from "../../../utils/toast.jsx";
 import IconButton from "../../UI/IconButton.jsx";
+import { EmailInput, EMAIL_PATTERN } from "../../UI/ValidatedInputs.jsx";
 import AuthLayout from "../../AuthLayout.jsx";
 import ForgotPassword from "./ForgotPassword.jsx";
 import styles from "../../AuthLayout.module.css";
@@ -29,7 +30,7 @@ export default function Login({ platform = false }) {
   const formik = useFormik({
     initialValues: { email: rememberedEmail, password: "" },
     validationSchema: Yup.object({
-      email: Yup.string().email("Enter a valid email address").required("Email is required"),
+      email: Yup.string().matches(EMAIL_PATTERN, "Enter a valid email address").required("Email is required"),
       password: Yup.string().required("Password is required"),
     }),
     onSubmit: async (values) => {
@@ -134,23 +135,21 @@ export default function Login({ platform = false }) {
             <label className={styles.label} htmlFor="login-email">Email address</label>
             <div className={styles.inputWrap}>
               <span className={styles.inputIcon} aria-hidden="true"><FaEnvelope /></span>
-              <input
+              <EmailInput
                 ref={emailRef}
                 id="login-email"
                 name="email"
-                type="email"
                 autoComplete="email"
                 placeholder={platform ? "admin@platform.com" : "you@school.edu"}
                 className={styles.input}
+                value={formik.values.email}
+                error={formik.touched.email ? formik.errors.email : undefined}
+                onBlur={formik.handleBlur}
                 aria-invalid={Boolean(formik.touched.email && formik.errors.email)}
                 aria-describedby={formik.touched.email && formik.errors.email ? "login-email-error" : undefined}
-                {...formik.getFieldProps("email")}
                 onChange={handleEmailChange}
               />
             </div>
-            {formik.touched.email && formik.errors.email && (
-              <span id="login-email-error" className={styles.fieldError}>{formik.errors.email}</span>
-            )}
           </div>
 
           <div className={styles.field}>

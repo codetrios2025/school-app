@@ -1,8 +1,8 @@
-import { useEffect } from "react";
+import { useCallback, useEffect } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { FiBell } from "react-icons/fi";
 import IconButton from "../UI/IconButton";
-import { increment, setCount } from "../../features/notification/notificationSlice";
+import { setCount, setNotifications } from "../../features/notification/notificationSlice";
 import socket from "../../socket";
 import API from "../../services/api";
 import notificationSound from "../../assets/notification.mp3";
@@ -10,36 +10,39 @@ import { notify } from "../../utils/toast.jsx";
 
 export default function NotificationBell({ onClick }) {
   const dispatch = useDispatch();
-  const userId = useSelector((state) => state.auth.user?.id);
+  const userId = useSelector((state) => state.auth.user?.id || state.auth.user?._id);
   const count = useSelector((state) => state.notification.count);
 
+  const refreshNotifications = useCallback(async () => {
+    const response = await API.get("/notifications/my");
+    dispatch(setCount(response.data.unreadCount || 0));
+    dispatch(setNotifications(response.data.data || []));
+  }, [dispatch]);
+
   useEffect(() => {
-    let active = true;
-    API.get("/notifications/count")
-      .then((response) => {
-        if (active) dispatch(setCount(response.data.count));
-      })
-      .catch((error) => {
-        if (active) {
-          notify.error(
-            error.response?.data?.message || "Unable to load unread notifications",
-          );
-        }
-      });
+    const load = () => refreshNotifications().catch((error) => {
+      notify.error(error.response?.data?.message || "Unable to load notifications");
+    });
+    const intervalId = window.setInterval(load, 60_000);
+    window.addEventListener("focus", load);
+    load();
     return () => {
-      active = false;
+      window.clearInterval(intervalId);
+      window.removeEventListener("focus", load);
     };
-  }, [dispatch, userId]);
+  }, [refreshNotifications, userId]);
 
   useEffect(() => {
     const handleNotification = () => {
-      dispatch(increment());
+      refreshNotifications().catch((error) => {
+        notify.error(error.response?.data?.message || "Unable to refresh notifications");
+      });
       const audio = new Audio(notificationSound);
       audio.play().catch(() => {});
     };
     socket.on("new_notification", handleNotification);
     return () => socket.off("new_notification", handleNotification);
-  }, [dispatch]);
+  }, [refreshNotifications]);
 
   return (
     <div className="relative">

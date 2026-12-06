@@ -1,6 +1,10 @@
 const SupportTicket = require("../models/SupportTicket");
 const PlatformAuditLog = require("../models/PlatformAuditLog");
 const { withTenantContext } = require("../plugins/tenantScope");
+const {
+  createUserNotifications,
+  getPlatformSupportRecipientIds,
+} = require("../services/userNotifications");
 
 const withOrganizationTickets = (req, callback) =>
   withTenantContext(
@@ -94,6 +98,15 @@ exports.replyMine = async (req, res) => {
   });
   await ticket.save();
   await auditTenantTicket(req, ticket, "support_ticket.replied");
+  await createUserNotifications({
+    recipientIds: await getPlatformSupportRecipientIds(ticket),
+    recipientType: "platform",
+    category: "support",
+    title: "Support ticket reply",
+    message: `${ticket.subject} received a new reply from ${req.user.name}.`,
+    link: "/platform/tickets",
+    io: req.app.get("io"),
+  });
   return res.json({ success: true, data: ticket });
 };
 
@@ -114,5 +127,14 @@ exports.updateMine = async (req, res) => {
   ticket.status = "closed";
   await ticket.save();
   await auditTenantTicket(req, ticket, "support_ticket.closed", { previousStatus });
+  await createUserNotifications({
+    recipientIds: await getPlatformSupportRecipientIds(ticket),
+    recipientType: "platform",
+    category: "support",
+    title: "Support ticket status changed",
+    message: `${ticket.subject} was closed by ${req.user.name}.`,
+    link: "/platform/tickets",
+    io: req.app.get("io"),
+  });
   return res.json({ success: true, data: ticket });
 };

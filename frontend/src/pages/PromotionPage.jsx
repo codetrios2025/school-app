@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { FiArrowRight, FiCheckCircle, FiUsers } from "react-icons/fi";
 import API from "../services/api";
@@ -32,9 +32,42 @@ export default function PromotionPage() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
+  const [history, setHistory] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyError, setHistoryError] = useState("");
+  const [historyYearId, setHistoryYearId] = useState("");
+  const [historyClassId, setHistoryClassId] = useState("");
+
+  const loadHistory = useCallback(async () => {
+    setHistoryLoading(true);
+    setHistoryError("");
+    try {
+      const response = await API.get("/academic-years/promotions/history", {
+        params: {
+          ...(historyYearId ? { academicYearId: historyYearId } : {}),
+          ...(historyClassId ? { classId: historyClassId } : {}),
+        },
+      });
+      setHistory(response.data.data || []);
+    } catch (requestError) {
+      setHistoryError(requestError.response?.data?.message || "Unable to load promotion history");
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, [historyClassId, historyYearId]);
 
   useEffect(() => {
     let active = true;
+    API.get("/academic-years/promotions/history")
+      .then((response) => {
+        if (active) setHistory(response.data.data || []);
+      })
+      .catch((requestError) => {
+        if (active) setHistoryError(requestError.response?.data?.message || "Unable to load promotion history");
+      })
+      .finally(() => {
+        if (active) setHistoryLoading(false);
+      });
     Promise.all([API.get("/academic-years"), API.get("/classes", { params: { page: 1, limit: 100 } })])
       .then(([yearResponse, classResponse]) => {
         if (!active) return;
@@ -82,7 +115,11 @@ export default function PromotionPage() {
       const response = await API.get("/academic-years/promotions/preview", {
         params: { fromYearId, fromClassId, toYearId, toClassId },
       });
-      setStudents((response.data.data || []).map((student) => ({ ...student, action: "promote" })));
+      setStudents((response.data.data || []).map((student) => ({
+        ...student,
+        action: "promote",
+        repeatToClassId: fromClassId,
+      })));
       setResult(null);
       setStep(2);
     } catch (requestError) {
@@ -96,7 +133,18 @@ export default function PromotionPage() {
 
   const updateStudentAction = (studentId, action) => {
     setStudents((current) => current.map((student) => (
-      student.studentId === studentId ? { ...student, action } : student
+      student.studentId === studentId ? {
+        ...student,
+        action,
+        ...(action === "repeat" && !student.repeatToClassId
+          ? { repeatToClassId: fromClassId }
+          : {}),
+      } : student
+    )));
+  };
+  const updateStudentRepeatClass = (studentId, repeatToClassId) => {
+    setStudents((current) => current.map((student) => (
+      student.studentId === studentId ? { ...student, repeatToClassId } : student
     )));
   };
   const promoteAll = () => setStudents((current) => current.map((student) => ({ ...student, action: "promote" })));
@@ -109,7 +157,11 @@ export default function PromotionPage() {
           fromClassId,
           toYearId,
           toClassId,
-          decisions: students.map(({ studentId, action }) => ({ studentId, action })),
+          decisions: students.map(({ studentId, action, repeatToClassId }) => ({
+            studentId,
+            action,
+            ...(action === "repeat" ? { toClassId: repeatToClassId } : {}),
+          })),
         }),
         {
           loading: "Processing student promotions...",
@@ -138,18 +190,34 @@ export default function PromotionPage() {
       field: "action",
       header: "Promotion action",
       body: (student) => (
-        <Select
-          aria-label={`Promotion action for ${student.name}`}
-          value={student.action}
-          disabled={Boolean(result)}
-          onChange={(event) => updateStudentAction(student.studentId, event.target.value)}
-        >
-          <option value="promote">Promote</option>
-          <option value="repeat">Repeat</option>
-          <option value="left">Left school</option>
-        </Select>
+        <div className="space-y-2">
+          <Select
+            aria-label={`Promotion action for ${student.name}`}
+            value={student.action}
+            disabled={Boolean(result)}
+            onChange={(event) => updateStudentAction(student.studentId, event.target.value)}
+          >
+            <option value="promote">Promote</option>
+            <option value="repeat">Repeat</option>
+            <option value="left">Left school</option>
+          </Select>
+          {student.action === "repeat" && (
+            <Select
+              aria-label={`Repeat section for ${student.name}`}
+              value={student.repeatToClassId || fromClassId}
+              disabled={Boolean(result)}
+              onChange={(event) => updateStudentRepeatClass(student.studentId, event.target.value)}
+            >
+              {classes
+                .filter((schoolClass) => schoolClass.className === fromClass?.className)
+                .map((schoolClass) => (
+                  <option key={schoolClass._id} value={schoolClass._id}>{classLabel(schoolClass)}</option>
+                ))}
+            </Select>
+          )}
+        </div>
       ),
-      style: { minWidth: "13rem" },
+      style: { minWidth: "15rem" },
     },
   ];
 
@@ -257,9 +325,32 @@ export default function PromotionPage() {
               </div>
               {result.failed?.length > 0 && (
                 <ul role="alert" className="space-y-2 rounded-control border border-danger/30 bg-danger/5 p-4 text-sm text-danger">
-                  {result.failed.map((item) => <li key={item.studentId}>{item.studentId}: {item.message}</li>)}
+                  {result.failed.map((item) => <li key={item.studentId}>{item.studentName}: {item.message}</li>)}
                 </ul>
               )}
+              <div className="flex flex-wrap gap-2 text-sm" aria-label="Selected action totals">
+                <StatusBadge tone="success">{result.selectedCounts?.promote ?? actionCounts.promote} selected to promote</StatusBadge>
+                <StatusBadge tone="warning">{result.selectedCounts?.repeat ?? actionCounts.repeat} selected to repeat</StatusBadge>
+                <StatusBadge tone="neutral">{result.selectedCounts?.left ?? actionCounts.left} selected to leave</StatusBadge>
+              </div>
+              <div className="space-y-2">
+                {["promoted", "repeated", "left"].map((status) => {
+                  const records = (result.results || []).filter((item) => item.status === status);
+                  if (!records.length) return null;
+                  return (
+                    <div key={status} className="rounded-control border border-[var(--color-border)] p-3">
+                      <h3 className="mb-2 text-sm font-semibold capitalize text-[var(--color-text)]">{status.replace("_", " ")}</h3>
+                      <ul className="space-y-1 text-sm text-muted">
+                        {records.map((item) => (
+                          <li key={item.studentId}>
+                            {item.studentName}{item.message ? ` — ${item.message}` : ""}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  );
+                })}
+              </div>
               <div className="flex justify-end">
                 <PrimaryButton onClick={() => { setStep(1); setStudents([]); setResult(null); }}>Start another promotion</PrimaryButton>
               </div>
@@ -296,6 +387,80 @@ export default function PromotionPage() {
         acceptLabel="Run promotion"
         accept={runPromotion}
       />
+      <Card className="space-y-4 p-5">
+        <div>
+          <h2 className="text-section-title font-semibold text-[var(--color-text)]">Promotion history</h2>
+          <p className="mt-1 text-sm text-muted">Review completed runs and their student-level outcomes.</p>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_auto]">
+          <Select label="Filter by academic year" value={historyYearId} onChange={(event) => setHistoryYearId(event.target.value)}>
+            <option value="">All years</option>
+            {years.map((year) => <option key={year._id} value={year._id}>{year.name}</option>)}
+          </Select>
+          <Select label="Filter by class and section" value={historyClassId} onChange={(event) => setHistoryClassId(event.target.value)}>
+            <option value="">All classes</option>
+            {classes.map((schoolClass) => <option key={schoolClass._id} value={schoolClass._id}>{classLabel(schoolClass)}</option>)}
+          </Select>
+          <div className="flex items-end">
+            <SecondaryButton loading={historyLoading} onClick={loadHistory}>Apply filters</SecondaryButton>
+          </div>
+        </div>
+        {historyError && <p role="alert" className="text-sm text-danger">{historyError}</p>}
+        <PremiumDataTable
+          permissionModule="academic_year"
+          columns={[
+            {
+              field: "createdAt",
+              header: "Run date",
+              body: (run) => new Date(run.createdAt).toLocaleString(),
+              style: { minWidth: "12rem" },
+            },
+            {
+              field: "fromYearId",
+              header: "From → to year",
+              body: (run) => `${run.fromYearId?.name || "—"} → ${run.toYearId?.name || "—"}`,
+              style: { minWidth: "11rem" },
+            },
+            {
+              field: "fromClassId",
+              header: "Classes",
+              body: (run) => `${run.fromClassId ? classLabel(run.fromClassId) : "—"} → ${run.toClassId ? classLabel(run.toClassId) : "—"}`,
+              style: { minWidth: "15rem" },
+            },
+            {
+              field: "outcomeCounts",
+              header: "Promoted · repeated · left · failed",
+              body: (run) => {
+                const counts = run.outcomeCounts || {};
+                return `${counts.promoted || 0} · ${counts.repeated || 0} · ${counts.left || 0} · ${counts.failed || 0}`;
+              },
+              style: { minWidth: "14rem" },
+            },
+            {
+              field: "results",
+              header: "Student outcomes",
+              body: (run) => (
+                <ul className="max-h-32 space-y-1 overflow-y-auto text-sm">
+                  {(run.results || []).map((item) => (
+                    <li key={`${run._id}-${item.studentId}`}>
+                      <span className="font-medium">{item.studentName}</span>
+                      <span className="text-muted"> · {item.status}{item.message ? ` — ${item.message}` : ""}</span>
+                    </li>
+                  ))}
+                </ul>
+              ),
+              style: { minWidth: "20rem" },
+            },
+          ]}
+          data={history}
+          loading={historyLoading}
+          error={historyError}
+          title="Promotion runs"
+          globalFilterFields={["status"]}
+          emptyTitle="No promotion runs found"
+          emptyMessage="Runs will appear here after students are promoted, repeated, or marked as left."
+        />
+      </Card>
     </section>
   );
 }

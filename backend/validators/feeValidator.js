@@ -10,6 +10,10 @@ const amountValidation = (field) =>
 
 exports.createFeeValidator = [
   body("studentId").isMongoId().withMessage("Select a valid student"),
+  body("classId")
+    .optional({ values: "falsy" })
+    .isMongoId()
+    .withMessage("Select a valid class and section"),
   body("title")
     .trim()
     .notEmpty()
@@ -72,6 +76,57 @@ exports.getFeesValidator = [
     .optional()
     .isIn(["pending", "approved", "rejected"])
     .withMessage("Invalid payment review status"),
+];
+
+exports.feeReminderValidator = [
+  param("id").isMongoId().withMessage("Invalid fee record"),
+];
+
+exports.concessionValidator = [
+  body("studentId").isMongoId().withMessage("Select a valid student"),
+  body("feeHead")
+    .optional({ values: "falsy" })
+    .trim()
+    .isLength({ max: 100 })
+    .withMessage("Fee head cannot exceed 100 characters"),
+  body("discountType")
+    .isIn(["percent", "fixed"])
+    .withMessage("Choose a percentage or fixed discount"),
+  body("value")
+    .isFloat({ gt: 0 })
+    .withMessage("Discount must be greater than zero")
+    .bail()
+    .custom((value, { req }) => req.body.discountType !== "percent" || Number(value) <= 100)
+    .withMessage("Percentage must be no more than 100"),
+  body("reason")
+    .trim()
+    .notEmpty()
+    .withMessage("Reason is required")
+    .isLength({ max: 500 })
+    .withMessage("Reason cannot exceed 500 characters"),
+  body("isActive")
+    .optional()
+    .isBoolean()
+    .withMessage("Active status must be true or false"),
+];
+
+exports.concessionIdValidator = [
+  param("id").isMongoId().withMessage("Invalid concession"),
+];
+
+exports.bulkFeeReminderValidator = [
+  body("status")
+    .optional()
+    .isIn(["all", "pending", "partial", "overdue"])
+    .withMessage("Choose pending, partial, overdue, or all outstanding fees"),
+  body("classId")
+    .optional({ values: "falsy" })
+    .isMongoId()
+    .withMessage("Select a valid class"),
+  body("reviewStatus")
+    .optional()
+    .isIn(["all", "pending", "approved", "rejected"])
+    .withMessage("Choose a valid payment review status"),
 ];
 
 exports.importFeesValidator = [

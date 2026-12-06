@@ -10,7 +10,9 @@ const Organization = require("../models/Organization");
 const Branch = require("../models/Branch");
 const Role = require("../models/Role");
 const PlatformSystemSettings = require("../models/PlatformSystemSettings");
+const TokenBlacklist = require("../models/TokenBlacklist");
 const { getAccessibleBranches, getDefaultBranch } = require("../services/branchAccess");
+const { validateEmail, validateName } = require("../utils/contactValidation");
 
 exports.register = async (req, res) => {
   try {
@@ -19,6 +21,10 @@ exports.register = async (req, res) => {
     const email = sanitize(req.body.email);
     const password = req.body.password; // ❗ don't sanitize password
     const role = req.body.role;
+    const fieldError = validateName(name, "Name") || validateEmail(email, "Email");
+    if (fieldError) {
+      return res.status(400).json({ success: false, message: fieldError });
+    }
     const organization = await Organization.findOne({ slug: "holychild" }).lean();
     const branch = organization
       ? await Branch.findOne({ organizationId: organization._id, isMain: true }).lean()
@@ -87,6 +93,12 @@ exports.login = async (req, res) => {
         message: "This account is inactive. Contact your school administrator.",
       });
     }
+    if (user.loginEnabled === false) {
+      return res.status(403).json({
+        success: false,
+        message: "Login is disabled for this account. Contact your school administrator.",
+      });
+    }
 
     let organizationId = user.organizationId;
     if (!organizationId) {
@@ -103,21 +115,47 @@ exports.login = async (req, res) => {
       }
     }
     const roleName = user.roleId?.name || LEGACY_ROLE_TO_SYSTEM_ROLE[user.role];
-    const branches = organizationId
+    let branches = organizationId
       ? await getAccessibleBranches({ ...user.toObject(), organizationId }, roleName)
       : [];
+    const isPortalUser = ["Student", "Parent"].includes(roleName);
+    if (isPortalUser && !branches.length) {
+      const fallbackBranchId = user.defaultBranchId || user.branchId || user.schoolId;
+      const fallbackBranch = fallbackBranchId
+        ? await Branch.findOne({
+          _id: fallbackBranchId,
+          organizationId,
+          status: "active",
+        }).select("_id organizationId name slug isMain").lean()
+        : null;
+      if (fallbackBranch) branches = [fallbackBranch];
+    }
     if (!branches.length) {
       return res.status(403).json({
         success: false,
         message: "No active branch is assigned to this account. Contact your organization administrator.",
       });
     }
-    const activeBranch = getDefaultBranch(user, branches);
-    if (activeBranch && !user.defaultBranchId) {
-      user.defaultBranchId = activeBranch._id;
-      if (!user.branchIds?.length && roleName !== "Org Admin") {
-        user.branchIds = [activeBranch._id];
+    const activeBranch = getDefaultBranch(user, branches) ||
+      (isPortalUser ? branches[0] : null);
+    if (isPortalUser) {
+      const activeBranchIds = branches.map((branch) => String(branch._id));
+      const currentBranchIds = (user.branchIds || []).map(String);
+      if (
+        !activeBranch ||
+        String(user.defaultBranchId || "") !== String(activeBranch._id) ||
+        currentBranchIds.length !== activeBranchIds.length ||
+        currentBranchIds.some((branchId) => !activeBranchIds.includes(branchId))
+      ) {
+        user.branchIds = branches.map((branch) => branch._id);
+        user.defaultBranchId = activeBranch._id;
+        if (!user.branchId) user.branchId = activeBranch._id;
+        if (!user.schoolId) user.schoolId = activeBranch._id;
+        await user.save();
       }
+    } else if (activeBranch && !user.defaultBranchId) {
+      user.defaultBranchId = activeBranch._id;
+      if (!user.branchIds?.length && roleName !== "Org Admin") user.branchIds = [activeBranch._id];
       await user.save();
     }
 
@@ -146,6 +184,7 @@ exports.login = async (req, res) => {
         userType: "tenant",
         organizationId,
         branchId: activeBranch?._id || null,
+        defaultBranchId: user.defaultBranchId || activeBranch?._id || null,
         branchIds: branches.map((branch) => String(branch._id)),
         branches,
         mustChangePassword: Boolean(user.mustChangePassword),
@@ -206,6 +245,7 @@ exports.switchBranch = async (req, res) => {
       userType: "tenant",
       organizationId: String(req.user.organizationId),
       branchId: String(branch._id),
+      defaultBranchId: String(branch._id),
       branchIds: req.user.branchIds,
       branches: req.user.branches,
       mustChangePassword: req.user.mustChangePassword,
@@ -358,4 +398,27 @@ exports.deleteTeacher = async (req, res) => {
   }
 };
 
-exports.logout = (req, res) => {};
+exports.getMe = (req, res) => res.json({
+  success: true,
+  data: {
+    id: req.user.id,
+    name: req.user.name,
+    email: req.user.email,
+    role: req.user.role,
+    roleName: req.user.roleName,
+    roleId: req.user.roleId || null,
+    organizationId: req.user.organizationId,
+    branchId: req.user.branchId,
+    defaultBranchId: req.user.defaultBranchId || req.user.branchId,
+    branchIds: req.user.branchIds || [],
+    branches: req.user.branches || [],
+    permissions: req.user.permissions || [],
+    mustChangePassword: Boolean(req.user.mustChangePassword),
+  },
+});
+
+exports.logout = async (req, res) => {
+  const token = req.headers.authorization?.split(" ")[1];
+  if (token) await TokenBlacklist.create({ token });
+  return res.json({ success: true, message: "Logged out successfully." });
+};

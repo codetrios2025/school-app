@@ -9,10 +9,17 @@ const SchoolSettings = require("../models/SchoolSettings");
 const AcademicYear = require("../models/AcademicYear");
 const { withTenantContext } = require("../plugins/tenantScope");
 const { seedSystemRoles } = require("../seeds/roleSeed");
+const { validateEmail, validateEntityName, validateName, validatePhone } = require("../utils/contactValidation");
 
 const isOrganizationAdmin = (user) => user.roleName === "Org Admin";
 
 const temporaryPassword = () => crypto.randomBytes(12).toString("hex");
+
+const organizationUsers = (organizationId, callback) =>
+  withTenantContext(
+    { organizationId, branchId: null, organizationWide: true },
+    async () => await callback(),
+  );
 
 const copyBranchSettings = async (organizationId, mainBranch, branch) => {
   const source = mainBranch
@@ -39,6 +46,21 @@ const copyBranchSettings = async (organizationId, mainBranch, branch) => {
   );
 };
 
+const findBranchAdmin = (organizationId, branchId, roleIds) =>
+  organizationUsers(organizationId, () => User.findOne({
+    status: "active",
+    roleId: { $in: roleIds },
+    organizationId,
+    $or: [
+      { branchIds: branchId },
+      { branchId },
+      { schoolId: branchId },
+    ],
+  })
+    .select("name email roleId")
+    .populate("roleId", "name")
+    .lean());
+
 exports.listMine = async (req, res) => {
   const branches = isOrganizationAdmin(req.user)
     ? await Branch.find({ organizationId: req.user.organizationId }).sort({ createdAt: 1 }).lean()
@@ -53,19 +75,7 @@ exports.listMine = async (req, res) => {
         { organizationId: req.user.organizationId, branchId: branch._id },
         () => Student.countDocuments({}),
       ),
-      withTenantContext(
-        { organizationId: req.user.organizationId, branchId: null, organizationWide: true },
-        () => User.findOne({
-          organizationId: req.user.organizationId,
-          status: "active",
-          roleId: { $in: branchAdminRoleIds },
-          $or: [
-            { branchIds: branch._id },
-            { branchId: branch._id },
-            { schoolId: branch._id },
-          ],
-        }).select("name email roleId").populate("roleId", "name").lean(),
-      ),
+      findBranchAdmin(req.user.organizationId, branch._id, branchAdminRoleIds),
     ]);
     return {
       ...branch,
@@ -81,15 +91,16 @@ exports.createMine = async (req, res) => {
     return res.status(403).json({ success: false, message: "Only an Org Admin can create branches" });
   }
   const { name } = req.body;
-  if (!name?.trim()) return res.status(400).json({ success: false, message: "Branch name is required" });
+  const nameError = validateEntityName(name, "Branch name");
+  if (nameError) return res.status(400).json({ success: false, message: nameError });
   const adminName = String(req.body.adminName || "").trim();
   const adminEmail = String(req.body.adminEmail || "").trim().toLowerCase();
-  if (!adminName || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(adminEmail)) {
-    return res.status(400).json({
-      success: false,
-      message: "Branch Admin name and a valid email address are required.",
-    });
-  }
+  const adminNameError = validateName(adminName, "Branch Admin name");
+  const adminEmailError = validateEmail(adminEmail, "Branch Admin email");
+  const branchPhoneError = validatePhone(req.body.phone || "", "Branch phone", true);
+  const branchEmailError = validateEmail(req.body.email || "", "Branch email", true);
+  const fieldError = adminNameError || adminEmailError || branchPhoneError || branchEmailError;
+  if (fieldError) return res.status(400).json({ success: false, message: fieldError });
   if (req.body.adminPassword && String(req.body.adminPassword).length < 8) {
     return res.status(400).json({
       success: false,
@@ -199,6 +210,12 @@ exports.updateMine = async (req, res) => {
     organizationId: req.user.organizationId,
   });
   if (!branch) return res.status(404).json({ success: false, message: "Branch not found" });
+  const fieldError = [
+    req.body.name !== undefined ? validateEntityName(req.body.name, "Branch name") : null,
+    req.body.phone !== undefined ? validatePhone(req.body.phone, "Branch phone", true) : null,
+    req.body.email !== undefined ? validateEmail(req.body.email, "Branch email", true) : null,
+  ].find(Boolean);
+  if (fieldError) return res.status(400).json({ success: false, message: fieldError });
   if (
     req.body.status &&
     req.body.status !== "active" &&
@@ -241,27 +258,68 @@ exports.listBranchUsers = async (req, res) => {
   const branch = await Branch.findOne({
     _id: req.params.id,
     organizationId: req.user.organizationId,
-  }).select("_id name").lean();
+  }).select("_id name slug address status createdAt").lean();
   if (!branch) return res.status(404).json({ success: false, message: "Branch not found." });
 
-  const organizationUsers = await User.find({
-    organizationId: req.user.organizationId,
+  const [usersInOrganization, studentCount] = await Promise.all([
+    organizationUsers(req.user.organizationId, () =>
+      User.find({
+        organizationId: req.user.organizationId,
+        status: "active",
+      }).select("name email role roleId branchIds branchId schoolId defaultBranchId createdAt").populate("roleId", "name").sort({ name: 1 }).lean()),
+    withTenantContext(
+      { organizationId: req.user.organizationId, branchId: branch._id },
+      () => Student.countDocuments({ status: "active" }),
+    ),
+  ]);
+  const branchMembership = [
+    { branchIds: branch._id },
+    { branchId: branch._id },
+    { schoolId: branch._id },
+  ];
+  const branchUsers = await withTenantContext(null, async () => await User.find({
     status: "active",
-  }).select("name email role roleId branchIds branchId schoolId defaultBranchId").populate("roleId", "name").sort({ name: 1 }).lean();
-  const users = organizationUsers.filter((user) =>
+    $or: [
+      {
+        organizationId: req.user.organizationId,
+        $or: branchMembership,
+      },
+      {
+        organizationId: null,
+        $or: branchMembership,
+      },
+    ],
+  })
+    .select("name email role roleId branchIds branchId schoolId defaultBranchId createdAt")
+    .populate("roleId", "name")
+    .sort({ name: 1 })
+    .lean());
+  const allUsers = [...new Map(
+    [...usersInOrganization, ...branchUsers].map((user) => [String(user._id), user]),
+  ).values()];
+  const users = allUsers.filter((user) =>
     user.roleId?.name === "Org Admin" ||
     (user.branchIds || []).some((id) => String(id) === String(branch._id)) ||
     String(user.branchId || user.schoolId || "") === String(branch._id),
   );
-  const availableUsers = organizationUsers.filter((user) =>
+  const availableUsers = allUsers.filter((user) =>
     user.roleId?.name !== "Org Admin" &&
     !(user.branchIds || []).some((id) => String(id) === String(branch._id)) &&
     String(user.branchId || user.schoolId || "") !== String(branch._id),
   );
+  const branchAdmin = users.find((user) =>
+    ["Branch Admin", "Principal"].includes(user.roleId?.name),
+  );
   return res.json({
     success: true,
     data: {
-      branch,
+      branch: {
+        ...branch,
+        studentCount,
+        admin: branchAdmin
+          ? { name: branchAdmin.name, email: branchAdmin.email, role: branchAdmin.roleId.name }
+          : null,
+      },
       users: users.map(({ password, ...user }) => user),
       availableUsers: availableUsers.map(({ password, ...user }) => user),
     },
@@ -274,7 +332,8 @@ exports.assignBranchUser = async (req, res) => {
   }
   const [branch, user] = await Promise.all([
     Branch.findOne({ _id: req.params.id, organizationId: req.user.organizationId, status: "active" }),
-    User.findOne({ _id: req.params.userId, organizationId: req.user.organizationId }),
+    organizationUsers(req.user.organizationId, () =>
+      User.findOne({ _id: req.params.userId, organizationId: req.user.organizationId })),
   ]);
   if (!branch || !user) return res.status(404).json({ success: false, message: "Branch or organization user not found." });
   const role = user.roleId ? await Role.findById(user.roleId).select("name") : null;
@@ -303,7 +362,8 @@ exports.removeBranchUser = async (req, res) => {
   }
   const [branch, user] = await Promise.all([
     Branch.findOne({ _id: req.params.id, organizationId: req.user.organizationId }),
-    User.findOne({ _id: req.params.userId, organizationId: req.user.organizationId }),
+    organizationUsers(req.user.organizationId, () =>
+      User.findOne({ _id: req.params.userId, organizationId: req.user.organizationId })),
   ]);
   if (!branch || !user) return res.status(404).json({ success: false, message: "Branch or organization user not found." });
   const belongsToBranch =
@@ -345,7 +405,8 @@ exports.resetBranchUserPassword = async (req, res) => {
   }
   const [branch, user] = await Promise.all([
     Branch.findOne({ _id: req.params.id, organizationId: req.user.organizationId }),
-    User.findOne({ _id: req.params.userId, organizationId: req.user.organizationId }),
+    organizationUsers(req.user.organizationId, () =>
+      User.findOne({ _id: req.params.userId, organizationId: req.user.organizationId })),
   ]);
   if (!branch || !user) return res.status(404).json({ success: false, message: "Branch or organization user not found." });
   const belongsToBranch =

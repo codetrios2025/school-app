@@ -4,10 +4,9 @@ import API from "../../services/api";
 import PageHeader from "../../components/UI/PageHeader";
 import PremiumDataTable from "../../components/UI/PremiumDataTable";
 import StatCard from "../../components/UI/StatCard";
-import StatusBadge from "../../components/UI/StatusBadge";
 import Tabs from "../../components/UI/Tabs";
 import SecondaryButton from "../../components/UI/SecondaryButton";
-import { DateCell } from "../../components/UI/tableTemplates";
+import { DateCell, StatusBadge } from "../../components/UI/tableTemplates";
 import { FiBookOpen, FiUsers, FiUser, FiGitBranch } from "react-icons/fi";
 
 const roleColumns = [
@@ -181,6 +180,8 @@ export default function OrganizationDetail() {
                   <div><dt className="text-xs font-medium uppercase text-muted">Status</dt><dd className="mt-1"><StatusBadge status={organization.subscription.status} /></dd></div>
                   <div><dt className="text-xs font-medium uppercase text-muted">Billing cycle</dt><dd className="mt-1 text-sm">{organization.subscription.planId?.billingCycle || "—"}</dd></div>
                   <div><dt className="text-xs font-medium uppercase text-muted">Price</dt><dd className="mt-1 text-sm">{organization.subscription.planId?.price ?? "—"}</dd></div>
+                  <div><dt className="text-xs font-medium uppercase text-muted">Start date</dt><dd className="mt-1 text-sm"><DateCell value={organization.subscription.startDate} /></dd></div>
+                  <div><dt className="text-xs font-medium uppercase text-muted">End date</dt><dd className="mt-1 text-sm"><DateCell value={organization.subscription.endDate} /></dd></div>
                 </dl>
               ) : <p className="mt-2 text-sm text-muted">No subscription is associated with this organization.</p>}
             </section>

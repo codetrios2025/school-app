@@ -1,3 +1,4 @@
+require("../plugins/registerTenantPlugin");
 const crypto = require("node:crypto");
 const mongoose = require("mongoose");
 const jwt = require("jsonwebtoken");
@@ -12,9 +13,16 @@ const SupportTicket = require("../models/SupportTicket");
 const ModuleCatalog = require("../models/ModuleCatalog");
 const PlatformAuditLog = require("../models/PlatformAuditLog");
 const PlatformSystemSettings = require("../models/PlatformSystemSettings");
+const SchoolSettings = require("../models/SchoolSettings");
+const Notification = require("../models/Notification");
+const PlanChangeRequest = require("../models/PlanChangeRequest");
+const AcademicYear = require("../models/AcademicYear");
 const Role = require("../models/Role");
 const User = require("../models/User");
 const Student = require("../models/Student");
+const { withTenantContext } = require("../plugins/tenantScope");
+const { sendEmail } = require("../utils/sendEmail");
+const { buildInvoicePdf } = require("../utils/platformInvoicePdf");
 const { MODULES } = require("../constants/rolePermissions");
 const {
   PLATFORM_ACTIONS,
@@ -23,10 +31,43 @@ const {
   PLATFORM_PERMISSION_KEYS,
 } = require("../constants/platformPermissions");
 const { ManualPaymentAdapter } = require("../services/paymentGateway");
+const { currentSchoolAcademicYear } = require("../utils/schoolAcademicYear");
+const { validateEmail, validateEntityName, validateName, validatePhone } = require("../utils/contactValidation");
+const {
+  createUserNotifications,
+  getTenantTicketRecipientIds,
+} = require("../services/userNotifications");
 const manualPaymentAdapter = new ManualPaymentAdapter();
+const escapeHtml = (value) => String(value)
+  .replace(/&/g, "&amp;")
+  .replace(/</g, "&lt;")
+  .replace(/>/g, "&gt;")
+  .replace(/"/g, "&quot;")
+  .replace(/'/g, "&#39;");
 
 const respond = (res, data, status = 200) =>
   res.status(status).json({ success: true, data });
+
+const cleanupOrganizationSetup = async (organizationId) => {
+  const cleanupOperations = [
+    ["users", () => User.deleteMany({ organizationId })],
+    ["subscriptions", () => Subscription.deleteMany({ organizationId })],
+    ["academic years", () => AcademicYear.deleteMany({ organizationId })],
+    ["school settings", () => SchoolSettings.deleteMany({ organizationId })],
+    ["branches", () => Branch.deleteMany({ organizationId })],
+    ["roles", () => Role.deleteMany({ organizationId })],
+    ["organization", () => Organization.deleteOne({ _id: organizationId })],
+  ];
+  const failures = [];
+  for (const [label, cleanup] of cleanupOperations) {
+    try {
+      await cleanup();
+    } catch (error) {
+      failures.push({ label, message: error.message });
+    }
+  }
+  return failures;
+};
 
 const writeAudit = (req, action, targetType, targetId, organizationId = null, details = {}) =>
   PlatformAuditLog.create({
@@ -47,6 +88,94 @@ const getPlanForOrganization = async (organizationId) => {
     .lean();
   const plan = subscription?.planId ? await Plan.findById(subscription.planId).lean() : null;
   return { subscription, plan };
+};
+
+const addBillingCycle = (date, billingCycle) => {
+  const result = new Date(date);
+  const day = result.getDate();
+  if (billingCycle === "yearly") {
+    result.setDate(1);
+    result.setFullYear(result.getFullYear() + 1);
+    result.setMonth(result.getMonth(), Math.min(day, new Date(result.getFullYear(), result.getMonth() + 1, 0).getDate()));
+    return result;
+  }
+  result.setDate(1);
+  result.setMonth(result.getMonth() + 1);
+  result.setDate(Math.min(day, new Date(result.getFullYear(), result.getMonth() + 1, 0).getDate()));
+  return result;
+};
+
+const subscriptionStatusForDisplay = (subscription) => {
+  if (
+    subscription?.endDate &&
+    ["active", "trial", "past_due"].includes(subscription.status) &&
+    new Date(subscription.endDate) < new Date()
+  ) return "expired";
+  return subscription?.status || "active";
+};
+
+const sendInvoiceNotice = async (invoice, organization, isPaymentReceived = false) => {
+  const context = {
+    organizationId: organization._id,
+    branchId: null,
+    organizationWide: true,
+  };
+  const delivery = {};
+  let admins = [];
+  try {
+    admins = await withTenantContext(context, () =>
+      User.find({ organizationId: organization._id, role: "admin", status: "active" })
+        .select("_id email name")
+        .lean(),
+    );
+  } catch (error) {
+    delivery.adminLookup = { succeeded: false, error: error.message };
+  }
+  const recipient = invoice.billingEmail || organization.contactEmail || admins[0]?.email;
+  const pdf = buildInvoicePdf(invoice, organization.name);
+  if (recipient) {
+    try {
+      await sendEmail({
+        to: recipient,
+        subject: isPaymentReceived
+          ? `Payment received for invoice ${invoice.invoiceNumber}`
+          : `Invoice ${invoice.invoiceNumber} from EduSmart`,
+        html: `<p>Dear ${String(organization.contactName || admins[0]?.name || "Customer").replace(/[&<>"]/g, "")},</p><p>${isPaymentReceived ? "We have received your payment." : "Please find your invoice attached."}</p><p>Invoice ${invoice.invoiceNumber}: ${invoice.currency} ${Number(invoice.total).toFixed(2)} (${invoice.status}).</p>`,
+        attachments: [{
+          filename: `${invoice.invoiceNumber}.pdf`,
+          content: pdf,
+          contentType: "application/pdf",
+        }],
+      });
+      delivery.email = { sent: true, recipient };
+    } catch (error) {
+      delivery.email = { sent: false, recipient, error: error.message };
+    }
+  } else {
+    delivery.email = { sent: false, error: "No organization billing or administrator email is available." };
+  }
+
+  if (admins.length) {
+    try {
+      await withTenantContext(context, () => Notification.create({
+        title: isPaymentReceived ? "Payment received" : "New invoice",
+        message: isPaymentReceived
+          ? `Payment for invoice ${invoice.invoiceNumber} was recorded (${invoice.currency} ${Number(invoice.total).toFixed(2)}).`
+          : `Invoice ${invoice.invoiceNumber} is ready (${invoice.currency} ${Number(invoice.total).toFixed(2)}).`,
+        type: "individual",
+        recipients: admins.map((admin) => admin._id),
+      }));
+      delivery.notification = { created: true, recipientCount: admins.length };
+    } catch (error) {
+      delivery.notification = { created: false, error: error.message };
+    }
+  } else {
+    delivery.notification = {
+      created: false,
+      error: delivery.adminLookup?.error || "No active organization administrators were found.",
+    };
+  }
+  return delivery;
 };
 
 const normalizeSlug = (value) =>
@@ -197,12 +326,22 @@ exports.reports = async (req, res) => {
 exports.listOrganizations = async (req, res) => {
   const organizations = await Organization.find({ deletedAt: null }).sort({ createdAt: -1 }).lean();
   const data = await Promise.all(organizations.map(async (organization) => {
-    const [branchCount, subscription, studentCount] = await Promise.all([
+    const [branchCount, subscription, studentCount, mainBranch] = await Promise.all([
       Branch.countDocuments({ organizationId: organization._id }),
-      Subscription.findOne({ organizationId: organization._id }).sort({ createdAt: -1 }).populate("planId", "name").lean(),
+      Subscription.findOne({ organizationId: organization._id }).sort({ createdAt: -1 }).populate("planId", "name price currency billingCycle trialDays isSystem").lean(),
       Student.countDocuments({ organizationId: organization._id }),
+      Branch.findOne({ organizationId: organization._id, isMain: true }).select("address").lean(),
     ]);
-    return { ...organization, branchCount, subscription, studentCount };
+    return {
+      ...organization,
+      status: ["active", "suspended"].includes(organization.status) ? organization.status : "active",
+      billingAddress: mainBranch?.address || "",
+      branchCount,
+      subscription: subscription
+        ? { ...subscription, status: subscriptionStatusForDisplay(subscription) }
+        : null,
+      studentCount,
+    };
   }));
   return respond(res, data);
 };
@@ -217,7 +356,7 @@ exports.getOrganizationDetails = async (req, res) => {
       Branch.find({ organizationId: organization._id }).sort({ createdAt: 1 }).lean(),
       Subscription.findOne({ organizationId: organization._id })
         .sort({ createdAt: -1 })
-        .populate("planId", "name price billingCycle")
+        .populate("planId", "name price currency billingCycle trialDays")
         .lean(),
       Role.find({ organizationId: organization._id })
         .select("name description permissions isSystem")
@@ -229,8 +368,11 @@ exports.getOrganizationDetails = async (req, res) => {
     ]);
   return respond(res, {
     ...organization,
+    status: ["active", "suspended"].includes(organization.status) ? organization.status : "active",
     branches,
-    subscription,
+    subscription: subscription
+      ? { ...subscription, status: subscriptionStatusForDisplay(subscription) }
+      : null,
     roles,
     usage: { branches: branches.length, students: studentCount, teachers: teacherCount, users },
   });
@@ -238,17 +380,33 @@ exports.getOrganizationDetails = async (req, res) => {
 
 exports.createOrganization = async (req, res) => {
   const { name, contactEmail, contactName, planId } = req.body;
-  if (!name || !contactEmail || !req.body.adminName || !req.body.adminEmail) {
-    return res.status(400).json({ success: false, message: "Organization and first admin details are required" });
+  if (!name || !contactEmail || !req.body.adminName || !req.body.adminEmail || !["group", "independent"].includes(req.body.type)) {
+    return res.status(400).json({ success: false, message: "Organization name, contact email, type, and first admin details are required" });
+  }
+  const fieldError = [
+    validateEntityName(name, "Organization name"),
+    req.body.branchName !== undefined ? validateEntityName(req.body.branchName, "Branch name") : null,
+    validateName(contactName, "Contact name", true),
+    validateEmail(contactEmail, "Contact email"),
+    validatePhone(req.body.contactPhone || "", "Contact phone", true),
+    validateName(req.body.adminName, "First admin name"),
+    validateEmail(req.body.adminEmail, "First admin email"),
+  ].find(Boolean);
+  if (fieldError) return res.status(400).json({ success: false, message: fieldError });
+  if (!planId || !mongoose.Types.ObjectId.isValid(planId)) {
+    return res.status(400).json({ success: false, message: "Choose an active plan for this organization." });
   }
   const email = String(req.body.adminEmail).trim().toLowerCase();
   if (await User.exists({ email })) {
     return res.status(409).json({ success: false, message: "An account already uses this admin email" });
   }
-  const plan = planId
-    ? await Plan.findOne({ _id: planId, isActive: true })
-    : await Plan.findOne({ isUnlimited: true, isActive: true });
-  if (!plan) return res.status(400).json({ success: false, message: "Choose an active plan" });
+  const plan = await Plan.findOne({
+    _id: planId,
+    isActive: true,
+    isSystem: { $ne: true },
+    name: { $not: /^Legacy Unlimited/i },
+  });
+  if (!plan) return res.status(400).json({ success: false, message: "Choose an active, non-system plan." });
   const slugBase = normalizeSlug(req.body.slug || name);
   let slug = slugBase || `organization-${Date.now()}`;
   let suffix = 1;
@@ -257,81 +415,118 @@ exports.createOrganization = async (req, res) => {
   const organization = await Organization.create({
     name,
     slug,
-    type: req.body.type || "independent",
+    type: req.body.type,
+    status: "active",
     contactName,
     contactEmail,
     contactPhone: req.body.contactPhone,
     createdBy: req.user.id,
   });
-  const { seedSystemRoles } = require("../seeds/roleSeed");
-  await seedSystemRoles(organization._id);
-  const branch = await Branch.create({
-    organizationId: organization._id,
-    name: req.body.branchName || "Main Campus",
-    slug: "main-campus",
-    address: req.body.branchAddress,
-    isMain: true,
-  });
-  const startDate = new Date();
-  const endDate = new Date(startDate);
-  endDate.setDate(endDate.getDate() + (plan.trialDays || 0));
-  if (plan.trialDays === 0) endDate.setFullYear(endDate.getFullYear() + 100);
-  const subscription = await Subscription.create({
-    organizationId: organization._id,
-    planId: plan._id,
-    status: plan.trialDays > 0 ? "trial" : "active",
-    startDate,
-    endDate,
-    trialEndsAt: plan.trialDays > 0 ? endDate : undefined,
-  });
-  const orgAdminRole = await Role.findOne({
-    name: "Org Admin",
-    isSystem: true,
-    organizationId: organization._id,
-    schoolId: null,
-  }).select("_id");
-  if (!orgAdminRole) {
-    organization.status = "suspended";
-    await organization.save();
-    return res.status(503).json({
-      success: false,
-      message: "Org Admin role is not seeded. Run the role seed before onboarding organizations.",
+  try {
+    const { seedSystemRoles } = require("../seeds/roleSeed");
+    await seedSystemRoles(organization._id);
+    const branch = await Branch.create({
+      organizationId: organization._id,
+      name: req.body.branchName || "Main Campus",
+      slug: "main-campus",
+      address: req.body.branchAddress,
+      status: "active",
+      isMain: true,
     });
+    await withTenantContext(
+      { organizationId: organization._id, branchId: branch._id },
+      () => SchoolSettings.create({ key: "school", schoolName: name }),
+    );
+    const academicYear = currentSchoolAcademicYear();
+    await AcademicYear.create({
+      ...academicYear,
+      organizationId: organization._id,
+      branchId: null,
+      schoolId: null,
+      isCurrent: true,
+      status: "active",
+      isCanonical: true,
+    });
+    const startDate = new Date();
+    const isTrial = plan.trialDays > 0;
+    const endDate = isTrial
+      ? new Date(startDate.getTime() + plan.trialDays * 24 * 60 * 60 * 1000)
+      : addBillingCycle(startDate, plan.billingCycle);
+    const subscription = await Subscription.create({
+      organizationId: organization._id,
+      planId: plan._id,
+      status: isTrial ? "trial" : "active",
+      startDate,
+      endDate,
+      trialEndsAt: isTrial ? endDate : undefined,
+      renewsAt: endDate,
+    });
+    const orgAdminRole = await Role.findOne({
+      name: "Org Admin",
+      isSystem: true,
+      organizationId: organization._id,
+      schoolId: null,
+    }).select("_id");
+    if (!orgAdminRole) {
+      const error = new Error("Org Admin role could not be seeded for this organization.");
+      error.status = 503;
+      throw error;
+    }
+    const temporaryPassword = crypto.randomBytes(9).toString("base64url");
+    const admin = await User.create({
+      name: req.body.adminName,
+      email,
+      password: temporaryPassword,
+      role: "admin",
+      roleId: orgAdminRole._id,
+      organizationId: organization._id,
+      branchId: branch._id,
+      schoolId: branch._id,
+      mustChangePassword: true,
+    });
+    await writeAudit(req, "organization.created", "Organization", organization._id, organization._id, {
+      branchId: String(branch._id),
+      adminId: String(admin._id),
+      subscriptionId: String(subscription._id),
+    });
+    return respond(res, {
+      organization,
+      branch,
+      academicYear,
+      subscription,
+      firstAdmin: {
+        id: admin._id,
+        name: admin.name,
+        email: admin.email,
+        temporaryPassword,
+      },
+    }, 201);
+  } catch (error) {
+    const cleanupFailures = await cleanupOrganizationSetup(organization._id);
+    if (cleanupFailures.length) {
+      console.error("Organization setup rollback was incomplete:", {
+        organizationId: String(organization._id),
+        failures: cleanupFailures,
+      });
+    }
+    if (error.status) {
+      return res.status(error.status).json({ success: false, message: error.message });
+    }
+    throw error;
   }
-  const temporaryPassword = crypto.randomBytes(9).toString("base64url");
-  const admin = await User.create({
-    name: req.body.adminName,
-    email,
-    password: temporaryPassword,
-    role: "admin",
-    roleId: orgAdminRole._id,
-    organizationId: organization._id,
-    branchId: branch._id,
-    schoolId: branch._id,
-    mustChangePassword: true,
-  });
-  await writeAudit(req, "organization.created", "Organization", organization._id, organization._id, {
-    branchId: String(branch._id),
-    adminId: String(admin._id),
-    subscriptionId: String(subscription._id),
-  });
-  return respond(res, {
-    organization,
-    branch,
-    subscription,
-    firstAdmin: {
-      id: admin._id,
-      name: admin.name,
-      email: admin.email,
-      temporaryPassword,
-    },
-  }, 201);
 };
 
 exports.updateOrganization = async (req, res) => {
   const organization = await Organization.findOne({ _id: req.params.id, deletedAt: null });
   if (!organization) return res.status(404).json({ success: false, message: "Organization not found" });
   const allowedFields = ["name", "contactName", "contactEmail", "contactPhone", "logoUrl", "type", "status", "moduleOverrides"];
+  const fieldError = [
+    req.body.name !== undefined ? validateEntityName(req.body.name, "Organization name") : null,
+    req.body.contactName !== undefined ? validateName(req.body.contactName, "Contact name", true) : null,
+    req.body.contactEmail !== undefined ? validateEmail(req.body.contactEmail, "Contact email") : null,
+    req.body.contactPhone !== undefined ? validatePhone(req.body.contactPhone, "Contact phone", true) : null,
+  ].find(Boolean);
+  if (fieldError) return res.status(400).json({ success: false, message: fieldError });
   if (Object.prototype.hasOwnProperty.call(req.body, "moduleOverrides")) {
     if (!Array.isArray(req.body.moduleOverrides)) {
       return res.status(400).json({ success: false, message: "Module overrides must be an array" });
@@ -485,6 +680,12 @@ exports.listBranches = async (req, res) => {
 
 exports.createBranch = async (req, res) => {
   const { organizationId, name } = req.body;
+  const fieldError = [
+    validateEntityName(name, "Branch name"),
+    validateEmail(req.body.email || "", "Branch email", true),
+    validatePhone(req.body.phone || "", "Branch phone", true),
+  ].find(Boolean);
+  if (fieldError) return res.status(400).json({ success: false, message: fieldError });
   const organization = await Organization.findById(organizationId);
   if (!organization || organization.status !== "active") {
     return res.status(404).json({ success: false, message: "Active organization not found" });
@@ -507,6 +708,12 @@ exports.createBranch = async (req, res) => {
 exports.updateBranch = async (req, res) => {
   const branch = await Branch.findById(req.params.id);
   if (!branch) return res.status(404).json({ success: false, message: "Branch not found" });
+  const fieldError = [
+    req.body.name !== undefined ? validateEntityName(req.body.name, "Branch name") : null,
+    req.body.email !== undefined ? validateEmail(req.body.email, "Branch email", true) : null,
+    req.body.phone !== undefined ? validatePhone(req.body.phone, "Branch phone", true) : null,
+  ].find(Boolean);
+  if (fieldError) return res.status(400).json({ success: false, message: fieldError });
   if (
     req.body.status &&
     req.body.status !== "active" &&
@@ -570,10 +777,20 @@ exports.deleteBranch = async (req, res) => {
   return respond(res, { id: branchId });
 };
 
-exports.listPlans = async (_req, res) =>
-  respond(res, await Plan.find({}).sort({ createdAt: -1 }).lean());
+exports.listPlans = async (req, res) => {
+  const filter = req.query.availableForNewOrganizations === "true"
+    ? {
+        isActive: true,
+        isSystem: { $ne: true },
+        name: { $not: /^Legacy Unlimited/i },
+      }
+    : {};
+  return respond(res, await Plan.find(filter).sort({ createdAt: -1 }).lean());
+};
 
 exports.createPlan = async (req, res) => {
+  const nameError = validateEntityName(req.body.name, "Plan name");
+  if (nameError) return res.status(400).json({ success: false, message: nameError });
   const knownModules = new Set(await ModuleCatalog.distinct("key"));
   if (
     !Array.isArray(req.body.includedModules) ||
@@ -581,9 +798,21 @@ exports.createPlan = async (req, res) => {
   ) {
     return res.status(400).json({ success: false, message: "Choose only modules in the platform catalog" });
   }
-  const plan = await Plan.create(req.body);
+  const plan = await Plan.create({ ...req.body, isSystem: false });
   await writeAudit(req, "plan.created", "Plan", plan._id);
   return respond(res, plan, 201);
+};
+
+exports.syncModules = async (req, res) => {
+  if (req.user?.role !== "super_admin") {
+    return res.status(403).json({ success: false, message: "Only a Super Admin can sync the module catalog." });
+  }
+  const { seedModuleCatalog } = require("../seeds/platformSeed");
+  const summary = await seedModuleCatalog();
+  await writeAudit(req, "module.catalog_synced", "ModuleCatalog", "catalog", null, summary);
+  console.info("Module catalog sync:", JSON.stringify(summary));
+  const modules = await ModuleCatalog.find({}).sort({ sortOrder: 1 }).lean();
+  return respond(res, { summary, modules });
 };
 
 exports.updatePlan = async (req, res) => {
@@ -593,6 +822,10 @@ exports.updatePlan = async (req, res) => {
       .filter((field) => Object.prototype.hasOwnProperty.call(req.body, field))
       .map((field) => [field, req.body[field]]),
   );
+  if (updates.name !== undefined) {
+    const nameError = validateEntityName(updates.name, "Plan name");
+    if (nameError) return res.status(400).json({ success: false, message: nameError });
+  }
   if (updates.includedModules) {
     const knownModules = new Set(await ModuleCatalog.distinct("key"));
     if (!Array.isArray(updates.includedModules) || updates.includedModules.some((module) => !knownModules.has(module))) {
@@ -624,8 +857,35 @@ exports.deletePlan = async (req, res) => {
   return respond(res, { id: String(plan._id) });
 };
 
-exports.listSubscriptions = async (_req, res) =>
-  respond(res, await Subscription.find({}).populate("organizationId", "name slug").populate("planId", "name price billingCycle").sort({ createdAt: -1 }).lean());
+exports.listSubscriptions = async (_req, res) => {
+  const subscriptions = await Subscription.find({})
+    .populate("organizationId", "name slug")
+    .populate("planId", "name price billingCycle limits includedModules isUnlimited")
+    .sort({ createdAt: -1 })
+    .lean();
+  const requests = subscriptions.length
+    ? await PlanChangeRequest.find({
+        subscriptionId: { $in: subscriptions.map((subscription) => subscription._id) },
+        status: "pending",
+      })
+        .populate("requestedPlanId", "name price billingCycle limits includedModules isUnlimited")
+        .sort({ createdAt: -1 })
+        .lean()
+    : [];
+  const requestBySubscription = new Map(
+    requests.map((request) => [String(request.subscriptionId), request]),
+  );
+  return respond(res, subscriptions.map((subscription) => ({
+    ...subscription,
+    status: subscriptionStatusForDisplay(subscription),
+    planChangeRequest: requestBySubscription.get(String(subscription._id)) || null,
+  })));
+};
+
+exports.countPendingPlanChangeRequests = async (_req, res) => {
+  const count = await PlanChangeRequest.countDocuments({ status: "pending" });
+  return respond(res, { count });
+};
 
 exports.updateSubscription = async (req, res) => {
   const subscription = await Subscription.findById(req.params.id);
@@ -638,7 +898,9 @@ exports.updateSubscription = async (req, res) => {
         return res.status(400).json({ success: false, message: "Choose a valid plan." });
       }
       const plan = await Plan.findOne({ _id: req.body.planId, isActive: true });
-      if (!plan) return res.status(400).json({ success: false, message: "Choose an active plan." });
+      if (!plan || plan.isSystem || /^Legacy Unlimited/i.test(plan.name)) {
+        return res.status(400).json({ success: false, message: "Choose an active, non-system plan." });
+      }
       subscription.planId = plan._id;
       auditAction = "subscription.plan_changed";
     } else if (action === "extend_trial") {
@@ -694,6 +956,20 @@ exports.updateSubscription = async (req, res) => {
       .filter((field) => Object.prototype.hasOwnProperty.call(req.body, field))
       .map((field) => [field, req.body[field]]),
   );
+  if (updates.planId !== undefined) {
+    if (!mongoose.Types.ObjectId.isValid(updates.planId)) {
+      return res.status(400).json({ success: false, message: "Choose a valid plan." });
+    }
+    const selectedPlan = await Plan.findOne({
+      _id: updates.planId,
+      isActive: true,
+      isSystem: { $ne: true },
+      name: { $not: /^Legacy Unlimited/i },
+    });
+    if (!selectedPlan) {
+      return res.status(400).json({ success: false, message: "Choose an active, non-system plan." });
+    }
+  }
   Object.assign(subscription, updates);
   await subscription.save();
   await writeAudit(req, "subscription.updated", "Subscription", subscription._id, subscription.organizationId);
@@ -701,7 +977,19 @@ exports.updateSubscription = async (req, res) => {
 };
 
 exports.listInvoices = async (_req, res) =>
-  respond(res, await PlatformInvoice.find({}).populate("organizationId", "name").sort({ createdAt: -1 }).lean());
+  respond(res, (await PlatformInvoice.find({}).populate("organizationId", "name").sort({ createdAt: -1 }).lean()).map((invoice) => ({
+    ...invoice,
+    status: invoice.status === "pending" && new Date(invoice.dueDate) < new Date()
+      ? "overdue"
+      : invoice.status,
+  })));
+
+exports.getInvoiceSettings = async (_req, res) => {
+  const settings = await PlatformSystemSettings.findOne({ key: "platform" })
+    .select("gstPercent")
+    .lean();
+  return respond(res, { gstPercent: settings?.gstPercent ?? 18 });
+};
 
 exports.exportInvoice = async (req, res) => {
   const invoice = await PlatformInvoice.findById(req.params.id)
@@ -709,37 +997,113 @@ exports.exportInvoice = async (req, res) => {
     .lean();
   if (!invoice) return res.status(404).json({ success: false, message: "Invoice not found" });
   await writeAudit(req, "invoice.exported", "PlatformInvoice", invoice._id, invoice.organizationId?._id || invoice.organizationId);
-  return respond(res, invoice);
+  return respond(res, {
+    ...invoice,
+    status: invoice.status === "pending" && new Date(invoice.dueDate) < new Date()
+      ? "overdue"
+      : invoice.status,
+  });
 };
 
 exports.createInvoice = async (req, res) => {
   const { organizationId, items = [], dueDate } = req.body;
-  const organization = await Organization.findById(organizationId);
+  if (!mongoose.Types.ObjectId.isValid(organizationId)) {
+    return res.status(400).json({ success: false, message: "Select a valid organization." });
+  }
+  const organization = await Organization.findOne({ _id: organizationId, deletedAt: null });
   if (!organization) return res.status(404).json({ success: false, message: "Organization not found" });
-  if (!items.length || !dueDate) {
-    return res.status(400).json({ success: false, message: "Invoice items and due date are required" });
+  if (!Array.isArray(items) || !items.length || items.length > 100 || !dueDate) {
+    return res.status(400).json({ success: false, message: "Provide 1–100 invoice items and a due date." });
+  }
+  const normalizedItems = [];
+  for (const item of items) {
+    const description = String(item?.description || "").trim();
+    const quantity = Number(item?.quantity ?? 1);
+    const unitPrice = Number(item?.unitPrice);
+    if (!description || description.length > 200 || !Number.isInteger(quantity) || quantity < 1 ||
+        item?.unitPrice === undefined || item?.unitPrice === null || item?.unitPrice === "" ||
+        !Number.isFinite(unitPrice) || unitPrice < 0) {
+      return res.status(400).json({ success: false, message: "Each item needs a description, positive whole-number quantity, and non-negative unit price." });
+    }
+    normalizedItems.push({
+      description,
+      quantity,
+      unitPrice,
+      amount: quantity * unitPrice,
+    });
+  }
+  const parseDate = (value, endOfDay = false) => /^\d{4}-\d{2}-\d{2}$/.test(String(value))
+    ? new Date(`${value}T${endOfDay ? "23:59:59.999" : "00:00:00.000"}Z`)
+    : new Date(value);
+  const parsedDueDate = parseDate(dueDate, true);
+  const issuedAt = req.body.issuedAt ? parseDate(req.body.issuedAt) : new Date();
+  if (Number.isNaN(parsedDueDate.getTime()) || Number.isNaN(issuedAt.getTime())) {
+    return res.status(400).json({ success: false, message: "Enter valid issue and due dates." });
   }
   const settings = await PlatformSystemSettings.findOne({ key: "platform" }).lean();
-  const subtotal = items.reduce((total, item) => total + Number(item.quantity || 1) * Number(item.unitPrice), 0);
+  const subtotal = normalizedItems.reduce((total, item) => total + item.amount, 0);
+  if (!Number.isFinite(subtotal)) {
+    return res.status(400).json({ success: false, message: "Invoice subtotal is outside the supported range." });
+  }
   const gstPercent = Number(req.body.gstPercent ?? settings?.gstPercent ?? 0);
+  if (!Number.isFinite(gstPercent) || gstPercent < 0 || gstPercent > 100) {
+    return res.status(400).json({ success: false, message: "GST percentage must be between 0 and 100." });
+  }
   const gstAmount = subtotal * gstPercent / 100;
+  if (!Number.isFinite(gstAmount) || !Number.isFinite(subtotal + gstAmount)) {
+    return res.status(400).json({ success: false, message: "Invoice total is outside the supported range." });
+  }
+  let subscriptionId = req.body.subscriptionId;
+  let linkedSubscription;
+  if (subscriptionId) {
+    linkedSubscription = await Subscription.findOne({ _id: subscriptionId, organizationId });
+    if (!linkedSubscription) return res.status(400).json({ success: false, message: "The selected subscription does not belong to this organization." });
+  } else {
+    linkedSubscription = await Subscription.findOne({ organizationId }).sort({ createdAt: -1 }).select("_id planId").lean();
+    subscriptionId = linkedSubscription?._id;
+  }
+  const plan = linkedSubscription?.planId
+    ? await Plan.findById(linkedSubscription.planId).select("currency").lean()
+    : null;
   const invoice = await PlatformInvoice.create({
     organizationId,
-    subscriptionId: req.body.subscriptionId,
+    subscriptionId,
+    currency: plan?.currency || "INR",
+    billingName: req.body.billingName || organization.contactName || organization.name,
+    billingEmail: req.body.billingEmail || organization.contactEmail || "",
+    billingPhone: req.body.billingPhone || organization.contactPhone || "",
+    billingAddress: req.body.billingAddress || "",
     invoiceNumber: `${settings?.invoicePrefix || "SCH"}-${Date.now()}`,
-    items: items.map((item) => ({
-      ...item,
-      quantity: Number(item.quantity || 1),
-      amount: Number(item.quantity || 1) * Number(item.unitPrice),
-    })),
+    items: normalizedItems,
     subtotal,
     gstPercent,
     gstAmount,
     total: subtotal + gstAmount,
-    dueDate,
+    status: parsedDueDate < new Date() ? "overdue" : "pending",
+    issuedAt,
+    dueDate: parsedDueDate,
   });
   await writeAudit(req, "invoice.created", "PlatformInvoice", invoice._id, organizationId);
-  return respond(res, invoice, 201);
+  const orgAdminRoleIds = await Role.find({
+    organizationId,
+    name: "Org Admin",
+  }).distinct("_id");
+  const orgAdmins = await User.find({
+    organizationId,
+    status: "active",
+    $or: [{ role: "admin" }, { roleId: { $in: orgAdminRoleIds } }],
+  }).select("_id");
+  await createUserNotifications({
+    recipientIds: orgAdmins.map((user) => String(user._id)),
+    category: "fees",
+    title: `New platform invoice ${invoice.invoiceNumber}`,
+    message: `${invoice.currency} ${invoice.total.toFixed(2)} is due ${invoice.dueDate.toLocaleDateString()}.`,
+    link: "/my-subscription",
+    organizationId,
+    io: req.app.get("io"),
+  });
+  const delivery = await sendInvoiceNotice(invoice, organization);
+  return respond(res, { ...invoice.toObject(), delivery }, 201);
 };
 
 exports.markInvoicePaid = async (req, res) => {
@@ -751,22 +1115,151 @@ exports.markInvoicePaid = async (req, res) => {
   if (invoice.status === "void") {
     return res.status(409).json({ success: false, message: "A void invoice cannot be paid." });
   }
+  const amount = Number(req.body.amount);
+  const paymentMethod = String(req.body.paymentMethod || "").trim();
+  const paymentReference = String(req.body.paymentReference || "").trim();
+  const paidAt = req.body.paidAt ? new Date(req.body.paidAt) : new Date();
+  if (!Number.isFinite(amount) || amount <= 0 || Math.abs(amount - invoice.total) > 0.01) {
+    return res.status(400).json({ success: false, message: "Payment amount must match the invoice total." });
+  }
+  if (!paymentMethod || paymentMethod.length > 80 || paymentReference.length > 160 || Number.isNaN(paidAt.getTime())) {
+    return res.status(400).json({ success: false, message: "Payment mode and a valid payment date are required." });
+  }
   invoice.status = "paid";
   Object.assign(invoice, await manualPaymentAdapter.recordPayment({
-    paymentMethod: req.body.paymentMethod,
-    paymentReference: req.body.paymentReference,
+    amount,
+    paymentMethod,
+    paymentReference,
+    paidAt,
   }));
   await invoice.save();
   await writeAudit(req, "invoice.paid", "PlatformInvoice", invoice._id, invoice.organizationId, {
     paymentReference: invoice.paymentReference,
   });
-  return respond(res, invoice);
+  const organization = await Organization.findById(invoice.organizationId);
+  const delivery = organization
+    ? await sendInvoiceNotice(invoice, organization, true)
+    : { email: { sent: false, error: "Invoice organization was not found." } };
+  return respond(res, { ...invoice.toObject(), delivery });
+};
+
+exports.reviewPlanChangeRequest = async (req, res) => {
+  const { requestId, action } = req.body || {};
+  const reason = req.body?.reason ?? req.body?.decisionNote ?? "";
+  if (!mongoose.Types.ObjectId.isValid(requestId) || !["approve", "reject"].includes(action)) {
+    return res.status(400).json({ success: false, message: "Choose a plan-change request and approve or reject it." });
+  }
+  const request = await PlanChangeRequest.findOne({
+    _id: requestId,
+    subscriptionId: req.params.id,
+    status: "pending",
+  });
+  if (!request) return res.status(404).json({ success: false, message: "Pending plan-change request not found." });
+  const subscription = await Subscription.findById(req.params.id);
+  if (!subscription) return res.status(404).json({ success: false, message: "Subscription not found." });
+  if (String(subscription.organizationId) !== String(request.organizationId)) {
+    return res.status(409).json({ success: false, message: "This request does not belong to the subscription's organization." });
+  }
+  if (typeof reason !== "string" || reason.length > 2000) {
+    return res.status(400).json({ success: false, message: "The decision reason cannot exceed 2,000 characters." });
+  }
+  if (action === "reject" && !reason.trim()) {
+    return res.status(400).json({ success: false, message: "A reason is required to reject a plan-change request." });
+  }
+  if (action === "approve") {
+    const plan = await Plan.findOne({
+      _id: request.requestedPlanId,
+      isActive: true,
+      isSystem: { $ne: true },
+      name: { $not: /^Legacy Unlimited/i },
+    });
+    if (!plan) return res.status(409).json({ success: false, message: "The requested plan is no longer available." });
+    subscription.planId = plan._id;
+    await subscription.save();
+    request.status = "approved";
+  } else {
+    request.status = "rejected";
+  }
+  request.decidedBy = req.user.id;
+  request.decidedAt = new Date();
+  request.reason = reason.trim().slice(0, 2000);
+  request.reviewedBy = req.user.id;
+  request.reviewedAt = request.decidedAt;
+  request.decisionNote = request.reason;
+  await request.save();
+  let requestedBy = await withTenantContext(
+    { organizationId: request.organizationId, branchId: null, organizationWide: true },
+    () => User.findById(request.requestedBy).select("branchId email name"),
+  );
+  const delivery = {
+    email: { sent: false, error: "The requester has no email address." },
+    notification: { created: false },
+  };
+  if (request.ticketId) {
+    const ticket = await SupportTicket.findById(request.ticketId);
+    if (ticket) {
+      ticket.status = "resolved";
+      ticket.messages.push({
+        authorId: req.user.id,
+        authorName: req.user.name,
+        authorType: "platform",
+        body: `Plan change ${request.status}.${request.reason ? ` ${request.reason}` : ""}`,
+      });
+      await ticket.save();
+      await createUserNotifications({
+        recipientIds: [ticket.createdBy],
+        category: "support",
+        title: "Support ticket status changed",
+        message: `${ticket.subject} is now resolved.`,
+        link: "/support",
+        organizationId: ticket.organizationId,
+        branchId: ticket.branchId,
+        io: req.app.get("io"),
+      });
+    }
+  }
+  const planNotifications = await createUserNotifications({
+    recipientIds: [request.requestedBy],
+    category: "plan_request",
+    title: `Plan change ${request.status}`,
+    message: `Your request to change plans was ${request.status}.${request.reason ? ` ${request.reason}` : ""}`,
+    link: "/my-subscription",
+    organizationId: request.organizationId,
+    branchId: requestedBy?.branchId || null,
+    io: req.app.get("io"),
+  });
+  delivery.notification = { created: planNotifications.length > 0 };
+  if (requestedBy?.email) {
+    try {
+      await sendEmail({
+        to: requestedBy.email,
+        subject: `Plan change request ${request.status}`,
+        html: `<p>Hello ${escapeHtml(requestedBy.name || "there")},</p><p>Your plan change request was ${escapeHtml(request.status)}.</p>${request.reason ? `<p>${escapeHtml(request.reason)}</p>` : ""}`,
+      });
+      delivery.email = { sent: true };
+    } catch (error) {
+      delivery.email = { sent: false, error: error.message };
+    }
+  }
+  await writeAudit(
+    req,
+    `subscription.plan_change_${request.status}`,
+    "PlanChangeRequest",
+    request._id,
+    request.organizationId,
+    {
+      subscriptionId: String(subscription._id),
+      requestedPlanId: String(request.requestedPlanId),
+      reason: request.reason,
+    },
+  );
+  return respond(res, { request, subscription, delivery });
 };
 
 exports.updateInvoice = async (req, res) => {
   const invoice = await PlatformInvoice.findById(req.params.id);
   if (!invoice) return res.status(404).json({ success: false, message: "Invoice not found" });
-  if (invoice.status !== "pending") {
+  if (invoice.status !== "pending" || new Date(invoice.dueDate) < new Date()) {
     return res.status(409).json({ success: false, message: "Only pending invoices can be edited." });
   }
   if (req.body.items !== undefined) {
@@ -786,7 +1279,9 @@ exports.updateInvoice = async (req, res) => {
     invoice.items = items;
   }
   if (req.body.dueDate !== undefined) {
-    const dueDate = new Date(req.body.dueDate);
+    const dueDate = /^\d{4}-\d{2}-\d{2}$/.test(String(req.body.dueDate))
+      ? new Date(`${req.body.dueDate}T23:59:59.999Z`)
+      : new Date(req.body.dueDate);
     if (Number.isNaN(dueDate.getTime())) {
       return res.status(400).json({ success: false, message: "Enter a valid invoice due date." });
     }
@@ -826,13 +1321,18 @@ exports.listPlatformUsers = async (_req, res) =>
   respond(res, await PlatformUser.find({}).select("-password").sort({ createdAt: -1 }).lean());
 
 exports.createPlatformUser = async (req, res) => {
-  const { name, email, password, role } = req.body;
-  if (!name || !email || !password || !["super_admin", "support", "billing"].includes(role)) {
-    return res.status(400).json({ success: false, message: "Valid name, email, password, and platform role are required" });
+  const { name, email, password, role } = req.body || {};
+  const fieldError = validateName(name) || validateEmail(email);
+  if (fieldError) return res.status(400).json({ success: false, message: fieldError });
+  if (typeof password !== "string" || password.length < 8 || password.length > 128) {
+    return res.status(400).json({ success: false, message: "Password must be between 8 and 128 characters." });
+  }
+  if (!PLATFORM_ROLE_DEFINITIONS.some((definition) => definition.role === role)) {
+    return res.status(400).json({ success: false, message: "Platform role must be Super Admin, Support, or Billing." });
   }
   const user = await PlatformUser.create({
-    name,
-    email,
+    name: name.trim(),
+    email: email.trim().toLowerCase(),
     password,
     role,
     permissions: req.body.permissions || [],
@@ -844,6 +1344,11 @@ exports.createPlatformUser = async (req, res) => {
 exports.updatePlatformUser = async (req, res) => {
   const user = await PlatformUser.findById(req.params.id);
   if (!user) return res.status(404).json({ success: false, message: "Platform user not found" });
+  const fieldError = [
+    req.body.name !== undefined ? validateName(req.body.name) : null,
+    req.body.email !== undefined ? validateEmail(req.body.email) : null,
+  ].find(Boolean);
+  if (fieldError) return res.status(400).json({ success: false, message: fieldError });
   const nextRole = req.body.role ?? user.role;
   const nextStatus = req.body.status ?? user.status;
   if (String(req.user.id) === String(user._id) && nextStatus === "inactive") {
@@ -866,8 +1371,15 @@ exports.updatePlatformUser = async (req, res) => {
     }
   }
   const previousRole = user.role;
-  for (const field of ["name", "email", "role", "status"]) {
+  for (const field of ["role", "status"]) {
     if (Object.prototype.hasOwnProperty.call(req.body, field)) user[field] = req.body[field];
+  }
+  if (req.body.name !== undefined) user.name = req.body.name.trim();
+  if (req.body.email !== undefined) {
+    const email = req.body.email.trim().toLowerCase();
+    const duplicate = await PlatformUser.exists({ email, _id: { $ne: user._id } });
+    if (duplicate) return res.status(409).json({ success: false, message: "An account already uses this email address." });
+    user.email = email;
   }
   await user.save();
   if (previousRole !== user.role) {
@@ -915,6 +1427,13 @@ exports.listPlatformRoles = async (_req, res) => {
     menuItems: PLATFORM_MENU_ITEMS,
     roles: data,
   });
+};
+
+exports.syncPlatformRoles = async (req, res) => {
+  const { seedPlatformRoles } = require("../seeds/platformSeed");
+  const summary = await seedPlatformRoles();
+  await writeAudit(req, "platform_roles.synced", "PlatformRole", "catalog", null, summary);
+  return respond(res, { summary, roles: await PlatformRole.find({}).sort({ role: 1 }).lean() });
 };
 
 exports.updatePlatformRole = async (req, res) => {
@@ -1045,6 +1564,18 @@ exports.updateTicket = async (req, res) => {
       assignedTo: updates.assignedTo ? String(updates.assignedTo) : updates.assignedTo,
     },
   });
+  if (previous.status !== ticket.status) {
+    await createUserNotifications({
+      recipientIds: [ticket.createdBy],
+      category: "support",
+      title: "Support ticket status changed",
+      message: `${ticket.subject} is now ${ticket.status.replace("_", " ")}.`,
+      link: "/support",
+      organizationId: ticket.organizationId,
+      branchId: ticket.branchId,
+      io: req.app.get("io"),
+    });
+  }
   return respond(res, ticket);
 };
 
@@ -1062,6 +1593,16 @@ exports.replyToTicket = async (req, res) => {
   });
   await ticket.save();
   await writeAudit(req, "support_ticket.replied", "SupportTicket", ticket._id, ticket.organizationId);
+  await createUserNotifications({
+    recipientIds: getTenantTicketRecipientIds(ticket),
+    category: "support",
+    title: "Support ticket reply",
+    message: `${ticket.subject} received a new reply from ${req.user.name}.`,
+    link: "/support",
+    organizationId: ticket.organizationId,
+    branchId: ticket.branchId,
+    io: req.app.get("io"),
+  });
   return respond(res, ticket);
 };
 
@@ -1075,13 +1616,13 @@ exports.upsertModule = async (req, res) => {
     return res.status(400).json({ success: false, message: "Unknown school module" });
   }
   const updates = Object.fromEntries(
-    ["name", "description", "category", "defaultEnabled", "comingSoon", "sortOrder"]
+    ["name", "description", "group", "category", "order", "status", "defaultEnabled", "comingSoon", "sortOrder"]
       .filter((field) => Object.prototype.hasOwnProperty.call(req.body, field))
       .map((field) => [field, req.body[field]]),
   );
   if (
-    existing?.comingSoon &&
-    (updates.comingSoon === false || updates.defaultEnabled === true)
+    (existing?.comingSoon || existing?.status === "coming_soon") &&
+    (updates.comingSoon === false || updates.defaultEnabled === true || updates.status !== undefined && updates.status !== "coming_soon")
   ) {
     return res.status(400).json({ success: false, message: "On-hold modules cannot be enabled before release" });
   }
@@ -1108,7 +1649,11 @@ exports.getSystemSettings = async (_req, res) => {
 };
 
 exports.updateSystemSettings = async (req, res) => {
-  const allowedFields = ["platformName", "platformLogoUrl", "defaultTrialDays", "gstPercent", "invoicePrefix", "maintenanceMode"];
+  const allowedFields = [
+    "platformName", "platformLogoUrl", "defaultTrialDays", "gstPercent",
+    "invoicePrefix", "paymentBankDetails", "paymentUpiId", "paymentContact",
+    "maintenanceMode",
+  ];
   const updates = Object.fromEntries(
     allowedFields
       .filter((field) => Object.prototype.hasOwnProperty.call(req.body, field))

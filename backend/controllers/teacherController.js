@@ -3,6 +3,7 @@ const fs = require("fs");
 const path = require("path");
 const User = require("../models/User");
 const Class = require("../models/Class");
+const Subject = require("../models/Subject");
 const TeacherAssignment = require("../models/TeacherAssignment");
 const {
   removeUploadedFile,
@@ -11,7 +12,7 @@ const {
 const { sendEmail } = require("../utils/sendEmail");
 const { userWelcomeTemplate } = require("../utils/emailTemplates");
 const { getSystemRoleId } = require("../utils/systemRole");
-const emailPattern = /^\S+@\S+\.\S+$/;
+const { validateEmail, validateName, validatePhone } = require("../utils/contactValidation");
 const teacherProfileImportFields = [
   "employeeId",
   "phone",
@@ -26,6 +27,7 @@ const teacherProfileImportFields = [
   "address",
   "emergencyContactName",
   "emergencyContactPhone",
+  "subjectIds",
 ];
 const importRowValue = (value) =>
   typeof value === "string" ? value.trim() : value;
@@ -35,10 +37,14 @@ const editableTeacherProfile = (profile = {}) =>
     .map((field) => [`teacherProfile.${field}`, profile[field]]);
 
 const validateTeacherImportRow = (data, profile) => {
-  if (!data.name) return "Teacher name is required";
-  if (!data.email || !emailPattern.test(data.email)) {
-    return "Enter a valid teacher email";
-  }
+  const contactError = [
+    validateName(data.name, "Teacher name"),
+    validateEmail(data.email, "Teacher email"),
+    validatePhone(profile.phone, "Phone number"),
+    validateName(profile.emergencyContactName, "Emergency contact name"),
+    validatePhone(profile.emergencyContactPhone, "Emergency contact phone"),
+  ].find(Boolean);
+  if (contactError) return contactError;
   const required = [
     ["employeeId", "Employee ID"],
     ["phone", "Phone number"],
@@ -193,6 +199,17 @@ exports.createTeacher = async (req, res) => {
   let photoSaved = false;
   try {
     const email = req.body.email.toLowerCase();
+    const subjectIds = req.body.teacherProfile?.subjectIds || [];
+    if (subjectIds.length) {
+      const validSubjects = await Subject.countDocuments({ _id: { $in: subjectIds } });
+      if (validSubjects !== new Set(subjectIds.map(String)).size) {
+        removeUploadedFile(req.file);
+        return res.status(400).json({
+          success: false,
+          message: "One or more selected subjects are not available in this branch",
+        });
+      }
+    }
     if (await User.exists({ email })) {
       removeUploadedFile(req.file);
       return res.status(409).json({
@@ -215,6 +232,7 @@ exports.createTeacher = async (req, res) => {
     }
 
     const password = makeTemporaryPassword();
+    const loginEnabled = req.body.createLogin !== false;
     const roleId = await getSystemRoleId("teacher");
     const teacher = await User.create({
       name: req.body.name,
@@ -223,6 +241,7 @@ exports.createTeacher = async (req, res) => {
       role: "teacher",
       roleId,
       status: "active",
+      loginEnabled,
       teacherProfile: Object.fromEntries(
         editableTeacherProfile(req.body.teacherProfile).map(([field, value]) => [
           field.slice("teacherProfile.".length),
@@ -235,12 +254,15 @@ exports.createTeacher = async (req, res) => {
     });
     photoSaved = Boolean(req.file);
 
-    let credentialsSent = true;
-    try {
-      await sendCredentials(teacher, password);
-    } catch (error) {
-      credentialsSent = false;
-      console.error("Unable to send teacher credentials:", error.message);
+    let credentialsSent = false;
+    if (loginEnabled) {
+      credentialsSent = true;
+      try {
+        await sendCredentials(teacher, password);
+      } catch (error) {
+        credentialsSent = false;
+        console.error("Unable to send teacher credentials:", error.message);
+      }
     }
 
     const data = await User.findById(teacher._id).select(
@@ -249,9 +271,12 @@ exports.createTeacher = async (req, res) => {
     return res.status(201).json({
       success: true,
       credentialsSent,
-      message: credentialsSent
-        ? "Teacher added and login credentials sent by email"
-        : "Teacher added, but the login email could not be sent. Use Send credentials to retry.",
+      loginEnabled,
+      message: !loginEnabled
+        ? "Teacher added without a login account"
+        : credentialsSent
+          ? "Teacher added and login credentials sent by email"
+          : "Teacher added, but the login email could not be sent. Use Send credentials to retry.",
       data,
     });
   } catch (error) {
@@ -281,6 +306,7 @@ exports.getTeachers = async (req, res) => {
     const status = req.query.status;
     const gender = req.query.gender;
     const department = req.query.department;
+    const subjectId = req.query.subjectId;
 
     if (status === "active") {
       conditions.push({
@@ -291,6 +317,7 @@ exports.getTeachers = async (req, res) => {
     }
     if (gender) conditions.push({ "teacherProfile.gender": gender });
     if (department) conditions.push({ "teacherProfile.department": department });
+    if (subjectId) conditions.push({ "teacherProfile.subjectIds": subjectId });
     if (search) {
       const escaped = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const regex = { $regex: escaped, $options: "i" };
@@ -491,6 +518,17 @@ exports.updateTeacher = async (req, res) => {
     }
 
     const email = req.body.email.toLowerCase();
+    const subjectIds = req.body.teacherProfile?.subjectIds;
+    if (subjectIds?.length) {
+      const validSubjects = await Subject.countDocuments({ _id: { $in: subjectIds } });
+      if (validSubjects !== new Set(subjectIds.map(String)).size) {
+        removeUploadedFile(req.file);
+        return res.status(400).json({
+          success: false,
+          message: "One or more selected subjects are not available in this branch",
+        });
+      }
+    }
     if (
       await User.exists({
         email,
@@ -584,6 +622,7 @@ exports.sendTeacherCredentials = async (req, res) => {
       _id: req.params.id,
       role: "teacher",
       status: "active",
+      loginEnabled: { $ne: false },
     }).select("+password");
 
     if (!teacher) {

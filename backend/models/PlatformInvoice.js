@@ -14,6 +14,10 @@ const platformInvoiceSchema = new mongoose.Schema(
   {
     organizationId: { type: mongoose.Schema.Types.ObjectId, ref: "Organization", required: true, index: true },
     subscriptionId: { type: mongoose.Schema.Types.ObjectId, ref: "Subscription" },
+    billingName: { type: String, trim: true, maxlength: 120, default: "" },
+    billingEmail: { type: String, trim: true, lowercase: true, maxlength: 254, default: "" },
+    billingPhone: { type: String, trim: true, maxlength: 30, default: "" },
+    billingAddress: { type: String, trim: true, maxlength: 1000, default: "" },
     invoiceNumber: { type: String, required: true, trim: true, unique: true },
     currency: { type: String, uppercase: true, default: "INR", maxlength: 3 },
     items: { type: [invoiceItemSchema], default: [] },
@@ -25,6 +29,7 @@ const platformInvoiceSchema = new mongoose.Schema(
     issuedAt: { type: Date, default: Date.now },
     dueDate: { type: Date, required: true },
     paidAt: Date,
+    paymentAmount: { type: Number, min: 0 },
     paymentMethod: { type: String, trim: true, maxlength: 80 },
     paymentReference: { type: String, trim: true, maxlength: 160 },
     gateway: { type: String, enum: ["manual", "razorpay"], default: "manual" },

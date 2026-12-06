@@ -4,9 +4,8 @@ const AttendanceSettings = require("../models/AttendanceSettings");
 const Student = require("../models/Student");
 const Class = require("../models/Class");
 const Subject = require("../models/Subject");
-const User = require("../models/User");
-const TeacherAssignment = require("../models/TeacherAssignment");
 const StudentEnrollment = require("../models/StudentEnrollment");
+const { getTeacherScope } = require("../services/teacherScope");
 const { getPortalChildren } = require("../services/portalAccess");
 const { sendEmail } = require("../utils/sendEmail");
 const { sendWhatsApp } = require("../utils/sendWhatsApp");
@@ -19,26 +18,28 @@ const isValidCalendarDate = (date) => {
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
 };
 
-const ensureTeacherAssignment = async (user, classId, subjectId) => {
+const ensureTeacherAssignment = async (user, classId, academicYearId) => {
   if (user.role !== "teacher") return true;
-  const [subjectAssignment, classTeacherAssignment] = await Promise.all([
-    TeacherAssignment.exists({
-      teacherId: user.id,
-      classId,
-      subjectId,
-    }),
-    Class.exists({ _id: classId, classTeacherId: user.id }),
-  ]);
-  return Boolean(subjectAssignment || classTeacherAssignment);
+  const scope = await getTeacherScope(user, academicYearId);
+  return scope.classTeacherOf.some((schoolClass) => String(schoolClass._id) === String(classId));
 };
 
-const canAccessTeacherClass = async (user, classId) => {
+const canAccessTeacherClass = async (user, classId, academicYearId) => {
   if (user.role !== "teacher") return true;
-  const [subjectAssignment, classTeacherAssignment] = await Promise.all([
-    TeacherAssignment.exists({ teacherId: user.id, classId }),
-    Class.exists({ _id: classId, classTeacherId: user.id }),
-  ]);
-  return Boolean(subjectAssignment || classTeacherAssignment);
+  const scope = await getTeacherScope(user, academicYearId);
+  return [
+    ...scope.classTeacherOf.map((schoolClass) => String(schoolClass._id)),
+    ...scope.teachingMap.map((mapping) => String(mapping.classId?._id || mapping.classId)),
+  ].includes(String(classId));
+};
+
+const canAccessTeacherSubject = async (user, classId, subjectId, academicYearId) => {
+  if (user.role !== "teacher") return true;
+  const scope = await getTeacherScope(user, academicYearId);
+  return scope.classTeacherOf.some((schoolClass) => String(schoolClass._id) === String(classId)) ||
+    scope.teachingMap.some((mapping) =>
+      String(mapping.classId?._id || mapping.classId) === String(classId) &&
+      String(mapping.subjectId?._id || mapping.subjectId) === String(subjectId));
 };
 
 const escapeHtml = (value) =>
@@ -134,7 +135,7 @@ exports.getAttendanceClasses = async (req, res) => {
     const subjects = await Subject.find().select("name").sort({ name: 1 }).lean();
     let classes;
 
-    if (req.user.role === "admin") {
+    if (req.user.role !== "teacher") {
       classes = await Class.find()
         .select("className section")
         .sort({ className: 1, section: 1 })
@@ -145,39 +146,25 @@ exports.getAttendanceClasses = async (req, res) => {
         subjects,
       }));
     } else {
-      const [assignments, classTeacherClasses] = await Promise.all([
-        TeacherAssignment.find({ teacherId: req.user.id, academicYearId: req.academicYear?._id })
-          .populate("classId", "className section")
-          .populate("subjectId", "name")
-          .sort({ createdAt: -1 })
-          .lean(),
-        Class.find({ classTeacherId: req.user.id })
-          .select("className section")
-          .lean(),
-      ]);
+      const scope = await getTeacherScope(req.user, req.academicYear?._id);
       const classMap = new Map();
-      assignments.forEach((assignment) => {
-        if (!assignment.classId) return;
-        const id = assignment.classId._id.toString();
+      scope.teachingMap.forEach((mapping) => {
+        if (!mapping.classId) return;
+        const id = mapping.classId._id.toString();
         if (!classMap.has(id)) {
           classMap.set(id, {
-            ...assignment.classId,
+            ...mapping.classId,
             isClassTeacher: false,
             subjects: [],
           });
         }
         const schoolClass = classMap.get(id);
-        if (
-          assignment.subjectId &&
-          !schoolClass.subjects.some(
-            (subject) =>
-              subject._id.toString() === assignment.subjectId._id.toString(),
-          )
-        ) {
-          schoolClass.subjects.push(assignment.subjectId);
+        if (mapping.subjectId && !schoolClass.subjects.some((subject) =>
+          subject._id.toString() === mapping.subjectId._id.toString())) {
+          schoolClass.subjects.push(mapping.subjectId);
         }
       });
-      classTeacherClasses.forEach((schoolClass) => {
+      scope.classTeacherOf.forEach((schoolClass) => {
         const id = schoolClass._id.toString();
         const assignedClass = classMap.get(id);
         classMap.set(id, {
@@ -242,7 +229,7 @@ exports.markAttendance = async (req, res) => {
     const [schoolClass, subject, permitted] = await Promise.all([
       Class.findById(classId),
       Subject.findById(subjectId),
-      ensureTeacherAssignment(req.user, classId, subjectId),
+      ensureTeacherAssignment(req.user, classId, req.academicYear?._id),
     ]);
     if (!schoolClass) {
       return res.status(404).json({ success: false, message: "Class not found" });
@@ -295,7 +282,7 @@ exports.markAttendance = async (req, res) => {
       subjectId,
       date,
       ...(req.academicYear && { academicYearId: req.academicYear._id }),
-      schoolId: req.academicYear?.schoolId || req.user.schoolId || null,
+      schoolId: req.user.branchId || req.user.schoolId || null,
     };
     const existing = await Attendance.findOne(attendanceKey);
     const oldStatuses = new Map(
@@ -320,7 +307,7 @@ exports.markAttendance = async (req, res) => {
           subjectId,
           date,
           ...(req.academicYear && { academicYearId: req.academicYear._id }),
-          schoolId: req.academicYear?.schoolId || req.user.schoolId || null,
+          schoolId: req.user.branchId || req.user.schoolId || null,
           teacherId: req.user.id,
           records,
         },
@@ -373,7 +360,7 @@ exports.getStudentsByClass = async (req, res) => {
     if (!isValidId(classId)) {
       return res.status(400).json({ success: false, message: "Invalid class ID" });
     }
-    if (!(await canAccessTeacherClass(req.user, classId))) {
+    if (!(await canAccessTeacherClass(req.user, classId, req.academicYear?._id))) {
       return res.status(403).json({ success: false, message: "Forbidden" });
     }
     const enrollments = await StudentEnrollment.find({
@@ -402,7 +389,7 @@ exports.getAttendanceByDate = async (req, res) => {
         message: "A valid class and date are required",
       });
     }
-    if (!(await canAccessTeacherClass(req.user, classId))) {
+    if (!(await canAccessTeacherClass(req.user, classId, req.academicYear?._id))) {
       return res.status(403).json({ success: false, message: "Forbidden" });
     }
     const data = await Attendance.find({
@@ -428,7 +415,12 @@ exports.getAttendanceByClassDate = async (req, res) => {
         message: "A valid class, subject, and date are required",
       });
     }
-    if (!(await ensureTeacherAssignment(req.user, classId, subjectId))) {
+    if (!(await canAccessTeacherSubject(
+      req.user,
+      classId,
+      subjectId,
+      req.academicYear?._id,
+    ))) {
       return res.status(403).json({ success: false, message: "Forbidden" });
     }
     const data = await Attendance.findOne({
@@ -579,7 +571,7 @@ exports.getClassReport = async (req, res) => {
       });
     }
 
-    if (!(await canAccessTeacherClass(req.user, classId))) {
+    if (!(await canAccessTeacherClass(req.user, classId, req.academicYear?._id))) {
       return res.status(403).json({ success: false, message: "Forbidden" });
     }
     const attendanceFilter = {

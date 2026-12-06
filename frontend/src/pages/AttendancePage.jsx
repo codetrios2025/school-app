@@ -22,10 +22,12 @@ const today = () => {
 
 export default function AttendancePage() {
   const user = useSelector((state) => state.auth.user);
+  const selectedYearId = useSelector((state) => state.academicYear.selectedYearId);
+  const selectedYear = useSelector((state) => state.academicYear.years.find((year) => year._id === selectedYearId));
+  const yearReadOnly = selectedYear?.status === "closed";
   const canCreateAttendance = usePermission("attendance", "create");
   const canEditAttendance = usePermission("attendance", "edit");
   const canViewReports = usePermission("attendance_reports", "view");
-  const canSaveAttendance = canCreateAttendance && canEditAttendance;
   const [availableClasses, setAvailableClasses] = useState([]);
   const [students, setStudents] = useState([]);
   const [classId, setClassId] = useState("");
@@ -70,10 +72,18 @@ export default function AttendancePage() {
     let active = true;
     if (!["admin", "teacher"].includes(user?.role)) return undefined;
     API.get("/attendance/classes")
-      .then((response) => { if (active) setAvailableClasses(response.data.data || []); })
+      .then((response) => {
+        if (!active) return;
+        const classes = response.data.data || [];
+        setAvailableClasses(classes);
+        if (user?.role === "teacher") {
+          const classTeacherClasses = classes.filter((schoolClass) => schoolClass.isClassTeacher);
+          setClassId(classTeacherClasses.length === 1 ? classTeacherClasses[0]._id : "");
+        }
+      })
       .catch((error) => { if (active) notify.error(error.response?.data?.message || "Failed to load your assigned classes"); });
     return () => { active = false; };
-  }, [user?.role]);
+  }, [user?.role, selectedYearId]);
 
   useEffect(() => {
     let active = true;
@@ -99,6 +109,10 @@ export default function AttendancePage() {
     notify.success(`${selected.length} student${selected.length === 1 ? "" : "s"} marked ${status}. Save to apply.`);
   };
   const handleSubmit = async () => {
+    if (yearReadOnly) {
+      notify.warning("This academic year is closed and read-only");
+      return;
+    }
     if (loading) return;
     setLoading(true);
     if (!classId || !subjectId) {
@@ -126,6 +140,8 @@ export default function AttendancePage() {
   };
 
   const selectedClass = availableClasses.find((schoolClass) => schoolClass._id === classId);
+  const canSaveAttendance = canCreateAttendance && canEditAttendance && !yearReadOnly &&
+    (user?.role !== "teacher" || selectedClass?.isClassTeacher === true);
   const subjectOptions = selectedClass?.subjects || [];
   const presentCount = records.filter((record) => record.status === "present").length;
   const absentCount = records.filter((record) => record.status === "absent").length;
@@ -140,7 +156,12 @@ export default function AttendancePage() {
         title="Attendance"
         subtitle="Choose a class and subject, mark each student, then save the register."
         breadcrumbs={[{ label: "Dashboard", to: "/dashboard" }, "Attendance"]}
-        actions={canViewReports && <Link to="/attendance-history"><Button variant="outline">View attendance reports</Button></Link>}
+        actions={(canViewReports || yearReadOnly) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {yearReadOnly && <Badge variant="neutral">Academic year closed · Read only</Badge>}
+            {canViewReports && <Link to="/attendance-history"><Button variant="outline">View attendance reports</Button></Link>}
+          </div>
+        )}
       />
 
       <Card className="p-5 sm:p-6">
@@ -149,7 +170,7 @@ export default function AttendancePage() {
           <div><h2 className="font-bold text-slate-950 dark:text-white">Attendance register</h2><p className="text-sm text-slate-500">{date ? new Date(`${date}T00:00:00`).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" }) : "Select a date"}</p></div>
         </div>
         <div className="grid gap-3 md:grid-cols-3">
-          <Select label="Class" value={classId} onChange={(event) => {
+          <Select label="Class" value={classId} disabled={yearReadOnly} onChange={(event) => {
             const value = event.target.value;
             setClassId(value);
             const nextClass = availableClasses.find((schoolClass) => schoolClass._id === value);
@@ -158,11 +179,11 @@ export default function AttendancePage() {
             <option value="">Select class</option>
             {availableClasses.map((schoolClass) => <option key={schoolClass._id} value={schoolClass._id}>{schoolClass.className} · Section {schoolClass.section}</option>)}
           </Select>
-          <Select label="Subject" value={subjectId} onChange={(event) => setSubjectId(event.target.value)} disabled={!classId}>
+          <Select label="Subject" value={subjectId} onChange={(event) => setSubjectId(event.target.value)} disabled={!classId || yearReadOnly}>
             <option value="">Select subject</option>
             {subjectOptions.map((subject) => <option key={subject._id} value={subject._id}>{subject.name}</option>)}
           </Select>
-          <Input label="Attendance date" type="date" value={date} max={today()} onChange={(event) => setDate(event.target.value)} />
+          <Input label="Attendance date" type="date" value={date} max={today()} disabled={yearReadOnly} onChange={(event) => setDate(event.target.value)} />
         </div>
       </Card>
 

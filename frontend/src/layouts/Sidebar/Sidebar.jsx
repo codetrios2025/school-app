@@ -31,7 +31,7 @@ import {
 } from "react-icons/fi";
 import { useNavigate } from "react-router-dom";
 import styles from "../DashboardLayout.module.css";
-import { hasPermission } from "../../features/auth/permissions";
+import { CORE_MODULES, hasPermission } from "../../features/auth/permissions";
 
 export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseMobile, platform = false }) {
   const location = useLocation();
@@ -41,16 +41,21 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseM
     (state) => state.auth,
   );
   const role = user?.role;
+  const roleName = user?.roleName;
+  const effectivePermissions = permissions || [];
   const isPortalUser = ["parent", "student"].includes(user?.role);
   const [schoolName, setSchoolName] = useState("");
+  const [branchName, setBranchName] = useState("");
+  const [branchCount, setBranchCount] = useState(0);
   const [schoolLogo, setSchoolLogo] = useState(null);
   const [platformName, setPlatformName] = useState("");
   const [platformLogo, setPlatformLogo] = useState(null);
+  const [pendingPlanRequestCount, setPendingPlanRequestCount] = useState(0);
 
   useEffect(() => {
     let active = true;
     let logoObjectUrl = "";
-    const loadSchoolIdentity = async () => {
+    const loadSchoolIdentity = async (savedSettings) => {
       if (platform) {
         const canReadSettings = role === "super_admin" ||
           user?.permissions?.includes("*") ||
@@ -70,11 +75,15 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseM
         return;
       }
       try {
-        const response = await API.get(isPortalUser ? "/portal/identity" : "/school-settings");
-        const settings = response.data.data || {};
+        const response = savedSettings
+          ? null
+          : await API.get(isPortalUser ? "/portal/identity" : "/school-settings/branding");
+        const settings = savedSettings || response.data.data || {};
         if (!active) return;
-        setSchoolName(settings.schoolName || "");
-        setSchoolLogo(null);
+        setSchoolName(settings.schoolName || settings.identityName || "");
+        setBranchName(settings.branchName || "");
+        setBranchCount(Number(settings.branchCount) || 0);
+        if (!settings.logoUrl) setSchoolLogo(null);
         if (settings.logoUrl) {
           if (/^https?:\/\//i.test(settings.logoUrl)) {
             setSchoolLogo(settings.logoUrl);
@@ -109,10 +118,13 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseM
       }
     };
     loadSchoolIdentity();
-    window.addEventListener("school-branding-updated", loadSchoolIdentity);
+    const handleBrandingUpdated = (event) => {
+      loadSchoolIdentity(event.detail);
+    };
+    window.addEventListener("school-branding-updated", handleBrandingUpdated);
     return () => {
       active = false;
-      window.removeEventListener("school-branding-updated", loadSchoolIdentity);
+      window.removeEventListener("school-branding-updated", handleBrandingUpdated);
       if (logoObjectUrl) URL.revokeObjectURL(logoObjectUrl);
     };
   }, [isPortalUser, platform, role, user?.branchId, user?.organizationId, user?.permissions]);
@@ -121,6 +133,33 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseM
     const title = platform ? platformName : schoolName;
     document.title = title;
   }, [platform, platformName, schoolName]);
+
+  useEffect(() => {
+    const canViewSubscriptions = role === "super_admin" ||
+      user?.permissions?.includes("*") ||
+      user?.permissions?.includes("subscriptions:view");
+    if (!platform || !canViewSubscriptions) return undefined;
+
+    let active = true;
+    const loadPendingPlanRequestCount = async () => {
+      try {
+        const response = await API.get("/platform/subscriptions/plan-requests/count");
+        if (active) setPendingPlanRequestCount(Number(response.data.data?.count) || 0);
+      } catch (error) {
+        if (active) {
+          notify.error(error.response?.data?.message || "Unable to load pending plan requests");
+        }
+      }
+    };
+    const refreshCount = () => loadPendingPlanRequestCount();
+
+    refreshCount();
+    window.addEventListener("plan-requests-updated", refreshCount);
+    return () => {
+      active = false;
+      window.removeEventListener("plan-requests-updated", refreshCount);
+    };
+  }, [platform, role, user?.permissions]);
 
   const portalSections = [
     {
@@ -133,7 +172,7 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseM
         { name: "Results", path: "/portal/results", icon: <FiAward />, module: "portal", action: "view" },
         { name: "Fees", path: "/portal/fees", icon: <FiDollarSign />, module: "portal", action: "view" },
         { name: "Notifications", path: "/portal/notifications", icon: <FiInbox />, module: "portal", action: "view" },
-        { name: "Profile", path: "/portal/profile", icon: <FiUser />, module: "portal", action: "view" },
+        { name: "Profile", path: "/portal/profile", icon: <FiUser />, module: "profile", action: "view" },
       ],
     },
   ];
@@ -173,25 +212,29 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseM
       title: "Communication",
       items: [
         { name: "Notification", path: "/notification", icon: <FiSend />, module: "notifications", action: "create", roles: ["admin", "teacher"] },
-        { name: "Notification Inbox", path: "/notification-inbox", icon: <FiInbox />, module: "notifications", action: "view" },
+        { name: "Notification Inbox", path: "/notification-inbox", icon: <FiInbox />, module: "notifications_inbox", action: "view" },
         { name: "Notification History", path: "/notification-history", icon: <FiFileText />, module: "notifications", action: "view", roles: ["admin", "teacher"] },
       ],
     },
     {
       title: "System",
       items: [
-        { name: "School Settings", path: "/school-settings", icon: <FiSettings />, module: "settings", action: "view" },
+        { name: "School Settings", path: "/school-settings", icon: <FiSettings />, module: "school_settings", action: "view" },
         { name: "Roles & Permissions", path: "/roles", icon: <FiShield />, module: "roles", action: "view" },
-        { name: "Branches", path: "/branches", icon: <FiBookOpen />, module: "branch", action: "view" },
-        { name: "My Subscription", path: "/my-subscription", icon: <FiDollarSign />, module: "subscription", action: "view" },
-        { name: "Support", path: "/support", icon: <FiLifeBuoy />, module: "support", action: "view" },
+        { name: "Users & Staff", path: "/users-staff", icon: <FiUsers />, module: "roles", action: "view" },
+        { name: "Branches", path: "/branches", icon: <FiBookOpen />, module: "branches", action: "view" },
+        { name: "My Subscription", path: "/my-subscription", icon: <FiDollarSign />, module: "my_subscription", action: "view" },
+        { name: "Support Tickets", path: "/support", icon: <FiLifeBuoy />, module: "support_tickets", action: "view" },
       ],
     },
   ];
   const platformSections = [
     {
       title: "Main",
-      items: [{ name: "Platform Dashboard", path: "/platform/dashboard", icon: <FiHome />, permission: "dashboard:view" }],
+      items: [
+        { name: "Platform Dashboard", path: "/platform/dashboard", icon: <FiHome />, permission: "dashboard:view" },
+        { name: "Notification Inbox", path: "/platform/notifications", icon: <FiInbox />, public: true },
+      ],
     },
     {
       title: "Customers",
@@ -203,7 +246,7 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseM
     {
       title: "Billing",
       items: [
-        { name: "Subscriptions", path: "/platform/subscriptions", icon: <FiActivity />, permission: "subscriptions:view" },
+        { name: "Subscriptions", path: "/platform/subscriptions", icon: <FiActivity />, permission: "subscriptions:view", badgeCount: pendingPlanRequestCount },
         { name: "Plans & Pricing", path: "/platform/plans", icon: <FiDollarSign />, permission: "plans:view" },
         { name: "Payments & Invoices", path: "/platform/invoices", icon: <FiFileText />, permission: "invoices:view" },
       ],
@@ -226,14 +269,14 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseM
       ],
     },
   ];
-  const platformPermissions = user?.permissions || [];
   const sections = (platform ? platformSections : isPortalUser ? portalSections : managementSections).map((section) => ({
     ...section,
     items: section.items.filter((item) => (
       platform
-        ? role === "super_admin" || platformPermissions.includes("*") || platformPermissions.includes(item.permission)
+        ? item.public || role === "super_admin" || user?.permissions?.includes("*") || user?.permissions?.includes(item.permission)
         : permissionsStatus === "succeeded" &&
-          hasPermission(permissions, item.module, item.action, user?.moduleAvailability) &&
+          ((roleName === "Org Admin" && CORE_MODULES.has(item.module)) ||
+            hasPermission(effectivePermissions, item.module, item.action, user?.moduleAvailability, roleName)) &&
           (!item.roles || item.roles.includes(role))
     )),
   })).filter((section) => section.items.length > 0);
@@ -244,7 +287,13 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseM
     navigate(platform ? "/platform/login" : "/");
   };
   const brandName = platform ? platformName || "Platform" : schoolName;
-  const brandSubtitle = platform ? "Platform Administration" : "School Management";
+  const showBranchName = !platform && !isPortalUser && branchCount > 1 &&
+    (roleName === "Org Admin" || (user?.branches || []).length > 1);
+  const brandSubtitle = platform
+    ? "Platform Administration"
+    : showBranchName
+      ? branchName
+      : "School Management";
   const homePath = platform ? "/platform/dashboard" : isPortalUser ? "/portal/dashboard" : "/dashboard";
 
   return (
@@ -306,13 +355,14 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseM
               {section.items.map((item) => {
                 const isActive = location.pathname === item.path ||
                   (["/students", "/teachers"].includes(item.path) && location.pathname.startsWith(`${item.path}/`));
+                const pendingLabel = `${item.badgeCount} pending plan requests`;
                 return (
                   <li key={item.path}>
                     <Link
                       to={item.path}
                       onClick={onCloseMobile}
-                      title={collapsed ? item.name : undefined}
-                      aria-label={collapsed ? item.name : undefined}
+                      title={collapsed ? (item.badgeCount ? `${item.name}: ${pendingLabel}` : item.name) : undefined}
+                      aria-label={collapsed ? (item.badgeCount ? `${item.name}, ${pendingLabel}` : item.name) : undefined}
                       aria-current={isActive ? "page" : undefined}
                       className={`group relative flex h-10 items-center rounded-lg px-3 text-[13px] font-medium transition-colors duration-200 ${
                         isActive
@@ -322,7 +372,16 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseM
                     >
                       {isActive && <span aria-hidden="true" className="absolute bottom-2 left-0 top-2 w-[3px] rounded-r-full bg-[var(--color-accent)]" />}
                       <span className="flex h-5 w-5 shrink-0 items-center justify-center text-base" aria-hidden="true">{item.icon}</span>
-                      {!collapsed && <span className="truncate">{item.name}</span>}
+                      {!collapsed && <span className="min-w-0 flex-1 truncate">{item.name}</span>}
+                      {item.badgeCount > 0 && (
+                        <span
+                          role="status"
+                          aria-label={pendingLabel}
+                          className="inline-flex min-w-5 items-center justify-center rounded-full bg-[var(--color-accent-soft)] px-1.5 py-0.5 text-[10px] font-semibold leading-none text-[var(--color-accent)]"
+                        >
+                          {item.badgeCount}
+                        </span>
+                      )}
                     </Link>
                   </li>
                 );

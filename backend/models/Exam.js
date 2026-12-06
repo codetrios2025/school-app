@@ -2,7 +2,7 @@ const mongoose = require("mongoose");
 
 const examSchema = new mongoose.Schema(
   {
-    name: { type: String, required: true, trim: true, maxlength: 120 },
+    name: { type: String, required: true, trim: true, maxlength: 100 },
     examTypeId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "ExamType",

@@ -27,8 +27,11 @@ router.get("/plans", requirePlatformPermission("plans:view"), controller.listPla
 router.post("/plans", requirePlatformPermission("plans:create"), controller.createPlan);
 router.patch("/plans/:id", requirePlatformPermission("plans:edit"), controller.updatePlan);
 router.delete("/plans/:id", requirePlatformPermission("plans:delete"), controller.deletePlan);
+router.get("/subscriptions/plan-requests/count", requirePlatformPermission("subscriptions:view"), controller.countPendingPlanChangeRequests);
 router.get("/subscriptions", requirePlatformPermission("subscriptions:view"), controller.listSubscriptions);
 router.patch("/subscriptions/:id", requirePlatformPermission("subscriptions:edit"), controller.updateSubscription);
+router.patch("/subscriptions/:id/plan-change-request", requirePlatformPermission("subscriptions:edit"), controller.reviewPlanChangeRequest);
+router.get("/invoices/settings", requirePlatformPermission("invoices:create"), controller.getInvoiceSettings);
 router.get("/invoices", requirePlatformPermission("invoices:view"), controller.listInvoices);
 router.get("/invoices/:id/export", requirePlatformPermission("invoices:export"), controller.exportInvoice);
 router.post("/invoices", requirePlatformPermission("invoices:create"), controller.createInvoice);
@@ -40,12 +43,14 @@ router.post("/users", requirePlatformPermission("platform_users:create"), contro
 router.patch("/users/:id", requirePlatformPermission("platform_users:edit"), controller.updatePlatformUser);
 router.post("/users/:id/reset-password", requirePlatformPermission("platform_users:edit"), controller.resetPlatformUserPassword);
 router.get("/roles", requirePlatformPermission("platform_users:view"), controller.listPlatformRoles);
+router.post("/roles/sync", requirePlatformPermission("platform_users:edit"), controller.syncPlatformRoles);
 router.patch("/roles/:role", requirePlatformPermission("platform_users:edit"), controller.updatePlatformRole);
 router.get("/tickets", requirePlatformPermission("support:view"), controller.listTickets);
 router.get("/tickets/:id", requirePlatformPermission("support:view"), controller.getTicket);
 router.patch("/tickets/:id", requirePlatformPermission("support:edit"), controller.updateTicket);
 router.post("/tickets/:id/replies", requirePlatformPermission("support:edit"), controller.replyToTicket);
 router.get("/modules", requirePlatformPermission("modules:view"), controller.listModules);
+router.post("/modules/sync", requirePlatformPermission("modules:edit"), controller.syncModules);
 router.patch("/modules/:key", requirePlatformPermission("modules:edit"), controller.upsertModule);
 router.get("/audit-logs", requirePlatformPermission("audit_logs:view"), controller.listAuditLogs);
 router.get("/settings", requirePlatformPermission("settings:view"), controller.getSystemSettings);

@@ -210,7 +210,11 @@ export default function AdminDashboard() {
                     return (
                       <div key={fee.currency} className="mb-4 last:mb-0">
                         <div className="flex items-end justify-between gap-3">
-                          <div><p className="text-xs font-semibold uppercase text-muted">{fee.currency}</p><p className="mt-2 text-lg font-bold tabular-nums text-[var(--color-text)]">{formatMoney(collected, fee.currency)}</p></div>
+                          <div>
+                            <p className="text-xs font-semibold uppercase text-muted">{fee.currency}</p>
+                            <p className="mt-2 text-lg font-bold tabular-nums text-[var(--color-text)]">{formatMoney(collected, fee.currency)}</p>
+                            {fee.concessions > 0 && <p className="mt-1 text-xs text-muted">{formatMoney(fee.grossBilled, fee.currency)} gross billed · {formatMoney(fee.concessions, fee.currency)} discounts</p>}
+                          </div>
                           <p className="text-xs font-semibold tabular-nums text-right text-warning">{formatMoney(fee.outstanding, fee.currency)} due</p>
                         </div>
                         <progress className="premium-progress mt-3 premium-progress--success" max="100" value={percentage} aria-label={`${fee.currency} fees collected`} />

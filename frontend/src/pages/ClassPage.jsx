@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { FaUsers } from "react-icons/fa";
+import { FiBookOpen } from "react-icons/fi";
 import API from "../services/api";
 import ClassModal from "../components/ClassModal";
+import ClassSubjectsDialog from "../components/ClassSubjectsDialog";
 import PageHeader from "../components/UI/PageHeader";
 import PremiumDataTable from "../components/UI/PremiumDataTable";
 import SecondaryButton from "../components/UI/SecondaryButton";
@@ -21,6 +23,7 @@ export default function ClassPage() {
   const [page, setPage] = useState(1);
   const [totalRecords, setTotalRecords] = useState(0);
   const [modalOpen, setModalOpen] = useState(false);
+  const [subjectsClass, setSubjectsClass] = useState(null);
   const [editData, setEditData] = useState(null);
   const [sortField, setSortField] = useState("createdAt");
   const [sortOrder, setSortOrder] = useState("desc");
@@ -262,6 +265,11 @@ export default function ClassPage() {
         rowActions={{
           edit: handleEdit,
           delete: handleDelete,
+          moreActions: canEditClasses ? (schoolClass) => [{
+            label: "Manage subjects",
+            icon: <FiBookOpen aria-hidden="true" />,
+            onSelect: () => setSubjectsClass(schoolClass),
+          }] : undefined,
           getLabel: (schoolClass) => `${schoolClass.className} ${schoolClass.section}`,
         }}
         emptyTitle="No classes found"
@@ -299,6 +307,13 @@ export default function ClassPage() {
         editData={editData}
         teachers={teachers}
       />
+      {subjectsClass && (
+        <ClassSubjectsDialog
+          key={subjectsClass._id}
+          schoolClass={subjectsClass}
+          onClose={() => setSubjectsClass(null)}
+        />
+      )}
     </section>
   );
 }

@@ -5,6 +5,7 @@ import API from "../services/api";
 import Card from "../components/UI/Card";
 import Button from "../components/UI/Button";
 import Input from "../components/UI/Input";
+import { EmailInput, EntityNameInput, PhoneInput } from "../components/UI/ValidatedInputs";
 import Badge from "../components/UI/Badge";
 import { Skeleton } from "../components/UI/Skeleton";
 import PageHeader from "../components/UI/PageHeader";
@@ -150,7 +151,9 @@ export default function SchoolSettingsPage() {
       setHasLogo(Boolean(response.data.data.logoUrl));
       setWhatsappConfigured(Boolean(response.data.data.whatsappConfigured));
       setLogoFile(null);
-      window.dispatchEvent(new Event("school-branding-updated"));
+      window.dispatchEvent(new CustomEvent("school-branding-updated", {
+        detail: response.data.data,
+      }));
     } catch (error) {
       notify.error(error.response?.data?.message || "Unable to save school settings");
     } finally {
@@ -219,19 +222,23 @@ export default function SchoolSettingsPage() {
               <input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={selectLogo} disabled={!canEditSettings} />
             </label>
             <div className="grid gap-4 sm:grid-cols-2">
-              {fields.slice(0, 4).map(([field, label, required]) => (
-                <Input
+              {fields.slice(0, 4).map(([field, label, required]) => {
+                const FieldInput = field === "schoolName"
+                  ? EntityNameInput
+                  : field === "email" ? EmailInput : field === "phone" ? PhoneInput : Input;
+                return (
+                  <FieldInput
                   key={field}
                   label={`${label}${required ? " *" : ""}`}
                   required={required}
                   disabled={!canEditSettings}
-                  maxLength={field === "schoolName" ? 120 : 300}
+                  maxLength={field === "schoolName" ? 100 : 300}
                   type={field === "email" ? "email" : field === "website" ? "url" : "text"}
                   value={form[field]}
-                  disabled={!canEditSettings}
                   onChange={(event) => setForm((current) => ({ ...current, [field]: event.target.value }))}
-                />
-              ))}
+                  />
+                );
+              })}
             </div>
           </div>
         </Card>

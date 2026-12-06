@@ -5,12 +5,13 @@ class PaymentGatewayAdapter {
 }
 
 class ManualPaymentAdapter extends PaymentGatewayAdapter {
-  async recordPayment({ paymentMethod, paymentReference }) {
+  async recordPayment({ amount, paymentMethod, paymentReference, paidAt }) {
     return {
       gateway: "manual",
+      paymentAmount: amount,
       paymentMethod: paymentMethod || "manual",
       paymentReference: paymentReference || "",
-      paidAt: new Date(),
+      paidAt: paidAt ? new Date(paidAt) : new Date(),
     };
   }
 }

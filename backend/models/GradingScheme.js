@@ -12,7 +12,7 @@ const gradeRangeSchema = new mongoose.Schema(
 
 const gradingSchemeSchema = new mongoose.Schema(
   {
-    name: { type: String, required: true, trim: true, maxlength: 80 },
+    name: { type: String, required: true, trim: true, maxlength: 100 },
     ranges: {
       type: [gradeRangeSchema],
       validate: {

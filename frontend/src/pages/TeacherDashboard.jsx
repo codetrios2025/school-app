@@ -83,12 +83,13 @@ export default function TeacherDashboard() {
   const summary = data.summary;
   const classes = data.classes || [];
   const assignments = data.assignments || [];
+  const classworkDue = data.classworkDue || [];
   const recentAttendance = data.recentAttendance || [];
   const notifications = data.notifications || [];
   const cards = [
     { label: "My classes", value: summary.classes, icon: <FaBookOpen />, tone: "bg-[var(--color-accent-soft)] text-[var(--color-primary)]" },
     { label: "Active students", value: summary.students, icon: <FaUsers />, tone: "bg-[var(--color-accent-soft)] text-[var(--color-primary)]" },
-    { label: "Teaching assignments", value: summary.assignments, icon: <FaClipboardList />, tone: "bg-[var(--color-accent-soft)] text-[var(--color-primary)]" },
+    { label: "Teaching assignments", value: summary.assignments, note: "Subjects you teach in your classes", icon: <FaClipboardList />, tone: "bg-[var(--color-accent-soft)] text-[var(--color-primary)]" },
     { label: "Attendance to complete", value: summary.attendancePending, icon: <FaCalendarCheck />, tone: "bg-[var(--color-accent-soft)] text-[var(--color-primary)]" },
   ];
 
@@ -117,6 +118,7 @@ export default function TeacherDashboard() {
               <div>
                 <p className="text-sm font-medium text-slate-500 dark:text-slate-400">{card.label}</p>
                 <p className="premium-heading mt-1 text-stat-number font-semibold text-slate-950 dark:text-white">{card.value}</p>
+                {card.note && <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{card.note}</p>}
               </div>
             </div>
           </Card>
@@ -197,6 +199,30 @@ export default function TeacherDashboard() {
           )}
         </Card>
       </div>
+
+      <Card className="overflow-hidden">
+        <header className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800 sm:px-6">
+          <div><h2 className="font-bold text-slate-950 dark:text-white">Classwork due</h2><p className="mt-1 text-sm text-slate-500">Upcoming in the next 7 days and overdue</p></div>
+          <Can module="assignments" action="view"><Link to="/assignments" className="text-sm font-semibold text-primary-700 dark:text-primary-300">View all</Link></Can>
+        </header>
+        {classworkDue.length === 0 ? <EmptyState title="No classwork due" /> : (
+          <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            {classworkDue.map((item) => (
+              <Link
+                key={item._id}
+                to="/assignments"
+                className="flex items-center justify-between gap-3 px-5 py-4 transition-colors hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary-500 dark:hover:bg-slate-900 sm:px-6"
+              >
+                <div className="min-w-0">
+                  <h3 className="truncate text-sm font-semibold text-slate-800 dark:text-slate-200">{item.title}</h3>
+                  <p className="mt-1 text-xs text-slate-500">{item.className} · {item.subject} · Due {new Date(item.dueDate).toLocaleDateString()}</p>
+                </div>
+                <Badge variant={item.status === "overdue" ? "danger" : "warning"}>{item.status === "overdue" ? "Overdue" : "Due soon"}</Badge>
+              </Link>
+            ))}
+          </div>
+        )}
+      </Card>
 
       <Card className="overflow-hidden">
         <header className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800 sm:px-6">

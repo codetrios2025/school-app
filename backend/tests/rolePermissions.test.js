@@ -3,9 +3,11 @@ const test = require("node:test");
 const {
   authorize,
   permissionsForRole,
+  requireModule,
 } = require("../middleware/authMiddleware");
 const {
   ACTIONS,
+  CORE_MODULES,
   FULL_ACCESS_PERMISSIONS,
   MODULES,
   SYSTEM_ROLE_DEFINITIONS,
@@ -134,6 +136,66 @@ test("legacy role restrictions continue to guard role-specific endpoints", () =>
 
   assert.equal(result.statusCode, 403);
   assert.equal(result.nextCalled, false);
+});
+
+test("core tenant modules bypass plan availability while non-core modules remain gated", () => {
+  for (const module of CORE_MODULES) {
+    const result = runAuthorization(requireModule(module), {
+      userType: "tenant",
+      moduleAvailability: { [module]: false },
+    });
+    assert.equal(result.nextCalled, true, `${module} should be available on every plan`);
+  }
+  const restricted = runAuthorization(requireModule("classes"), {
+    userType: "tenant",
+    moduleAvailability: { classes: false },
+  });
+  assert.equal(restricted.statusCode, 403);
+  assert.equal(restricted.body.code, "MODULE_NOT_INCLUDED");
+});
+
+test("Org Admin receives core permissions even when an older role record omitted them", () => {
+  const result = runAuthorization(authorize("support_tickets", "view"), {
+    userType: "tenant",
+    role: "admin",
+    roleName: "Org Admin",
+    permissions: [],
+    moduleAvailability: { support_tickets: false },
+  });
+  assert.equal(result.nextCalled, true);
+});
+
+test("read-only subscription state still permits core support and billing actions", () => {
+  const admin = {
+    userType: "tenant",
+    role: "admin",
+    roleName: "Org Admin",
+    permissions: [],
+    tenantReadOnly: true,
+  };
+  assert.equal(runAuthorization(authorize("support_tickets", "create"), admin).nextCalled, true);
+  assert.equal(runAuthorization(authorize("my_subscription", "create"), admin).nextCalled, true);
+  const blocked = runAuthorization(authorize("classes", "create"), admin);
+  assert.equal(blocked.statusCode, 403);
+  assert.equal(blocked.body.code, "SUBSCRIPTION_READ_ONLY");
+});
+
+test("core permission aliases preserve access for existing role records", () => {
+  for (const [module, legacyModule] of [
+    ["school_settings", "settings"],
+    ["branches", "branch"],
+    ["my_subscription", "subscription"],
+    ["support_tickets", "support"],
+    ["notifications_inbox", "notifications"],
+    ["profile", "portal"],
+  ]) {
+    const result = runAuthorization(authorize(module, "view"), {
+      userType: "tenant",
+      role: "admin",
+      permissions: [{ module: legacyModule, action: "view" }],
+    });
+    assert.equal(result.nextCalled, true, `${legacyModule} should map to ${module}`);
+  }
 });
 
 test("direct API guards enforce legacy-role restrictions for sensitive actions", () => {

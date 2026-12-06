@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useSelector } from "react-redux";
 import { Link } from "react-router-dom";
 import { FiCalendar, FiClock, FiCopy, FiDownload, FiPlus, FiTrash2, FiUsers } from "react-icons/fi";
@@ -68,14 +68,17 @@ export default function TimetablePage() {
   const canEdit = usePermission("timetable", "edit");
   const canExport = usePermission("timetable", "export");
   const roleName = user?.roleName;
-  const isLeader = ["Super Admin", "Admin", "Principal"].includes(roleName);
+  const isLeader = ["Super Admin", "Admin", "Org Admin", "Branch Admin", "Principal"].includes(roleName)
+    || user?.role === "admin";
   const readOnly = selectedYear?.status === "closed";
   const canManage = isLeader && canCreate && canEdit && !readOnly;
   const userId = user?._id || user?.id || "";
   const [activeTab, setActiveTab] = useState("class");
   const [templates, setTemplates] = useState([]);
   const [classes, setClasses] = useState([]);
-  const [subjects, setSubjects] = useState([]);
+  const [classSubjects, setClassSubjects] = useState([]);
+  const [classSubjectsLoading, setClassSubjectsLoading] = useState(false);
+  const [classSubjectsError, setClassSubjectsError] = useState("");
   const [teachers, setTeachers] = useState([]);
   const [resourceLoading, setResourceLoading] = useState(true);
   const [resourcesYearId, setResourcesYearId] = useState("");
@@ -102,12 +105,13 @@ export default function TimetablePage() {
   const [assignedTeachersLoading, setAssignedTeachersLoading] = useState(false);
   const [assignedTeacherError, setAssignedTeacherError] = useState("");
   const [hasAssignedTeachers, setHasAssignedTeachers] = useState(false);
-  const assignmentRequestId = useRef(0);
   const [templateDialog, setTemplateDialog] = useState(false);
   const [editingTemplate, setEditingTemplate] = useState(null);
   const [templateForm, setTemplateForm] = useState(emptyTemplate);
   const [copyDialog, setCopyDialog] = useState(false);
   const [copySourceClassId, setCopySourceClassId] = useState("");
+  const [copyExistingCount, setCopyExistingCount] = useState(0);
+  const [copyReplaceConfirm, setCopyReplaceConfirm] = useState(false);
   const [substitutionDialog, setSubstitutionDialog] = useState(false);
   const [editingSubstitution, setEditingSubstitution] = useState(null);
   const [substitutionForm, setSubstitutionForm] = useState({
@@ -118,8 +122,11 @@ export default function TimetablePage() {
   });
   const [absentTeacherId, setAbsentTeacherId] = useState("");
   const [affectedEntries, setAffectedEntries] = useState([]);
+  const [affectedEntriesLoading, setAffectedEntriesLoading] = useState(false);
+  const [affectedEntriesError, setAffectedEntriesError] = useState("");
   const [freeTeachers, setFreeTeachers] = useState([]);
   const [freeTeachersLoading, setFreeTeachersLoading] = useState(false);
+  const [freeTeachersError, setFreeTeachersError] = useState("");
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [confirmAction, setConfirmAction] = useState(null);
@@ -136,32 +143,28 @@ export default function TimetablePage() {
 
   useEffect(() => {
     let active = true;
-    const requests = [
-      API.get("/timetable/templates"),
-      API.get("/assignments", { params: { page: 1, limit: 100 } }),
-    ];
+    const requests = [API.get("/timetable/templates")];
     if (isLeader) {
       requests.push(
         API.get("/classes", { params: { page: 1, limit: 100 } }),
         API.get("/teachers", { params: { page: 1, limit: 100, status: "active" } }),
-        API.get("/subjects", { params: { page: 1, limit: 100 } }),
       );
+    } else {
+      requests.push(API.get("/classes/my-subjects"));
     }
     Promise.all(requests)
       .then((responses) => {
         if (!active) return;
-        const [templateResponse, assignmentResponse] = responses;
+        const [templateResponse, nonLeaderOrClassResponse] = responses;
         const nextTemplates = templateResponse.data.data || [];
-        const nextAssignments = assignmentResponse.data.data || [];
         setTemplates(nextTemplates);
         if (isLeader) {
-          setClasses(responses[2].data.data || []);
-          setTeachers(responses[3].data.data || []);
-          setSubjects(responses[4].data.data || []);
+          setClasses(nonLeaderOrClassResponse.data.data || []);
+          setTeachers(responses[2].data.data || []);
         } else {
           const uniqueClasses = new Map();
-          nextAssignments.forEach((assignment) => {
-            if (assignment.classId?._id) uniqueClasses.set(assignment.classId._id, assignment.classId);
+          (nonLeaderOrClassResponse.data.data || []).forEach((mapping) => {
+            if (mapping.classId?._id) uniqueClasses.set(mapping.classId._id, mapping.classId);
           });
           setClasses([...uniqueClasses.values()]);
         }
@@ -169,14 +172,25 @@ export default function TimetablePage() {
           ? current
           : nextTemplates.find((template) => template.isDefault)?._id || nextTemplates[0]?._id || "");
         setSelectedClassId((current) => {
-          const available = isLeader ? responses[2].data.data || [] : [...new Map(nextAssignments
-            .filter((assignment) => assignment.classId?._id)
-            .map((assignment) => [assignment.classId._id, assignment.classId])).values()];
+          const available = isLeader
+            ? nonLeaderOrClassResponse.data.data || []
+            : [...new Map((nonLeaderOrClassResponse.data.data || [])
+              .filter((mapping) => mapping.classId?._id)
+              .map((mapping) => [mapping.classId._id, mapping.classId])).values()];
           return available.some((schoolClass) => schoolClass._id === current)
             ? current
             : available[0]?._id || "";
         });
-        if (!isLeader) setSelectedTeacherId(userId);
+        if (isLeader) {
+          const activeTeachers = responses[2].data.data || [];
+          setSelectedTeacherId((current) =>
+            activeTeachers.some((teacher) => teacher._id === current)
+              ? current
+              : activeTeachers[0]?._id || "",
+          );
+        } else {
+          setSelectedTeacherId(userId);
+        }
         setPageError("");
         setClassLoading(true);
         setTeacherLoading(true);
@@ -191,6 +205,24 @@ export default function TimetablePage() {
       });
     return () => { active = false; };
   }, [selectedYearId, refresh, isLeader, userId]);
+
+  useEffect(() => {
+    let active = true;
+    if (!selectedClassId || resourcesYearId !== selectedYearId) return undefined;
+    API.get(`/classes/${selectedClassId}/subjects`)
+      .then((response) => {
+        if (active) setClassSubjects(response.data.data || []);
+      })
+      .catch((error) => {
+        if (!active) return;
+        setClassSubjects([]);
+        setClassSubjectsError(errorMessage(error, "Unable to load class subjects"));
+      })
+      .finally(() => {
+        if (active) setClassSubjectsLoading(false);
+      });
+    return () => { active = false; };
+  }, [selectedClassId, resourcesYearId, selectedYearId, refresh]);
 
   useEffect(() => {
     if (activeTab !== "class" || resourcesYearId !== selectedYearId) return undefined;
@@ -260,7 +292,9 @@ export default function TimetablePage() {
   }, [activeTab, dateFilter, teacherFilter, refresh, resourcesYearId, selectedYearId]);
 
   useEffect(() => {
-    if (!substitutionDialog || resourcesYearId !== selectedYearId || !absentTeacherId || !substitutionForm.date) return undefined;
+    if (!substitutionDialog || resourcesYearId !== selectedYearId || !absentTeacherId || !substitutionForm.date) {
+      return undefined;
+    }
     let active = true;
     API.get("/timetable/teacher", { params: { teacherId: absentTeacherId } })
       .then((response) => {
@@ -271,8 +305,11 @@ export default function TimetablePage() {
       .catch((error) => {
         if (active) {
           setAffectedEntries([]);
-          notify.error(errorMessage(error, "Unable to load the teacher's periods"));
+          setAffectedEntriesError(errorMessage(error, "Unable to load the teacher's periods"));
         }
+      })
+      .finally(() => {
+        if (active) setAffectedEntriesLoading(false);
       });
     return () => { active = false; };
   }, [substitutionDialog, absentTeacherId, substitutionForm.date, resourcesYearId, selectedYearId]);
@@ -291,7 +328,7 @@ export default function TimetablePage() {
       .catch((error) => {
         if (active) {
           setFreeTeachers([]);
-          notify.error(errorMessage(error, "Unable to find free teachers"));
+          setFreeTeachersError(errorMessage(error, "Unable to find free teachers"));
         }
       })
       .finally(() => {
@@ -302,6 +339,14 @@ export default function TimetablePage() {
 
   const activeTemplate = templates.find((template) => template._id === selectedTemplateId);
   const currentClass = classes.find((schoolClass) => schoolClass._id === selectedClassId);
+  const classSubjectOptions = useMemo(() => {
+    const unique = new Map();
+    classSubjects.forEach((mapping) => {
+      const subject = mapping.subjectId;
+      if (subject?._id) unique.set(String(subject._id), subject);
+    });
+    return [...unique.values()];
+  }, [classSubjects]);
   const classEntries = classSchedule?.entries || [];
   const teacherEntries = teacherSchedule?.entries || [];
   const resourcesPending = resourceLoading || (resourcesYearId !== selectedYearId && !pageError);
@@ -332,50 +377,26 @@ export default function TimetablePage() {
     if (tab === "substitutions") setSubstitutionsLoading(true);
   };
 
-  const loadAssignedTeachers = (classId, subjectId, retainedTeacher = null) => {
-    const requestId = assignmentRequestId.current + 1;
-    assignmentRequestId.current = requestId;
-    setAssignedTeachers(retainedTeacher ? [retainedTeacher] : []);
+  const loadAssignedTeachers = (classId, subjectId) => {
+    setAssignedTeachers([]);
     setHasAssignedTeachers(false);
     setAssignedTeacherError("");
     if (!classId || !subjectId) {
       setAssignedTeachersLoading(false);
       return;
     }
-
-    setAssignedTeachersLoading(true);
-    API.get("/assignments", {
-      params: { classId, subjectId, page: 1, limit: 100 },
-    })
-      .then((response) => {
-        if (assignmentRequestId.current !== requestId) return;
-        const options = new Map();
-        (response.data.data || []).forEach((assignment) => {
-          const teacherId = idString(assignment.teacherId);
-          if (teacherId && assignment.teacherId && typeof assignment.teacherId === "object") {
-            options.set(teacherId, assignment.teacherId);
-          } else if (teacherId) {
-            const teacher = teachers.find((item) => idString(item) === teacherId);
-            if (teacher) options.set(teacherId, teacher);
-          }
-        });
-        setHasAssignedTeachers(options.size > 0);
-        if (retainedTeacher) {
-          const retainedId = idString(retainedTeacher);
-          if (retainedId && !options.has(retainedId)) options.set(retainedId, retainedTeacher);
-        }
-        setAssignedTeachers([...options.values()].sort((left, right) =>
-          (left.name || "").localeCompare(right.name || ""),
-        ));
-      })
-      .catch((error) => {
-        if (assignmentRequestId.current !== requestId) return;
-        setAssignedTeacherError(errorMessage(error, "Unable to load assigned teachers"));
-        notify.error(errorMessage(error, "Unable to load assigned teachers"));
-      })
-      .finally(() => {
-        if (assignmentRequestId.current === requestId) setAssignedTeachersLoading(false);
+    setAssignedTeachersLoading(classSubjectsLoading);
+    const options = new Map();
+    classSubjects
+      .filter((mapping) => idString(mapping.subjectId) === String(subjectId))
+      .forEach((mapping) => {
+        if (mapping.teacherId?._id) options.set(idString(mapping.teacherId), mapping.teacherId);
       });
+    setHasAssignedTeachers(options.size > 0);
+    setAssignedTeachers([...options.values()].sort((left, right) =>
+      (left.name || "").localeCompare(right.name || ""),
+    ));
+    setAssignedTeachersLoading(false);
   };
 
   const openEntryDialog = (day, period, entry = null) => {
@@ -396,7 +417,7 @@ export default function TimetablePage() {
       periodOrder: period.order,
     };
     setEntryForm(nextForm);
-    loadAssignedTeachers(nextForm.classId, nextForm.subjectId, entry?.teacherId || null);
+    loadAssignedTeachers(nextForm.classId, nextForm.subjectId);
     setEntryDialog(true);
   };
   const saveEntry = async (event) => {
@@ -472,6 +493,10 @@ export default function TimetablePage() {
     const originalTeacher = item?.originalTeacherId?._id || "";
     setAbsentTeacherId(originalTeacher);
     setAffectedEntries([]);
+    setAffectedEntriesLoading(Boolean(item));
+    setAffectedEntriesError("");
+    setFreeTeachers([]);
+    setFreeTeachersError("");
     setFreeTeachersLoading(Boolean(item));
     setSubstitutionForm(item ? {
       date: localDate(new Date(item.date)),
@@ -512,24 +537,34 @@ export default function TimetablePage() {
     },
   );
 
-  const copyTimetable = async (event) => {
-    event.preventDefault();
+  const copyTimetable = async (event, replaceExisting = false) => {
+    event?.preventDefault();
     setSaving(true);
-    const success = await runPromise(
-      API.post("/timetable/copy", {
+    try {
+      await API.post("/timetable/copy", {
         sourceClassId: copySourceClassId,
         targetClassId: selectedClassId,
         templateId: selectedTemplateId,
-      }),
-      {
-        loading: "Copying class timetable...",
-        success: "Class timetable copied",
-        error: (error) => errorMessage(error, "Unable to copy class timetable"),
-      },
-    );
-    if (success) setCopyDialog(false);
-    setSaving(false);
-    return success;
+        replaceExisting,
+      });
+      notify.success("Class timetable copied");
+      setCopyDialog(false);
+      setCopyReplaceConfirm(false);
+      setCopyExistingCount(0);
+      setRefreshWithLoading();
+      return true;
+    } catch (error) {
+      const response = error.response?.data;
+      if (response?.code === "TIMETABLE_TARGET_NOT_EMPTY") {
+        setCopyExistingCount(response.existingCount);
+        setCopyReplaceConfirm(true);
+        return false;
+      }
+      notify.error(errorMessage(error, "Unable to copy class timetable"));
+      return false;
+    } finally {
+      setSaving(false);
+    }
   };
 
   const exportPdf = async (title, subtitle, template, entries, branding) => {
@@ -609,6 +644,29 @@ export default function TimetablePage() {
           <SecondaryButton className="ml-3" onClick={setRefreshWithLoading}>Retry</SecondaryButton>
         </div>
       )}
+      {isLeader && activeTabForRender === "class" && !resourcesPending && templates.length === 0 && (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-[var(--color-text)]">
+          <span>No period template is configured. Set up periods before building a timetable.</span>
+          <SecondaryButton onClick={() => changeTab("periods")}>Go to Periods Setup</SecondaryButton>
+        </div>
+      )}
+      {activeTabForRender === "class" && !resourcesPending && classes.length === 0 && (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-[var(--color-border)] bg-[var(--color-card)] px-4 py-3 text-sm text-[var(--color-text)]">
+          <span>{isLeader ? "No classes are available for this branch." : "No classes are assigned to you for this academic year."}</span>
+          <Link to="/classes" className="font-semibold text-[var(--color-primary)] hover:underline">
+            Go to Classes
+          </Link>
+        </div>
+      )}
+      {activeTabForRender === "class" && currentClass && !classSubjectsLoading &&
+        !classSubjectsError && classSubjects.length === 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-warning/30 bg-warning/10 px-4 py-3 text-sm text-[var(--color-text)]">
+            <span>Assign subjects to this class first.</span>
+            <Link to="/classes" className="font-semibold text-[var(--color-primary)] hover:underline">
+              Manage class subjects
+            </Link>
+          </div>
+        )}
       <Tabs tabs={visibleTabs} value={activeTabForRender} onChange={changeTab} />
 
       {activeTabForRender === "class" && (
@@ -620,6 +678,8 @@ export default function TimetablePage() {
             </div>
             <div className="flex flex-wrap items-center gap-3">
               <Select aria-label="Select class" value={selectedClassId} onChange={(event) => {
+                setClassSubjectsLoading(Boolean(event.target.value));
+                setClassSubjectsError("");
                 setSelectedClassId(event.target.value);
                 setClassLoading(Boolean(event.target.value && selectedTemplateId));
               }}>
@@ -670,12 +730,17 @@ export default function TimetablePage() {
               <p className="text-sm text-danger">{classScheduleError}</p>
               <SecondaryButton className="mt-3" onClick={setRefreshWithLoading}>Retry</SecondaryButton>
             </div>
+          ) : classSubjectsError && selectedClassId ? (
+            <div className="p-6 text-center" role="alert">
+              <p className="text-sm text-danger">{classSubjectsError}</p>
+              <SecondaryButton className="mt-3" onClick={setRefreshWithLoading}>Retry</SecondaryButton>
+            </div>
           ) : classSchedule && selectedClassId && selectedTemplateId ? (
             <div className="p-4 sm:p-6">
               <TimetableGrid
                 template={classSchedule.template}
                 entries={classEntries}
-                editable={canManage}
+                editable={canManage && !classSubjectsLoading && classSubjects.length > 0}
                 onCellClick={openEntryDialog}
                 onRemove={(entry) => setConfirmAction({ kind: "entry", item: entry })}
                 selectedClass={currentClass}
@@ -692,6 +757,14 @@ export default function TimetablePage() {
 
       {activeTabForRender === "teacher" && (
         <div className="space-y-4">
+          {isLeader && !resourcesPending && teachers.length === 0 && (
+            <div role="status" className="flex flex-wrap items-center justify-between gap-3 rounded-card border border-[var(--color-border)] bg-[var(--color-card)] px-4 py-3 text-sm text-[var(--color-text)]">
+              <span>No active teachers are available for this branch.</span>
+              <Link to="/teachers" className="font-semibold text-[var(--color-primary)] hover:underline">
+                Go to Teachers
+              </Link>
+            </div>
+          )}
           <div className="flex flex-wrap items-end justify-between gap-3 rounded-card border border-[var(--color-border)] bg-[var(--color-card)] p-4 sm:p-6">
             <div className="flex min-w-[220px] flex-1 items-end gap-3">
               {isLeader && (
@@ -806,7 +879,6 @@ export default function TimetablePage() {
         key={`${entryDialog}-${editingEntry?._id || "new"}`}
         visible={entryDialog}
         onHide={() => {
-          assignmentRequestId.current += 1;
           setAssignedTeachersLoading(false);
           setEntryDialog(false);
         }}
@@ -843,7 +915,7 @@ export default function TimetablePage() {
           loadAssignedTeachers(entryForm.classId, subjectId);
         }}>
           <option value="">Select subject</option>
-          {subjects.map((subject) => <option key={subject._id} value={subject._id}>{subject.name}</option>)}
+          {classSubjectOptions.map((subject) => <option key={subject._id} value={subject._id}>{subject.name}</option>)}
         </Select>
         <Select
           label="Teacher *"
@@ -858,7 +930,7 @@ export default function TimetablePage() {
               : hasAssignedTeachers
                 ? "Select assigned teacher"
                 : entryForm.subjectId
-                ? assignedTeacherError || "No teacher assigned to this subject. Assign one in Teachers or Subjects"
+                  ? assignedTeacherError || "No mapped teacher is available for this subject"
                   : "Select a subject first"}
           </option>
           {assignedTeachers.map((teacher) => (
@@ -867,9 +939,9 @@ export default function TimetablePage() {
         </Select>
         {entryForm.subjectId && !assignedTeachersLoading && !hasAssignedTeachers && !assignedTeacherError && (
           <p className="text-xs text-muted md:col-span-2">
-            Manage the current class and subject assignment in{" "}
-            <Link to="/assignments" className="font-semibold text-[var(--color-primary)] hover:underline">
-              Teacher Assignments
+            Assign subjects to this class first.{" "}
+            <Link to="/classes" className="font-semibold text-[var(--color-primary)] hover:underline">
+              Manage class subjects
             </Link>.
           </p>
         )}
@@ -978,7 +1050,7 @@ export default function TimetablePage() {
         visible={copyDialog}
         onHide={() => setCopyDialog(false)}
         title="Copy timetable from class"
-        subtitle={`Copy periods into ${currentClass ? classLabel(currentClass) : "the selected class"}. The destination must be empty.`}
+        subtitle={`Copy periods into ${currentClass ? classLabel(currentClass) : "the selected class"}. Existing periods are counted and can be replaced after confirmation.`}
         saving={saving}
         onSubmit={copyTimetable}
         submitLabel="Copy timetable"
@@ -990,6 +1062,16 @@ export default function TimetablePage() {
           ))}
         </Select>
       </FormDialog>
+
+      <ConfirmPopup
+        visible={copyReplaceConfirm}
+        onHide={() => setCopyReplaceConfirm(false)}
+        header="Replace existing timetable?"
+        message={`The destination has ${copyExistingCount} timetable ${copyExistingCount === 1 ? "entry" : "entries"} in this branch and academic year. Replace them with the copied timetable?`}
+        acceptLabel="Replace existing"
+        acceptLoading={saving}
+        accept={() => copyTimetable(undefined, true)}
+      />
 
       <FormDialog
         key={`${substitutionDialog}-${editingSubstitution?._id || "new"}`}
@@ -1007,32 +1089,46 @@ export default function TimetablePage() {
           type="date"
           value={substitutionForm.date}
           onChange={(event) => {
+            setAffectedEntries([]);
+            setAffectedEntriesLoading(Boolean(absentTeacherId && event.target.value));
+            setAffectedEntriesError("");
             setFreeTeachers([]);
             setFreeTeachersLoading(false);
+            setFreeTeachersError("");
             setSubstitutionForm((current) => ({ ...current, date: event.target.value, entryId: "", substituteTeacherId: "" }));
           }}
         />
         <Select label="Absent teacher *" required value={absentTeacherId} onChange={(event) => {
           setAbsentTeacherId(event.target.value);
+          setAffectedEntries([]);
+          setAffectedEntriesLoading(Boolean(event.target.value && substitutionForm.date));
+          setAffectedEntriesError("");
           setFreeTeachers([]);
           setFreeTeachersLoading(false);
+          setFreeTeachersError("");
           setSubstitutionForm((current) => ({ ...current, entryId: "", substituteTeacherId: "" }));
         }}>
           <option value="">Select teacher</option>
           {teachers.map((teacher) => <option key={teacher._id} value={teacher._id}>{teacher.name}</option>)}
         </Select>
-        <Select label="Affected period *" required disabled={!affectedEntries.length} value={substitutionForm.entryId} onChange={(event) => {
+        <Select label="Affected period *" required disabled={affectedEntriesLoading || !affectedEntries.length} value={substitutionForm.entryId} onChange={(event) => {
+          setFreeTeachersLoading(Boolean(event.target.value));
           setFreeTeachers([]);
+          setFreeTeachersError("");
           setFreeTeachersLoading(Boolean(event.target.value));
           setSubstitutionForm((current) => ({ ...current, entryId: event.target.value, substituteTeacherId: "" }));
         }}>
-          <option value="">Select affected period</option>
+          <option value="">{affectedEntriesLoading ? "Loading affected periods..." : "Select affected period"}</option>
           {affectedEntries.map((entry) => (
             <option key={entry._id} value={entry._id}>
               {classLabel(entry.classId || {})} · {entry.subjectId?.name} · Period {entry.periodOrder}
             </option>
           ))}
         </Select>
+        {affectedEntriesError && <p role="alert" className="text-sm text-danger">{affectedEntriesError}</p>}
+        {!affectedEntriesLoading && !affectedEntriesError && absentTeacherId && substitutionForm.date && !affectedEntries.length && (
+          <p role="status" className="text-sm text-muted">No timetable periods are scheduled for this teacher on the selected date.</p>
+        )}
         {substitutionForm.entryId && (
           <div className="rounded-control bg-[var(--color-app-bg)] p-3 text-sm text-muted">
             {affectedEntries.find((entry) => entry._id === substitutionForm.entryId)?.subjectId?.name || "Class period"} · Period {affectedEntries.find((entry) => entry._id === substitutionForm.entryId)?.periodOrder}
@@ -1042,6 +1138,10 @@ export default function TimetablePage() {
           <option value="">{freeTeachersLoading ? "Checking availability..." : "Select free teacher"}</option>
           {freeTeachers.map((teacher) => <option key={teacher._id} value={teacher._id}>{teacher.name}</option>)}
         </Select>
+        {freeTeachersError && <p role="alert" className="text-sm text-danger">{freeTeachersError}</p>}
+        {!freeTeachersLoading && !freeTeachersError && substitutionForm.entryId && !freeTeachers.length && (
+          <p role="status" className="text-sm text-muted">No free teachers are available for this period.</p>
+        )}
         <Input label="Reason (optional)" maxLength={500} value={substitutionForm.reason} onChange={(event) => setSubstitutionForm((current) => ({ ...current, reason: event.target.value }))} placeholder="Add a short note" />
       </FormDialog>
 

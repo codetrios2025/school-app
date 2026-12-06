@@ -93,7 +93,7 @@ router.post(
 router.get(
   "/:id/files/:fileId",
   protect,
-  authorize("students", "view", { legacyRoles: ["admin"] }),
+  authorize("students", "view", { legacyRoles: ["admin", "teacher"] }),
   [
     param("id").isMongoId().withMessage("Invalid student ID"),
     param("fileId")
@@ -106,7 +106,7 @@ router.get(
 router.get(
   "/:id",
   protect,
-  authorize("students", "view", { legacyRoles: ["admin"] }),
+  authorize("students", "view", { legacyRoles: ["admin", "teacher"] }),
   resolveAcademicYear,
   [param("id").isMongoId().withMessage("Invalid student ID")],
   validate,

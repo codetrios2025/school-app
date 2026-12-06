@@ -1,6 +1,7 @@
 import { useState } from "react";
 import FormDialog from "./UI/FormDialog";
 import Input from "./UI/Input";
+import { EntityNameInput } from "./UI/ValidatedInputs";
 import Select from "./UI/Select";
 
 const emptyForm = { className: "", section: "", classTeacherId: "" };
@@ -45,7 +46,7 @@ export default function ClassModal({ isOpen, onClose, onSubmit, editData, teache
       saving={saving}
       submitLabel={editData ? "Save changes" : "Add class"}
     >
-      <Input
+      <EntityNameInput
         label="Class name"
         required
         name="className"

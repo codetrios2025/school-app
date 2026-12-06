@@ -12,11 +12,20 @@ const {
   deleteNotification,
 } = require("../controllers/notificationModuleController");
 
-const { protect, authorize } = require("../middleware/authMiddleware");
+const { protect, protectAuthenticated, authorize } = require("../middleware/authMiddleware");
+const { resolveAcademicYear } = require("../middleware/academicYear");
+const {
+  getMyUserNotifications,
+  markAllMyUserNotificationsRead,
+  markMyUserNotificationRead,
+} = require("../controllers/userNotificationController");
 
-router.post("/", protect, authorize("notifications", "create"), sendNotification);
-router.get("/", protect, authorize("notifications", "view"), getMyNotifications);
-router.get("/count", protect, authorize("notifications", "view"), getUnreadCount);
+router.get("/my", protectAuthenticated, getMyUserNotifications);
+router.put("/my/read-all", protectAuthenticated, markAllMyUserNotificationsRead);
+router.put("/my/:id/read", protectAuthenticated, markMyUserNotificationRead);
+router.post("/", protect, authorize("notifications", "create"), resolveAcademicYear, sendNotification);
+router.get("/", protect, authorize("notifications_inbox", "view"), getMyNotifications);
+router.get("/count", protect, authorize("notifications_inbox", "view"), getUnreadCount);
 router.get(
   "/history",
   protect,
@@ -27,24 +36,26 @@ router.get(
   "/classes",
   protect,
   authorize("notifications", "view", { legacyRoles: ["admin", "teacher"] }),
+  resolveAcademicYear,
   getNotificationClasses,
 );
 router.get(
   "/recipients",
   protect,
   authorize("notifications", "view", { legacyRoles: ["admin", "teacher"] }),
+  resolveAcademicYear,
   getNotificationRecipients,
 );
 router.put(
   "/read-all",
   protect,
-  authorize("notifications", "edit"),
+  authorize("notifications_inbox", "edit"),
   markAllAsRead,
 );
 router.put(
   "/:id/read",
   protect,
-  authorize("notifications", "edit"),
+  authorize("notifications_inbox", "edit"),
   markAsRead,
 );
 router.delete("/:id", protect, authorize("notifications", "delete"), deleteNotification);

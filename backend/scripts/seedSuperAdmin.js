@@ -8,13 +8,15 @@ const {
 } = require("../utils/platformPasswordPolicy");
 
 const run = async () => {
-  const { MONGO_URI, SUPERADMIN_NAME, SUPERADMIN_EMAIL, SUPERADMIN_PASSWORD } =
-    process.env;
+  const { MONGO_URI } = process.env;
+  const SUPERADMIN_NAME = process.env.SUPER_ADMIN_NAME || process.env.SUPERADMIN_NAME;
+  const SUPERADMIN_EMAIL = process.env.SUPER_ADMIN_EMAIL || process.env.SUPERADMIN_EMAIL;
+  const SUPERADMIN_PASSWORD = process.env.SUPER_ADMIN_PASSWORD || process.env.SUPERADMIN_PASSWORD;
   const missing = [
     ["MONGO_URI", MONGO_URI],
-    ["SUPERADMIN_NAME", SUPERADMIN_NAME],
-    ["SUPERADMIN_EMAIL", SUPERADMIN_EMAIL],
-    ["SUPERADMIN_PASSWORD", SUPERADMIN_PASSWORD],
+    ["SUPER_ADMIN_NAME", SUPERADMIN_NAME],
+    ["SUPER_ADMIN_EMAIL", SUPERADMIN_EMAIL],
+    ["SUPER_ADMIN_PASSWORD", SUPERADMIN_PASSWORD],
   ]
     .filter(([, value]) => !value?.trim())
     .map(([name]) => name);
@@ -27,7 +29,7 @@ const run = async () => {
 
   const email = SUPERADMIN_EMAIL.trim().toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-    throw new Error("SUPERADMIN_EMAIL must be a valid email address.");
+    throw new Error("SUPER_ADMIN_EMAIL must be a valid email address.");
   }
 
   await mongoose.connect(MONGO_URI);
@@ -63,9 +65,10 @@ const run = async () => {
 
 run()
   .catch((error) => {
-    const safeMessage = process.env.SUPERADMIN_PASSWORD
+    const configuredPassword = process.env.SUPER_ADMIN_PASSWORD || process.env.SUPERADMIN_PASSWORD;
+    const safeMessage = configuredPassword
       ? String(error.message || "Unknown error").replace(
-          process.env.SUPERADMIN_PASSWORD,
+          configuredPassword,
           "[redacted]",
         )
       : error.message;

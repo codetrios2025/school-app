@@ -18,6 +18,8 @@ import Badge from "../components/ui/Badge";
 import Button from "../components/ui/Button";
 import EmptyState from "../components/ui/EmptyState";
 import PageHeader from "../components/UI/PageHeader";
+import FormDialog from "../components/UI/FormDialog";
+import SecondaryButton from "../components/UI/SecondaryButton";
 import StatCard from "../components/ui/StatCard";
 import { Skeleton } from "../components/ui/Skeleton";
 import { Table, TableBody, TableCell, TableHead, TableRow } from "../components/ui/Table";
@@ -108,7 +110,7 @@ function DashboardView({ data }) {
   const stats = [
     { label: "Attendance", value: `${data.attendance?.percentage || 0}%`, detail: `${data.attendance?.present || 0} present days`, icon: <FiCalendar /> },
     { label: "Pending assignments", value: data.pendingAssignments || 0, detail: "Due in your class", icon: <FiFileText /> },
-    { label: "Fees due", value: money(data.feeDue), detail: "Outstanding balance", icon: <FiDollarSign /> },
+    { label: "Fees due", value: money(data.feeDue), detail: data.feeDueDate ? `Next due ${displayDate(data.feeDueDate)}` : "No pending invoices", icon: <FiDollarSign /> },
     { label: "Next exam", value: data.nextExam?.name || "None scheduled", detail: data.nextExam ? displayDate(data.nextExam.startDate) : "Check back later", icon: <FiBookOpen /> },
   ];
   return (
@@ -188,7 +190,71 @@ function DashboardView({ data }) {
   );
 }
 
-function PageContent({ page, data, month, setMonth, studentId, studentName }) {
+function PageContent({ page, data, month, setMonth, studentId, studentName, userRole, onRefresh }) {
+  const [assignmentDetail, setAssignmentDetail] = useState(null);
+  const [assignmentLoading, setAssignmentLoading] = useState(false);
+  const [assignmentText, setAssignmentText] = useState("");
+  const [assignmentFile, setAssignmentFile] = useState(null);
+  const [submittingAssignment, setSubmittingAssignment] = useState(false);
+
+  const openAssignment = async (item) => {
+    setAssignmentLoading(true);
+    try {
+      const response = await API.get(`/portal/assignments/${item._id}`, { params: { studentId } });
+      setAssignmentDetail(response.data.data);
+      setAssignmentText(response.data.data.submission?.text || "");
+      setAssignmentFile(null);
+    } catch (error) {
+      notify.error(error.response?.data?.message || "Unable to load assignment");
+    } finally {
+      setAssignmentLoading(false);
+    }
+  };
+
+  const submitPortalAssignment = async (markDone = false) => {
+    if (!assignmentDetail) return false;
+    const formData = new FormData();
+    formData.append("text", assignmentText);
+    formData.append("done", String(markDone));
+    if (assignmentFile) formData.append("attachment", assignmentFile);
+    setSubmittingAssignment(true);
+    try {
+      await API.post(
+        `/portal/assignments/${assignmentDetail.assignment._id}/submissions?studentId=${encodeURIComponent(studentId)}`,
+        formData,
+      );
+      notify.success("Assignment submitted");
+      setAssignmentFile(null);
+      onRefresh();
+      await openAssignment(assignmentDetail.assignment);
+      return true;
+    } catch (error) {
+      notify.error(error.response?.data?.message || "Unable to submit assignment");
+      return false;
+    } finally {
+      setSubmittingAssignment(false);
+    }
+  };
+
+  const downloadSubmissionAttachment = async (attachment) => {
+    try {
+      const submission = assignmentDetail?.submission;
+      if (!submission?._id) return;
+      const response = await API.get(
+        `/portal/assignments/${assignmentDetail.assignment._id}/submissions/${submission._id}/attachment/${encodeURIComponent(attachment.filename)}`,
+        { params: { studentId }, responseType: "blob" },
+      );
+      const url = URL.createObjectURL(response.data);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = attachment.originalName || "submission";
+      link.click();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      notify.error(error.response?.data?.message || "Unable to download submission attachment");
+    }
+  };
+
   if (page === "dashboard") return <DashboardView data={data} />;
   if (page === "attendance") {
     return (
@@ -228,15 +294,147 @@ function PageContent({ page, data, month, setMonth, studentId, studentName }) {
     );
   }
   if (page === "assignments") {
+    const detailAssignment = assignmentDetail?.assignment;
+    const detailSubmission = assignmentDetail?.submission;
+    const late = detailAssignment?.status === "overdue";
+    const canSubmit = userRole === "student" &&
+      detailAssignment?.status !== "closed" &&
+      detailSubmission?.status !== "reviewed" &&
+      (!late || detailAssignment?.allowLateSubmission);
     return (
-      <Card className="overflow-hidden">
-        {(data || []).length ? (
-          <Table>
-            <TableHead><TableRow><TableCell header>Assignment</TableCell><TableCell header>Subject</TableCell><TableCell header>Due date</TableCell><TableCell header>Status</TableCell></TableRow></TableHead>
-            <TableBody>{data.map((item) => <TableRow key={item._id}><TableCell><p className="font-semibold text-[var(--color-text)]">{item.title}</p>{item.description && <p className="mt-1 max-w-lg text-xs text-muted">{item.description}</p>}</TableCell><TableCell>{item.subjectId?.name || "—"}</TableCell><TableCell>{displayDate(item.dueDate)}</TableCell><TableCell><Badge variant={item.status === "overdue" ? "danger" : "warning"}>{item.status}</Badge></TableCell></TableRow>)}</TableBody>
-          </Table>
-        ) : <EmptyState icon={<FiFileText />} title="No assignments yet" description="New classwork will appear here." />}
-      </Card>
+      <>
+        <Card className="overflow-hidden">
+          {(data || []).length ? (
+            <Table>
+              <TableHead><TableRow><TableCell header>Assignment</TableCell><TableCell header>Subject</TableCell><TableCell header>Due date</TableCell><TableCell header>Status</TableCell><TableCell header>Attachment</TableCell><TableCell header>Action</TableCell></TableRow></TableHead>
+              <TableBody>{data.map((item) => <TableRow key={item._id}>
+                <TableCell><p className="font-semibold text-[var(--color-text)]">{item.title}</p>{item.description && <p className="mt-1 max-w-lg text-xs text-muted">{item.description}</p>}</TableCell>
+                <TableCell>{item.subjectId?.name || "—"}</TableCell>
+                <TableCell>{displayDate(item.dueDate)}</TableCell>
+                <TableCell><Badge variant={item.studentStatus === "reviewed" ? "success" : item.studentStatus === "late" || item.studentStatus === "pending" ? "warning" : "primary"}>{item.studentStatus}</Badge></TableCell>
+                <TableCell>{item.attachment?.filename ? <Button size="sm" variant="outline" onClick={async () => {
+                try {
+                  const response = await API.get(`/portal/assignments/${item._id}/attachment`, {
+                    params: { studentId },
+                    responseType: "blob",
+                  });
+                  const url = URL.createObjectURL(response.data);
+                  const link = document.createElement("a");
+                  link.href = url;
+                  link.download = item.attachment.originalName || "classwork-attachment";
+                  link.click();
+                  URL.revokeObjectURL(url);
+                } catch (error) {
+                  notify.error(error.response?.data?.message || error.message || "Unable to download attachment");
+                }
+                }}>Download</Button> : "—"}</TableCell>
+                <TableCell><Button size="sm" variant="outline" onClick={() => openAssignment(item)}>{userRole === "student" && item.studentStatus === "pending" ? "Open & submit" : "View"}</Button></TableCell>
+              </TableRow>)}</TableBody>
+            </Table>
+          ) : <EmptyState icon={<FiFileText />} title="No assignments yet" description="Classwork will show its class, subject, and due date here." />}
+        </Card>
+        <FormDialog
+          visible={Boolean(assignmentDetail)}
+          onHide={() => setAssignmentDetail(null)}
+          title={detailAssignment?.title || "Assignment"}
+          subtitle={detailAssignment?.subjectId?.name || "Classwork"}
+          saving={submittingAssignment}
+          submitDisabled={!canSubmit || assignmentLoading}
+          onSubmit={() => submitPortalAssignment(false)}
+          footer={({ formId, close }) => (
+            <div className="flex flex-wrap justify-end gap-2">
+              {canSubmit && detailAssignment?.allowMarkAsDone && (
+                <SecondaryButton disabled={submittingAssignment} onClick={() => submitPortalAssignment(true)}>Mark as done</SecondaryButton>
+              )}
+              <SecondaryButton disabled={submittingAssignment} onClick={close}>Close</SecondaryButton>
+              {canSubmit && <Button type="submit" form={formId} loading={submittingAssignment}>{late ? "Submit late" : "Submit"}</Button>}
+            </div>
+          )}
+        >
+          {assignmentLoading ? <p role="status" className="text-sm text-muted">Loading assignment…</p> : detailAssignment && (
+            <>
+              <div className="rounded-control border border-[var(--color-border)] p-3">
+                <p className="text-xs text-muted">Due date</p>
+                <p className="mt-1 text-sm font-medium text-[var(--color-text)]">{displayDate(detailAssignment.dueDate)}</p>
+              </div>
+              <div className="rounded-control border border-[var(--color-border)] p-3">
+                <p className="text-xs text-muted">Your status</p>
+                <Badge variant={detailSubmission?.status === "reviewed" ? "success" : detailSubmission?.status === "late" || !detailSubmission ? "warning" : "primary"}>{detailSubmission?.status || "pending"}</Badge>
+              </div>
+              <div className="md:col-span-2">
+                <h3 className="font-semibold text-[var(--color-text)]">Instructions</h3>
+                <p className="mt-2 whitespace-pre-wrap text-sm text-muted">{detailAssignment.description || "No additional instructions."}</p>
+              </div>
+              {detailAssignment.attachment?.filename && (
+                <div className="md:col-span-2">
+                  <Button size="sm" variant="outline" onClick={async () => {
+                    try {
+                      const response = await API.get(`/portal/assignments/${detailAssignment._id}/attachment`, { params: { studentId }, responseType: "blob" });
+                      const url = URL.createObjectURL(response.data);
+                      const link = document.createElement("a");
+                      link.href = url;
+                      link.download = detailAssignment.attachment.originalName || "classwork-attachment";
+                      link.click();
+                      URL.revokeObjectURL(url);
+                    } catch (error) {
+                      notify.error(error.response?.data?.message || "Unable to download assignment attachment");
+                    }
+                  }}>Download assignment attachment</Button>
+                </div>
+              )}
+              {userRole === "student" && detailSubmission?.status !== "reviewed" && (
+                <>
+                  <label className="premium-field block md:col-span-2" htmlFor="assignment-submission-text">
+                    <span className="premium-field-label mb-1.5 block">Your response</span>
+                    <textarea
+                      id="assignment-submission-text"
+                      maxLength={10000}
+                      rows={5}
+                      value={assignmentText}
+                      onChange={(event) => setAssignmentText(event.target.value)}
+                      disabled={!canSubmit}
+                      className="premium-form-control w-full resize-y rounded-[var(--radius-control)] border px-3.5 py-2.5 text-sm disabled:opacity-60"
+                    />
+                  </label>
+                  <label className="premium-field block md:col-span-2" htmlFor="assignment-submission-file">
+                    <span className="premium-field-label mb-1.5 block">Optional attachment (PDF, JPG, PNG, or WebP; up to 10 MB)</span>
+                    <input
+                      id="assignment-submission-file"
+                      type="file"
+                      accept=".pdf,.jpg,.jpeg,.png,.webp"
+                      disabled={!canSubmit}
+                      onChange={(event) => setAssignmentFile(event.target.files?.[0] || null)}
+                      className="premium-form-control w-full rounded-[var(--radius-control)] border p-2 text-sm disabled:opacity-60"
+                    />
+                  </label>
+                  {!canSubmit && detailAssignment.status !== "closed" && late && !detailAssignment.allowLateSubmission && (
+                    <p role="status" className="text-sm text-danger md:col-span-2">Late submissions are not allowed for this assignment.</p>
+                  )}
+                  {!canSubmit && detailAssignment.status === "closed" && (
+                    <p role="status" className="text-sm text-muted md:col-span-2">This assignment is closed.</p>
+                  )}
+                </>
+              )}
+              {detailSubmission?.attachments?.length > 0 && (
+                <div className="md:col-span-2">
+                  <h3 className="font-semibold text-[var(--color-text)]">Your attachments</h3>
+                  <div className="mt-2 flex flex-wrap gap-2">{detailSubmission.attachments.map((file) => (
+                    <Button key={file.filename} size="sm" variant="outline" onClick={() => downloadSubmissionAttachment(file)}>{file.originalName}</Button>
+                  ))}</div>
+                </div>
+              )}
+              {(detailSubmission?.teacherComment || detailSubmission?.marks != null) && (
+                <div className="rounded-control border border-[var(--color-border)] p-3 md:col-span-2">
+                  <p className="text-xs text-muted">Teacher comment</p>
+                  <p className="mt-1 whitespace-pre-wrap text-sm text-[var(--color-text)]">{detailSubmission.teacherComment || "No comment provided."}</p>
+                  {detailSubmission.marks != null && <p className="mt-2 text-sm font-medium text-[var(--color-text)]">Marks: {detailSubmission.marks}{detailAssignment.maxMarks == null ? "" : ` / ${detailAssignment.maxMarks}`}</p>}
+                </div>
+              )}
+              {userRole === "parent" && <p className="text-sm text-muted md:col-span-2">Parents can view submission status but cannot submit work.</p>}
+            </>
+          )}
+        </FormDialog>
+      </>
     );
   }
   if (page === "results") {
@@ -268,7 +466,7 @@ function PageContent({ page, data, month, setMonth, studentId, studentName }) {
           {(data.invoices || []).length ? (
             <Table>
               <TableHead><TableRow><TableCell header>Invoice</TableCell><TableCell header>Due date</TableCell><TableCell header>Amount</TableCell><TableCell header>Paid</TableCell><TableCell header>Balance</TableCell><TableCell header>Status</TableCell></TableRow></TableHead>
-              <TableBody>{data.invoices.map((fee) => <TableRow key={fee._id}><TableCell><p className="font-semibold text-[var(--color-text)]">{fee.title}</p><p className="mt-1 text-xs text-muted">{fee.academicYear}</p></TableCell><TableCell>{displayDate(fee.dueDate)}</TableCell><TableCell>{money(fee.amount, fee.currency)}</TableCell><TableCell>{money(fee.paidAmount, fee.currency)}</TableCell><TableCell>{money(fee.balance, fee.currency)}</TableCell><TableCell><Badge variant={fee.status === "paid" ? "success" : fee.status === "partial" ? "warning" : "danger"}>{fee.status}</Badge></TableCell></TableRow>)}</TableBody>
+              <TableBody>{data.invoices.map((fee) => <TableRow key={fee._id}><TableCell><p className="font-semibold text-[var(--color-text)]">{fee.title}</p><p className="mt-1 text-xs text-muted">{fee.academicYear}</p></TableCell><TableCell>{displayDate(fee.dueDate)}</TableCell><TableCell>{fee.concessionAmount > 0 && <><p className="text-xs text-muted line-through">{money(fee.grossAmount, fee.currency)}</p><p className="text-xs text-success">Discount: −{money(fee.concessionAmount, fee.currency)}</p></>}{money(fee.amount, fee.currency)}</TableCell><TableCell>{money(fee.paidAmount, fee.currency)}</TableCell><TableCell>{money(fee.balance, fee.currency)}</TableCell><TableCell><Badge variant={fee.status === "paid" ? "success" : fee.status === "partial" ? "warning" : "danger"}>{fee.status}</Badge></TableCell></TableRow>)}</TableBody>
             </Table>
           ) : <EmptyState icon={<FiDollarSign />} title="No invoices available" />}
         </Card>
@@ -282,7 +480,7 @@ function PageContent({ page, data, month, setMonth, studentId, studentName }) {
           <Card key={item._id} className="p-5">
             <div className="flex flex-wrap items-start justify-between gap-2"><h2 className="font-semibold text-[var(--color-text)]">{item.title}</h2><time className="text-xs text-muted">{displayDate(item.createdAt)}</time></div>
             <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-muted">{item.message}</p>
-            <p className="mt-3 text-xs text-muted">From {item.sender?.name || "School"}</p>
+            <p className="mt-3 text-xs capitalize text-muted">{item.category?.replace("_", " ") || "School update"}</p>
           </Card>
         )) : <Card><EmptyState icon={<FiBell />} title="You are all caught up" /></Card>}
       </div>
@@ -309,30 +507,37 @@ function PageContent({ page, data, month, setMonth, studentId, studentName }) {
 
 export default function PortalPage({ page, title }) {
   const { children, selectedStudentId, childrenStatus, childrenError } = useSelector((state) => state.portal);
+  const user = useSelector((state) => state.auth.user);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [month, setMonth] = useState(currentMonth);
+  const [refresh, setRefresh] = useState(0);
   const childId = selectedStudentId || children[0]?._id;
   const config = pageConfig[page];
   const child = useMemo(() => children.find((item) => item._id === childId), [children, childId]);
   const childrenLoading = childrenStatus === "loading" || childrenStatus === "idle";
-  const pageLoading = childrenLoading || (childrenStatus === "succeeded" && Boolean(childId) && loading);
-  const pageError = childrenStatus === "failed"
+  const pageLoading = page === "notifications"
+    ? loading
+    : childrenLoading || (childrenStatus === "succeeded" && Boolean(childId) && loading);
+  const pageError = page !== "notifications" && childrenStatus === "failed"
     ? childrenError || "Unable to load linked students"
     : error;
 
   useEffect(() => {
-    if (childrenStatus === "loading" || childrenStatus === "idle") return undefined;
-    if (childrenStatus === "failed" || !childId) return undefined;
+    if (page !== "notifications" && (childrenStatus === "loading" || childrenStatus === "idle")) return undefined;
+    if (page !== "notifications" && (childrenStatus === "failed" || !childId)) return undefined;
     let active = true;
     const load = async () => {
       setLoading(true);
       setError("");
       try {
-        const params = { studentId: childId };
+        const params = page === "notifications" ? {} : { studentId: childId };
         if (page === "attendance") params.month = month;
-        const response = await API.get(`/portal/${config.endpoint}`, { params });
+        const endpoint = page === "notifications"
+          ? "/notifications/my"
+          : `/portal/${config.endpoint}`;
+        const response = await API.get(endpoint, { params });
         if (active) setData(response.data.data);
       } catch (requestError) {
         if (active) setError(requestError.response?.data?.message || "Unable to load portal information");
@@ -342,7 +547,7 @@ export default function PortalPage({ page, title }) {
     };
     load();
     return () => { active = false; };
-  }, [childrenError, childrenStatus, childId, config.endpoint, month, page]);
+  }, [childrenError, childrenStatus, childId, config.endpoint, month, page, refresh, user?.id]);
 
   if (pageLoading) return <LoadingView title={title} description={config.description} />;
   return (
@@ -357,10 +562,19 @@ export default function PortalPage({ page, title }) {
       />
       {pageError ? (
         <Card><EmptyState title="Unable to load portal information" description={pageError} action={<Button variant="outline" onClick={() => window.location.reload()}>Reload</Button>} /></Card>
-      ) : !child ? (
+      ) : !child && page !== "notifications" ? (
         <Card><EmptyState icon={<FiUser />} title="No active student profiles linked" description="Ask the school administrator to create your portal account and link your student profile." /></Card>
       ) : data ? (
-        <PageContent page={page} data={data} month={month} setMonth={setMonth} studentId={childId} studentName={child.name} />
+        <PageContent
+          page={page}
+          data={data}
+          month={month}
+          setMonth={setMonth}
+          studentId={childId}
+          studentName={child?.name}
+          userRole={user?.role}
+          onRefresh={() => setRefresh((value) => value + 1)}
+        />
       ) : <Card><EmptyState title="No information available" /></Card>}
     </section>
   );

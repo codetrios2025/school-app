@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useSelector } from "react-redux";
-import { FaFileImport, FaMoneyBillWave, FaPlus, FaReceipt } from "react-icons/fa";
+import { FaBell, FaEdit, FaFileImport, FaMoneyBillWave, FaPlus, FaReceipt, FaTrash } from "react-icons/fa";
 import API from "../services/api";
 import FeeImportModal from "../components/FeeImportModal";
 import Card from "../components/UI/Card";
@@ -12,6 +12,7 @@ import EmptyState from "../components/UI/EmptyState";
 import PageHeader from "../components/UI/PageHeader";
 import FormDialog from "../components/UI/FormDialog";
 import ViewDialog from "../components/UI/ViewDialog";
+import ConfirmPopup from "../components/UI/ConfirmPopup";
 import PrimaryButton from "../components/UI/PrimaryButton";
 import SecondaryButton from "../components/UI/SecondaryButton";
 import { notify } from "../utils/toast.jsx";
@@ -28,19 +29,25 @@ const methods = [
 ];
 const money = (amount, currency = "INR") =>
   new Intl.NumberFormat(undefined, { style: "currency", currency, maximumFractionDigits: 2 }).format(amount || 0);
-const initialFeeForm = () => ({ studentId: "", title: "", academicYear: "", amount: "", dueDate: "", description: "" });
+const initialFeeForm = () => ({ studentId: "", title: "", amount: "", dueDate: "", description: "" });
 
 export default function FeePage() {
   const user = useSelector((state) => state.auth.user);
+  const selectedYearId = useSelector((state) => state.academicYear.selectedYearId);
+  const selectedYear = useSelector((state) => state.academicYear.years.find((year) => year._id === selectedYearId));
   const canCreateFees = usePermission("fees", "create");
   const canEditFees = usePermission("fees", "edit");
   const canViewClasses = usePermission("classes", "view");
   const isAdmin = user?.role === "admin";
+  const yearReadOnly = selectedYear?.status === "closed";
   const canCreateFeeRecord = isAdmin && canCreateFees;
-  const canImportFees = canCreateFeeRecord && canEditFees;
-  const canRecordPayments = isAdmin && canEditFees;
+  const canImportFees = canCreateFeeRecord && canEditFees && !yearReadOnly;
+  const canRecordPayments = isAdmin && canEditFees && !yearReadOnly;
+  const canSendFeeReminders = isAdmin && canEditFees;
+  const canManageConcessions = isAdmin && canEditFees;
+  const canAddFeeRecord = canCreateFeeRecord && Boolean(selectedYear) && !yearReadOnly;
   const canSubmitPayments =
-    ["student", "parent"].includes(user?.role) && canCreateFees;
+    ["student", "parent"].includes(user?.role) && canCreateFees && !yearReadOnly;
   const [fees, setFees] = useState([]);
   const [students, setStudents] = useState([]);
   const [classes, setClasses] = useState([]);
@@ -55,13 +62,39 @@ export default function FeePage() {
   const [statusFilter, setStatusFilter] = useState("all");
   const [reviewStatusFilter, setReviewStatusFilter] = useState("all");
   const [classFilter, setClassFilter] = useState("");
-  const [academicYearFilter, setAcademicYearFilter] = useState("");
   const [importOpen, setImportOpen] = useState(false);
   const [feeForm, setFeeForm] = useState(initialFeeForm);
+  const [feeClassName, setFeeClassName] = useState("");
+  const [feeSectionId, setFeeSectionId] = useState("");
+  const [studentSearch, setStudentSearch] = useState("");
+  const [studentsLoading, setStudentsLoading] = useState(false);
   const [paymentForm, setPaymentForm] = useState({ amount: "", method: "cash", reference: "" });
   const [savingFee, setSavingFee] = useState(false);
   const [savingPayment, setSavingPayment] = useState(false);
   const [savingReview, setSavingReview] = useState(false);
+  const [reminderFeeId, setReminderFeeId] = useState("");
+  const [sendingBulkReminders, setSendingBulkReminders] = useState(false);
+  const [activeTab, setActiveTab] = useState("invoices");
+  const [concessions, setConcessions] = useState([]);
+  const [concessionsLoading, setConcessionsLoading] = useState(false);
+  const [concessionDialogOpen, setConcessionDialogOpen] = useState(false);
+  const [editingConcession, setEditingConcession] = useState(null);
+  const [concessionClassName, setConcessionClassName] = useState("");
+  const [concessionSectionId, setConcessionSectionId] = useState("");
+  const [concessionStudentSearch, setConcessionStudentSearch] = useState("");
+  const [concessionStudents, setConcessionStudents] = useState([]);
+  const [concessionStudentsLoading, setConcessionStudentsLoading] = useState(false);
+  const [concessionForm, setConcessionForm] = useState({
+    studentId: "",
+    feeHead: "",
+    discountType: "percent",
+    value: "",
+    reason: "",
+    isActive: true,
+  });
+  const [deleteConcession, setDeleteConcession] = useState(null);
+  const [savingConcession, setSavingConcession] = useState(false);
+  const [deletingConcession, setDeletingConcession] = useState(false);
 
   const fetchFees = useCallback(async () => {
     try {
@@ -72,7 +105,6 @@ export default function FeePage() {
           ...(statusFilter !== "all" && { status: statusFilter }),
           ...(reviewStatusFilter !== "all" && { reviewStatus: reviewStatusFilter }),
           ...(classFilter && { classId: classFilter }),
-          ...(academicYearFilter.trim() && { academicYear: academicYearFilter.trim() }),
         },
       });
       setFees(response.data.data || []);
@@ -82,7 +114,7 @@ export default function FeePage() {
     } finally {
       setLoading(false);
     }
-  }, [page, statusFilter, reviewStatusFilter, classFilter, academicYearFilter]);
+  }, [page, statusFilter, reviewStatusFilter, classFilter]);
 
   useEffect(() => {
     let active = true;
@@ -96,7 +128,6 @@ export default function FeePage() {
             ...(statusFilter !== "all" && { status: statusFilter }),
             ...(reviewStatusFilter !== "all" && { reviewStatus: reviewStatusFilter }),
             ...(classFilter && { classId: classFilter }),
-            ...(academicYearFilter.trim() && { academicYear: academicYearFilter.trim() }),
           },
         });
         if (!active) return;
@@ -110,14 +141,7 @@ export default function FeePage() {
     };
     load();
     return () => { active = false; };
-  }, [page, statusFilter, reviewStatusFilter, classFilter, academicYearFilter]);
-
-  useEffect(() => {
-    if (!canCreateFeeRecord) return;
-    API.get("/fees/students", { params: { limit: 500 } })
-      .then((response) => setStudents(response.data.data || []))
-      .catch((error) => notify.error(error.response?.data?.message || "Failed to load students"));
-  }, [canCreateFeeRecord]);
+  }, [page, statusFilter, reviewStatusFilter, classFilter]);
 
   useEffect(() => {
     if (!isAdmin || !canViewClasses) return;
@@ -126,12 +150,175 @@ export default function FeePage() {
       .catch((error) => notify.error(error.response?.data?.message || "Failed to load classes"));
   }, [isAdmin, canViewClasses]);
 
+  const feeClassNames = [...new Set(classes.map((schoolClass) => schoolClass.className))].sort();
+  const feeSections = classes.filter((schoolClass) => schoolClass.className === feeClassName);
+  const concessionSections = classes.filter((schoolClass) => schoolClass.className === concessionClassName);
+
+  const fetchConcessions = useCallback(async () => {
+    setConcessionsLoading(true);
+    try {
+      const response = await API.get("/fees/concessions");
+      setConcessions(response.data.data || []);
+    } catch (error) {
+      notify.error(error.response?.data?.message || "Failed to load concessions");
+    } finally {
+      setConcessionsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeTab !== "concessions" || !isAdmin || !canEditFees) return undefined;
+    const timer = window.setTimeout(fetchConcessions, 0);
+    return () => window.clearTimeout(timer);
+  }, [activeTab, canEditFees, fetchConcessions, isAdmin, selectedYearId]);
+
+  useEffect(() => {
+    if (!concessionDialogOpen || !concessionSectionId) {
+      return undefined;
+    }
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      try {
+        const response = await API.get("/fees/students", {
+          params: {
+            classId: concessionSectionId,
+            limit: 50,
+            ...(concessionStudentSearch.trim() && { search: concessionStudentSearch.trim() }),
+          },
+        });
+        if (active) setConcessionStudents(response.data.data || []);
+      } catch (error) {
+        if (active) {
+          setConcessionStudents([]);
+          notify.error(error.response?.data?.message || "Failed to load enrolled students");
+        }
+      } finally {
+        if (active) setConcessionStudentsLoading(false);
+      }
+    }, 250);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [concessionDialogOpen, concessionSectionId, concessionStudentSearch, selectedYearId]);
+
+  const openConcessionDialog = (item = null) => {
+    setEditingConcession(item);
+    const studentClass = item?.studentId?.classId;
+    setConcessionClassName(studentClass?.className || "");
+    setConcessionSectionId(studentClass?._id || "");
+    setConcessionStudentSearch("");
+    setConcessionStudents([]);
+    setConcessionForm(item ? {
+      studentId: item.studentId?._id || item.studentId,
+      feeHead: item.feeHead || "",
+      discountType: item.discountType,
+      value: String(item.value),
+      reason: item.reason,
+      isActive: item.isActive !== false,
+    } : {
+      studentId: "",
+      feeHead: "",
+      discountType: "percent",
+      value: "",
+      reason: "",
+      isActive: true,
+    });
+    setConcessionDialogOpen(true);
+  };
+
+  const saveConcession = async (event) => {
+    event.preventDefault();
+    if (!selectedYear || yearReadOnly) {
+      notify.warning(yearReadOnly ? "This academic year is closed and read-only" : "Select an academic year first");
+      return false;
+    }
+    setSavingConcession(true);
+    try {
+      const payload = {
+        ...concessionForm,
+        value: Number(concessionForm.value),
+      };
+      await notify.promise(
+        editingConcession
+          ? API.put(`/fees/concessions/${editingConcession._id}`, payload)
+          : API.post("/fees/concessions", payload),
+        {
+          loading: editingConcession ? "Updating concession..." : "Adding concession...",
+          success: editingConcession ? "Concession updated" : "Concession added",
+          error: (error) => error.response?.data?.message || "Unable to save concession",
+        },
+      );
+      setConcessionDialogOpen(false);
+      await fetchConcessions();
+      return true;
+    } catch (error) {
+      notify.error(error.response?.data?.message || "Unable to save concession");
+      return false;
+    } finally {
+      setSavingConcession(false);
+    }
+  };
+
+  const removeConcession = async () => {
+    if (!deleteConcession) return;
+    setDeletingConcession(true);
+    try {
+      await notify.promise(API.delete(`/fees/concessions/${deleteConcession._id}`), {
+        loading: "Removing concession...",
+        success: "Concession removed",
+        error: (error) => error.response?.data?.message || "Unable to remove concession",
+      });
+      setDeleteConcession(null);
+      await fetchConcessions();
+    } catch (error) {
+      notify.error(error.response?.data?.message || "Unable to remove concession");
+    } finally {
+      setDeletingConcession(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!canCreateFeeRecord || !feeModalOpen || !feeSectionId) {
+      return undefined;
+    }
+    let active = true;
+    const timer = window.setTimeout(async () => {
+      setStudentsLoading(true);
+      try {
+        const response = await API.get("/fees/students", {
+          params: {
+            classId: feeSectionId,
+            limit: 50,
+            ...(studentSearch.trim() && { search: studentSearch.trim() }),
+          },
+        });
+        if (active) setStudents(response.data.data || []);
+      } catch (error) {
+        if (active) {
+          setStudents([]);
+          notify.error(error.response?.data?.message || "Failed to load enrolled students");
+        }
+      } finally {
+        if (active) setStudentsLoading(false);
+      }
+    }, 250);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
+  }, [canCreateFeeRecord, feeModalOpen, feeSectionId, studentSearch, selectedYearId]);
+
   const submitFee = async (event) => {
     event.preventDefault();
+    if (!selectedYear || yearReadOnly) {
+      notify.warning(yearReadOnly ? "This academic year is closed and read-only" : "Select an academic year first");
+      return false;
+    }
     setSavingFee(true);
     try {
       await notify.promise(
-        API.post("/fees", feeForm),
+        API.post("/fees", { ...feeForm, classId: feeSectionId, academicYear: selectedYear.name }),
         {
           loading: "Adding fee...",
           success: "Fee added successfully",
@@ -140,6 +327,9 @@ export default function FeePage() {
       );
       setFeeModalOpen(false);
       setFeeForm(initialFeeForm());
+      setFeeClassName("");
+      setFeeSectionId("");
+      setStudentSearch("");
       setLoading(true);
       setPage(1);
       if (page === 1) await fetchFees();
@@ -154,7 +344,51 @@ export default function FeePage() {
 
   const closeFeeDialog = () => {
     setFeeModalOpen(false);
+    setStudents([]);
     setFeeForm(initialFeeForm());
+    setFeeClassName("");
+    setFeeSectionId("");
+    setStudentSearch("");
+  };
+
+  const sendFeeReminder = async (fee) => {
+    setReminderFeeId(fee._id);
+    try {
+      await notify.promise(API.post(`/fees/${fee._id}/reminder`), {
+        loading: "Sending fee reminder...",
+        success: "Fee reminder sent",
+        error: (error) => error.response?.data?.message || "Unable to send fee reminder",
+      });
+      return true;
+    } catch (error) {
+      notify.error(error.response?.data?.message || "Unable to send fee reminder");
+      return false;
+    } finally {
+      setReminderFeeId("");
+    }
+  };
+
+  const sendFilteredFeeReminders = async () => {
+    setSendingBulkReminders(true);
+    try {
+      const response = await API.post("/fees/reminders", {
+        status: statusFilter,
+        ...(classFilter && { classId: classFilter }),
+        ...(reviewStatusFilter !== "all" && { reviewStatus: reviewStatusFilter }),
+      });
+      const { sent = 0, skipped = 0 } = response.data.data || {};
+      if (sent) {
+        notify.success(`Sent ${sent} fee reminder${sent === 1 ? "" : "s"}${skipped ? `; skipped ${skipped}` : ""}`);
+      } else {
+        notify.info("No eligible fee records with portal recipients were found");
+      }
+      return true;
+    } catch (error) {
+      notify.error(error.response?.data?.message || "Unable to send fee reminders");
+      return false;
+    } finally {
+      setSendingBulkReminders(false);
+    }
   };
 
   const openPaymentForm = (fee) => {
@@ -235,18 +469,35 @@ export default function FeePage() {
         title="Fees"
         subtitle="Track fee charges, due dates, balances, and payments."
         breadcrumbs={[{ label: "Dashboard", to: "/dashboard" }, "Fees"]}
-        actions={canCreateFeeRecord && (
-          <div className="flex flex-wrap gap-2">
-            {canImportFees && <Button variant="outline" onClick={() => setImportOpen(true)}><FaFileImport /> Import fees</Button>}
-            <Button onClick={() => setFeeModalOpen(true)}><FaPlus /> Add fee</Button>
+        actions={(canCreateFeeRecord || yearReadOnly) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {yearReadOnly && <Badge variant="neutral">Academic year closed · Read only</Badge>}
+            {canCreateFeeRecord && <>
+              {canImportFees && <Button variant="outline" disabled={!canAddFeeRecord} onClick={() => setImportOpen(true)}><FaFileImport /> Import fees</Button>}
+              <Button disabled={!canAddFeeRecord} onClick={() => setFeeModalOpen(true)}><FaPlus /> Add fee</Button>
+            </>}
           </div>
         )}
       />
 
+      {canManageConcessions && (
+        <div role="tablist" aria-label="Fee management" className="flex flex-wrap gap-2">
+          <Button role="tab" aria-selected={activeTab === "invoices"} variant={activeTab === "invoices" ? "primary" : "outline"} onClick={() => setActiveTab("invoices")}>Invoices</Button>
+          <Button role="tab" aria-selected={activeTab === "concessions"} variant={activeTab === "concessions" ? "primary" : "outline"} onClick={() => setActiveTab("concessions")}>Concessions</Button>
+        </div>
+      )}
+
+      {activeTab === "invoices" && (
+        <>
       <Card className="p-5">
-        <div className="mb-4 flex items-center gap-3">
-          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary-50 text-primary-600 dark:bg-primary-950 dark:text-primary-300"><FaReceipt /></span>
-          <div><p className="font-bold text-slate-950 dark:text-white">Fee records</p><p className="text-sm text-slate-500">{canEditFees ? "Filter charges and review manual payments." : "View balances and track submitted payments."}</p></div>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary-50 text-primary-600 dark:bg-primary-950 dark:text-primary-300"><FaReceipt /></span>
+            <div><p className="font-bold text-slate-950 dark:text-white">Fee records</p><p className="text-sm text-slate-500">{canEditFees ? "Filter charges and review manual payments." : "View balances and track submitted payments."}</p></div>
+          </div>
+          {canSendFeeReminders && <Button variant="outline" disabled={sendingBulkReminders || statusFilter === "paid" || fees.length === 0} onClick={sendFilteredFeeReminders}>
+            <FaBell /> {sendingBulkReminders ? "Sending reminders..." : "Remind filtered students"}
+          </Button>}
         </div>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Select label="Fee status" value={statusFilter} onChange={(event) => { setLoading(true); setStatusFilter(event.target.value); setPage(1); }}>
@@ -260,7 +511,10 @@ export default function FeePage() {
               <option value="">All classes</option>{classes.map((schoolClass) => <option key={schoolClass._id} value={schoolClass._id}>{schoolClass.className} - {schoolClass.section}</option>)}
             </Select>
           )}
-          {isAdmin && <Input label="Academic year" value={academicYearFilter} onChange={(event) => { setLoading(true); setAcademicYearFilter(event.target.value); setPage(1); }} placeholder="e.g. 2026-2027" />}
+          <div className="premium-field">
+            <span className="premium-field-label">Academic year</span>
+            <p className="mt-1.5 rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-app-bg)] px-3.5 py-2.5 text-sm text-[var(--color-text)]">{selectedYear?.name || "No academic year selected"}</p>
+          </div>
         </div>
       </Card>
 
@@ -284,7 +538,11 @@ export default function FeePage() {
                     <TableCell><p className="font-medium">{fee.title}</p>{fee.description && <p className="mt-0.5 max-w-xs truncate text-xs text-slate-500">{fee.description}</p>}</TableCell>
                     <TableCell>{fee.academicYear}</TableCell>
                     <TableCell>{new Date(fee.dueDate).toLocaleDateString()}</TableCell>
-                    <TableCell>{money(fee.amount, fee.currency)}</TableCell>
+                    <TableCell>
+                      {fee.concessionAmount > 0 && <p className="text-xs text-muted line-through">{money(fee.grossAmount, fee.currency)}</p>}
+                      {fee.concessionAmount > 0 && <p className="text-xs text-success">Discount: −{money(fee.concessionAmount, fee.currency)}</p>}
+                      <p className="font-medium">{money(fee.amount, fee.currency)}</p>
+                    </TableCell>
                     <TableCell><p>{money(fee.paidAmount, fee.currency)}</p>{(fee.payments.length > 0 || submissions.length > 0) && <button type="button" onClick={() => setExpandedFeeId(expandedFeeId === fee._id ? null : fee._id)} className="mt-1 text-xs font-semibold text-primary-600">Payment details</button>}</TableCell>
                     <TableCell className="font-semibold">{money(fee.balance, fee.currency)}</TableCell>
                     <TableCell><Badge variant={fee.status === "paid" ? "success" : fee.status === "overdue" ? "danger" : fee.status === "partial" ? "warning" : "neutral"}>{fee.status}</Badge>{pendingSubmissions.length > 0 && <p className="mt-1 text-xs text-amber-700">{pendingSubmissions.length} awaiting review</p>}</TableCell>
@@ -292,6 +550,7 @@ export default function FeePage() {
                       <div className="flex flex-col items-end gap-1.5">
                         {canRecordPayments && pendingSubmissions.length > 0 && <Button size="sm" variant="outline" onClick={() => setExpandedFeeId(fee._id)}>Review {pendingSubmissions.length}</Button>}
                         {canRecordPayments && fee.balance > 0 && <Button size="sm" variant="outline" onClick={() => openPaymentForm(fee)}>Record payment</Button>}
+                        {canSendFeeReminders && fee.balance > 0 && <Button size="sm" variant="outline" disabled={reminderFeeId === fee._id} onClick={() => sendFeeReminder(fee)}><FaBell /> {reminderFeeId === fee._id ? "Sending..." : "Send reminder"}</Button>}
                         {canSubmitPayments && fee.balance > pendingAmount && <Button size="sm" variant="outline" onClick={() => openPaymentForm(fee)}>Submit payment</Button>}
                         {fee.balance <= 0 && <span className="text-xs text-slate-400">Settled</span>}
                         {canSubmitPayments && fee.balance > 0 && pendingAmount >= fee.balance && <span className="text-xs text-amber-700">Under review</span>}
@@ -312,6 +571,106 @@ export default function FeePage() {
           </div>
         </footer>
       </Card>
+        </>
+      )}
+
+      {activeTab === "concessions" && canManageConcessions && (
+        <Card className="overflow-hidden">
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--color-border)] p-5">
+            <div>
+              <h2 className="font-semibold text-[var(--color-text)]">Student concessions</h2>
+              <p className="mt-1 text-sm text-muted">A concession is a discount for a student (for example sibling discount).</p>
+            </div>
+            <Button disabled={yearReadOnly || !selectedYear} onClick={() => openConcessionDialog()}><FaPlus /> Add concession</Button>
+          </div>
+          {concessionsLoading ? <TableSkeleton rows={4} columns={6} /> : concessions.length === 0 ? (
+            <EmptyState title="No concessions" description="Add a student discount to apply it automatically to new invoices." />
+          ) : (
+            <Table className="min-w-[760px]">
+              <TableHead><TableRow><TableCell header>Student</TableCell><TableCell header>Fee head</TableCell><TableCell header>Discount</TableCell><TableCell header>Reason</TableCell><TableCell header>Approved by</TableCell><TableCell header>Status</TableCell><TableCell header>Actions</TableCell></TableRow></TableHead>
+              <TableBody>{concessions.map((item) => (
+                <TableRow key={item._id}>
+                  <TableCell><p className="font-semibold">{item.studentId?.userId?.name || "Student"}</p><p className="text-xs text-muted">{item.studentId?.rollNumber || ""}</p></TableCell>
+                  <TableCell>{item.feeHead || "Total fee"}</TableCell>
+                  <TableCell>{item.discountType === "percent" ? `${item.value}%` : money(item.value)}</TableCell>
+                  <TableCell>{item.reason}</TableCell>
+                  <TableCell>{item.approvedBy?.name || "—"}</TableCell>
+                  <TableCell><Badge variant={item.isActive ? "success" : "neutral"}>{item.isActive ? "Active" : "Inactive"}</Badge></TableCell>
+                  <TableCell><div className="flex gap-2"><Button size="sm" variant="outline" aria-label={`Edit concession for ${item.studentId?.userId?.name || "student"}`} onClick={() => openConcessionDialog(item)}><FaEdit /></Button><Button size="sm" variant="danger" aria-label={`Remove concession for ${item.studentId?.userId?.name || "student"}`} onClick={() => setDeleteConcession(item)}><FaTrash /></Button></div></TableCell>
+                </TableRow>
+              ))}</TableBody>
+            </Table>
+          )}
+        </Card>
+      )}
+
+      <FormDialog
+        visible={concessionDialogOpen}
+        onHide={() => setConcessionDialogOpen(false)}
+        title={editingConcession ? "Edit concession" : "Add concession"}
+        subtitle="Approve a student discount for the selected academic year."
+        size="lg"
+        onSubmit={saveConcession}
+        saving={savingConcession}
+        submitLabel={editingConcession ? "Save changes" : "Save concession"}
+      >
+        <Select label="Class *" required disabled={Boolean(editingConcession)} value={concessionClassName} onChange={(event) => {
+          setConcessionClassName(event.target.value);
+          setConcessionSectionId("");
+          setConcessionStudents([]);
+          setConcessionStudentsLoading(false);
+          setConcessionStudentSearch("");
+          setConcessionForm((current) => ({ ...current, studentId: "" }));
+        }}>
+          <option value="">Select class</option>
+          {feeClassNames.map((name) => <option key={name} value={name}>{name}</option>)}
+        </Select>
+        <Select label="Section *" required disabled={Boolean(editingConcession) || !concessionClassName} value={concessionSectionId} onChange={(event) => {
+          setConcessionSectionId(event.target.value);
+          setConcessionStudents([]);
+          setConcessionStudentsLoading(Boolean(event.target.value));
+          setConcessionStudentSearch("");
+          setConcessionForm((current) => ({ ...current, studentId: "" }));
+        }}>
+          <option value="">Select section</option>
+          {concessionSections.map((schoolClass) => <option key={schoolClass._id} value={schoolClass._id}>{schoolClass.section}</option>)}
+        </Select>
+        <Input label="Search student" value={concessionStudentSearch} disabled={!concessionSectionId} onChange={(event) => {
+          setConcessionStudentSearch(event.target.value);
+          setConcessionStudents([]);
+          setConcessionStudentsLoading(Boolean(concessionSectionId));
+        }} placeholder="Name, email, roll number, or admission number" />
+        <Select label="Student *" required disabled={!concessionSectionId || concessionStudentsLoading} value={concessionForm.studentId} onChange={(event) => setConcessionForm((current) => ({ ...current, studentId: event.target.value }))}>
+          <option value="">{concessionStudentsLoading ? "Loading enrolled students..." : "Select student"}</option>
+          {concessionStudents.map((student) => <option key={student._id} value={student._id}>{student.userId?.name} · {student.rollNumber}</option>)}
+        </Select>
+        <Input label="Fee head (leave blank for total fee)" maxLength={100} value={concessionForm.feeHead} onChange={(event) => setConcessionForm((current) => ({ ...current, feeHead: event.target.value }))} placeholder="e.g. Tuition" />
+        <Select label="Discount type *" required value={concessionForm.discountType} onChange={(event) => setConcessionForm((current) => ({ ...current, discountType: event.target.value, value: "" }))}>
+          <option value="percent">Percentage</option><option value="fixed">Fixed amount</option>
+        </Select>
+        <Input label={concessionForm.discountType === "percent" ? "Discount percentage *" : "Discount amount *"} required type="number" min="0.01" max={concessionForm.discountType === "percent" ? 100 : undefined} step="0.01" value={concessionForm.value} onChange={(event) => setConcessionForm((current) => ({ ...current, value: event.target.value }))} />
+        <Input label="Reason *" required maxLength={500} value={concessionForm.reason} onChange={(event) => setConcessionForm((current) => ({ ...current, reason: event.target.value }))} placeholder="For example, sibling discount" />
+        <div className="premium-field">
+          <span className="premium-field-label">Approved by</span>
+          <p className="mt-1.5 rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-app-bg)] px-3.5 py-2.5 text-sm text-[var(--color-text)]">{user?.name || "Current user"}</p>
+        </div>
+        {editingConcession && (
+          <label className="flex items-center gap-2 text-sm text-[var(--color-text)]">
+            <input type="checkbox" checked={concessionForm.isActive} onChange={(event) => setConcessionForm((current) => ({ ...current, isActive: event.target.checked }))} />
+            Active for new invoices
+          </label>
+        )}
+      </FormDialog>
+
+      <ConfirmPopup
+        visible={Boolean(deleteConcession)}
+        onHide={() => setDeleteConcession(null)}
+        header="Remove concession?"
+        message="Existing invoices keep their saved discount. This concession will no longer apply to new invoices."
+        acceptLabel="Remove"
+        acceptLoading={deletingConcession}
+        accept={removeConcession}
+      />
 
       <FormDialog
         visible={feeModalOpen}
@@ -323,9 +682,58 @@ export default function FeePage() {
         saving={savingFee}
         submitLabel="Save fee"
       >
-          <Select label="Student *" required value={feeForm.studentId} onChange={(event) => setFeeForm({ ...feeForm, studentId: event.target.value })}><option value="">Select student</option>{students.map((student) => <option key={student._id} value={student._id}>{student.userId?.name} · {student.rollNumber}</option>)}</Select>
+          <Select
+            label="Class *"
+            required
+            value={feeClassName}
+            onChange={(event) => {
+              setFeeClassName(event.target.value);
+              setFeeSectionId("");
+              setStudentSearch("");
+              setStudents([]);
+              setFeeForm((current) => ({ ...current, studentId: "" }));
+            }}
+          >
+            <option value="">Select class</option>
+            {feeClassNames.map((name) => <option key={name} value={name}>{name}</option>)}
+          </Select>
+          <Select
+            label="Section *"
+            required
+            value={feeSectionId}
+            disabled={!feeClassName}
+            onChange={(event) => {
+              setFeeSectionId(event.target.value);
+              setStudents([]);
+              setStudentSearch("");
+              setFeeForm((current) => ({ ...current, studentId: "" }));
+            }}
+          >
+            <option value="">Select section</option>
+            {feeSections.map((schoolClass) => <option key={schoolClass._id} value={schoolClass._id}>{schoolClass.section}</option>)}
+          </Select>
+          <Input
+            label="Search student"
+            value={studentSearch}
+            disabled={!feeSectionId}
+            onChange={(event) => setStudentSearch(event.target.value)}
+            placeholder="Name, email, roll number, or admission number"
+          />
+          <Select
+            label="Student *"
+            required
+            value={feeForm.studentId}
+            disabled={!feeSectionId || studentsLoading}
+            onChange={(event) => setFeeForm((current) => ({ ...current, studentId: event.target.value }))}
+          >
+            <option value="">{studentsLoading ? "Loading enrolled students..." : "Select student"}</option>
+            {students.map((student) => <option key={student._id} value={student._id}>{student.userId?.name} · {student.rollNumber}</option>)}
+          </Select>
           <Input label="Fee name *" required maxLength={100} value={feeForm.title} onChange={(event) => setFeeForm({ ...feeForm, title: event.target.value })} placeholder="e.g. Term 1 tuition" />
-          <Input label="Academic year *" required maxLength={20} value={feeForm.academicYear} onChange={(event) => setFeeForm({ ...feeForm, academicYear: event.target.value })} placeholder="e.g. 2026-2027" />
+          <div className="premium-field">
+            <span className="premium-field-label">Academic year</span>
+            <p className="mt-1.5 rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-app-bg)] px-3.5 py-2.5 text-sm text-[var(--color-text)]">{selectedYear?.name || "No academic year selected"}</p>
+          </div>
           <Input label="Amount (INR) *" required type="number" min="0.01" step="0.01" value={feeForm.amount} onChange={(event) => setFeeForm({ ...feeForm, amount: event.target.value })} />
           <Input label="Due date *" required type="date" value={feeForm.dueDate} onChange={(event) => setFeeForm({ ...feeForm, dueDate: event.target.value })} />
           <label className="premium-field md:col-span-2">
@@ -403,10 +811,17 @@ export default function FeePage() {
       >
         {expandedFee && (
           <>
+            {canSendFeeReminders && expandedFee.balance > 0 && (
+              <Button className="md:col-span-2 md:justify-self-start" variant="outline" disabled={reminderFeeId === expandedFee._id} onClick={() => sendFeeReminder(expandedFee)}>
+                <FaBell /> {reminderFeeId === expandedFee._id ? "Sending reminder..." : "Send fee reminder"}
+              </Button>
+            )}
             <div className="grid gap-4 md:col-span-2 md:grid-cols-3">
               {[
                 ["Academic year", expandedFee.academicYear],
-                ["Total amount", money(expandedFee.amount, expandedFee.currency)],
+                ["Invoice amount", money(expandedFee.grossAmount ?? expandedFee.amount, expandedFee.currency)],
+                ["Concession discount", `−${money(expandedFee.concessionAmount || 0, expandedFee.currency)}`],
+                ["Amount due", money(expandedFee.amount, expandedFee.currency)],
                 ["Outstanding", money(expandedFee.balance, expandedFee.currency)],
               ].map(([label, value]) => (
                 <div key={label} className="rounded-[var(--radius-control)] border border-[var(--color-border)] p-3">

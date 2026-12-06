@@ -3,7 +3,7 @@ const bcrypt = require("bcryptjs");
 
 const platformUserSchema = new mongoose.Schema(
   {
-    name: { type: String, required: true, trim: true, maxlength: 80 },
+    name: { type: String, required: true, trim: true, maxlength: 60, match: /^[\p{L} .'-]{2,60}$/u },
     email: { type: String, required: true, trim: true, lowercase: true, unique: true },
     password: { type: String, required: true, minlength: 8, select: false },
     role: { type: String, enum: ["super_admin", "support", "billing"], required: true, index: true },

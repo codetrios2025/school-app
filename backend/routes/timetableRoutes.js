@@ -38,7 +38,9 @@ const {
 const router = express.Router();
 const read = [protect, authorize("timetable", "view"), resolveAcademicYear];
 const requireLeadership = (req, res, next) => {
-  if (["Super Admin", "Admin", "Principal"].includes(req.user.roleName)) return next();
+  if (["Super Admin", "Admin", "Org Admin", "Branch Admin", "Principal"].includes(req.user.roleName)) {
+    return next();
+  }
   return res.status(403).json({
     success: false,
     message: "Only an Admin or Principal can edit the timetable",

@@ -10,7 +10,9 @@ const requiredText = (field, label, max = 100) =>
     .withMessage(`${label} cannot exceed ${max} characters`);
 
 exports.studentValidator = [
-  requiredText("name", "Student name", 50),
+  requiredText("name", "Student name", 60),
+  body("name").matches(/^[\p{L} .'-]{2,60}$/u)
+    .withMessage("Student name must contain only letters, spaces, periods, apostrophes, or hyphens and be 2–60 characters"),
   body("email")
     .trim()
     .isEmail()
@@ -33,7 +35,11 @@ exports.studentValidator = [
     .isIn(["A+", "A-", "B+", "B-", "AB+", "AB-", "O+", "O-"])
     .withMessage("Select a valid blood group"),
   requiredText("fatherName", "Father name"),
+  body("fatherName").matches(/^[\p{L} .'-]{2,60}$/u)
+    .withMessage("Father name must contain only letters, spaces, periods, apostrophes, or hyphens and be 2–60 characters"),
   requiredText("motherName", "Mother name"),
+  body("motherName").matches(/^[\p{L} .'-]{2,60}$/u)
+    .withMessage("Mother name must contain only letters, spaces, periods, apostrophes, or hyphens and be 2–60 characters"),
   body("contactNumber")
     .trim()
     .notEmpty()
@@ -41,6 +47,12 @@ exports.studentValidator = [
     .bail()
     .isLength({ max: 30 })
     .withMessage("Parent mobile number cannot exceed 30 characters"),
+  body("contactNumber").matches(/^(?:\+91)?\d{10}$/)
+    .withMessage("Parent mobile number must be 10 digits, with an optional +91 prefix"),
+  body(["fatherContactNumber", "motherContactNumber", "guardianContactNumber"])
+    .optional({ values: "falsy" })
+    .matches(/^(?:\+91)?\d{10}$/)
+    .withMessage("Contact number must be 10 digits, with an optional +91 prefix"),
   body("parentEmail")
     .optional({ values: "falsy" })
     .trim()
@@ -48,6 +60,8 @@ exports.studentValidator = [
     .withMessage("Enter a valid parent email")
     .normalizeEmail(),
   requiredText("emergencyContactName", "Emergency contact name"),
+  body("emergencyContactName").matches(/^[\p{L} .'-]{2,60}$/u)
+    .withMessage("Emergency contact name must contain only letters, spaces, periods, apostrophes, or hyphens and be 2–60 characters"),
   body("emergencyContactNumber")
     .trim()
     .notEmpty()
@@ -55,6 +69,8 @@ exports.studentValidator = [
     .bail()
     .isLength({ max: 30 })
     .withMessage("Emergency contact number cannot exceed 30 characters"),
+  body("emergencyContactNumber").matches(/^(?:\+91)?\d{10}$/)
+    .withMessage("Emergency contact number must be 10 digits, with an optional +91 prefix"),
   requiredText("emergencyContactRelation", "Emergency contact relation", 80),
   requiredText("address.line1", "Address line 1", 200),
   requiredText("address.country", "Country", 80),

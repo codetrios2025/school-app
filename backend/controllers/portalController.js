@@ -1,19 +1,37 @@
 const Attendance = require("../models/Attendance");
+const Class = require("../models/Class");
+const ClassSubject = require("../models/ClassSubject");
 const Exam = require("../models/Exam");
 const ExamResult = require("../models/ExamResult");
 const Fee = require("../models/Fee");
 const Notification = require("../models/Notification");
 const PeriodTemplate = require("../models/PeriodTemplate");
 const PortalAssignment = require("../models/PortalAssignment");
+const AssignmentSubmission = require("../models/AssignmentSubmission");
 const SchoolSettings = require("../models/SchoolSettings");
+const Student = require("../models/Student");
 const StudentEnrollment = require("../models/StudentEnrollment");
 const Subject = require("../models/Subject");
-const TeacherAssignment = require("../models/TeacherAssignment");
 const TimetableEntry = require("../models/TimetableEntry");
 const User = require("../models/User");
 const { getPortalChildren, getPortalStudent } = require("../services/portalAccess");
 const { getSchoolLogo } = require("./schoolSettingsController");
 const { resolveSchoolBranding } = require("../services/schoolBranding");
+const { validateEntityName } = require("../utils/contactValidation");
+const { getReportAvailabilityMessage } = require("../services/examReportAvailability");
+const { getTeacherScope } = require("../services/teacherScope");
+const {
+  createUserNotifications,
+  getClassPortalRecipientIds,
+} = require("../services/userNotifications");
+const ParentStudentLink = require("../models/ParentStudentLink");
+const { withTenantContext } = require("../plugins/tenantScope");
+const fs = require("fs");
+const path = require("path");
+const {
+  uploadDirectory: assignmentUploadDirectory,
+  removeUploadedFile: removeUploadedAssignment,
+} = require("../middleware/assignmentUpload");
 
 const scopeFor = (req) => ({
   schoolId: req.user.branchId || req.user.schoolId || null,
@@ -29,6 +47,8 @@ const serializeFee = (fee) => {
     title: fee.title,
     academicYear: fee.academicYear,
     amount: fee.amount,
+    grossAmount: fee.grossAmount ?? fee.amount,
+    concessionAmount: fee.concessionAmount || 0,
     currency: fee.currency,
     dueDate: fee.dueDate,
     paidAmount: paid,
@@ -80,6 +100,14 @@ const feesFor = async (req, studentId) => {
   const fees = await Fee.find({ ...scopeFor(req), studentId }).sort({ dueDate: 1 }).lean();
   return fees.map(serializeFee);
 };
+const feeDueSummary = (fees) => {
+  const outstanding = fees.filter((fee) => fee.balance > 0);
+  return {
+    feeDue: outstanding.reduce((sum, fee) => sum + fee.balance, 0),
+    feeDueDate: outstanding[0]?.dueDate || null,
+  };
+};
+exports.getFeeDueSummary = feeDueSummary;
 
 const notificationsFor = async (req, student, enrollment) => {
   const studentUserId = student.userId?._id || student.userId;
@@ -121,7 +149,7 @@ const publishedResults = async (req, studentId) => {
   return results.filter((result) => result.examId);
 };
 
-const classAssignments = async (req, classId) => {
+const classAssignments = async (req, classId, studentId) => {
   const today = new Date().toISOString().slice(0, 10);
   const items = await PortalAssignment.find({
     ...scopeFor(req),
@@ -130,10 +158,91 @@ const classAssignments = async (req, classId) => {
     .populate("subjectId", "name")
     .sort({ dueDate: 1 })
     .lean();
+  const submissions = items.length
+    ? await AssignmentSubmission.find({
+      organizationId: req.user.organizationId,
+      branchId: req.user.branchId || null,
+      academicYearId: req.academicYear._id,
+      studentId,
+      assignmentId: { $in: items.map((item) => item._id) },
+    }).lean()
+    : [];
+  const byAssignment = new Map(submissions.map((item) => [String(item.assignmentId), item]));
   return items.map((item) => ({
     ...item,
-    status: new Date(item.dueDate).toISOString().slice(0, 10) < today ? "overdue" : "pending",
+    status: item.status === "closed"
+      ? "closed"
+      : new Date(item.dueDate).toISOString().slice(0, 10) < today
+        ? "overdue"
+        : "active",
+    submission: byAssignment.get(String(item._id)) || null,
+    studentStatus: byAssignment.get(String(item._id))?.status || "pending",
   }));
+};
+
+const assignmentManagementFilter = async (req) => {
+  if (req.user.role !== "teacher") return scopeFor(req);
+  const scope = await getTeacherScope(req.user, req.academicYear._id);
+  const classIds = [...new Set(scope.teachingMap.map((mapping) =>
+    String(mapping.classId?._id || mapping.classId)))];
+  return {
+    ...scopeFor(req),
+    createdBy: req.user.id,
+    classId: { $in: classIds },
+  };
+};
+
+const populatedAssignment = (id) => PortalAssignment.findById(id)
+  .populate("classId", "className section")
+  .populate("subjectId", "name")
+  .populate("teacherId", "name")
+  .populate("createdBy", "name")
+  .lean();
+
+const removeStoredAssignment = (filename) => {
+  if (!filename || path.basename(filename) !== filename) return;
+  fs.unlink(path.join(assignmentUploadDirectory, filename), (error) => {
+    if (error && error.code !== "ENOENT") {
+      console.error("Unable to remove assignment attachment:", error);
+    }
+  });
+};
+
+const assignmentClassSubject = async (req, classId, subjectId) => {
+  const schoolClass = await Class.findById(classId);
+  if (!schoolClass) {
+    throw Object.assign(new Error("Class not found in the active branch"), { status: 404 });
+  }
+  const mappingFilter = {
+    organizationId: req.user.organizationId,
+    branchId: req.user.branchId || null,
+    academicYearId: req.academicYear._id,
+    classId: schoolClass._id,
+    sectionId: schoolClass.section,
+    subjectId,
+    ...(req.user.role === "teacher" ? { teacherId: req.user.id } : {}),
+  };
+  if (req.user.role === "teacher") {
+    const scope = await getTeacherScope(req.user, req.academicYear._id);
+    const isMapped = scope.teachingMap.some((mapping) =>
+      String(mapping.classId?._id || mapping.classId) === String(schoolClass._id) &&
+      String(mapping.sectionId) === String(schoolClass.section) &&
+      String(mapping.subjectId?._id || mapping.subjectId) === String(subjectId));
+    if (!isMapped) {
+      throw Object.assign(new Error(
+        "You can only assign work to your mapped classes and subjects",
+      ), { status: 403 });
+    }
+  }
+  const mapping = await ClassSubject.findOne(mappingFilter);
+  if (!mapping) {
+    throw Object.assign(new Error(
+      req.user.role === "teacher"
+        ? "You can only assign work to your mapped classes and subjects"
+        : "Select a subject assigned to this class",
+    ), { status: req.user.role === "teacher" ? 403 : 400 });
+  }
+  return { schoolClass, mapping };
 };
 
 const upcomingExams = async (req, classId) =>
@@ -181,18 +290,43 @@ exports.getSchoolLogo = getSchoolLogo;
 
 exports.getProfile = async (req, res) => {
   try {
-    const user = await User.findById(req.user.id).select("name email role schoolId").lean();
-    if (!user) return res.status(404).json({ success: false, message: "Account not found" });
-    const children = await getPortalChildren(req);
-    const selected = req.query.studentId
-      ? await getPortalStudent(req, req.query.studentId)
-      : null;
+    const data = await withTenantContext({
+      organizationId: req.user.organizationId,
+      branchId: null,
+      organizationWide: true,
+    }, async () => {
+      const user = await User.findById(req.user.id).select("name email role schoolId").lean();
+      if (!user) return null;
+      const studentIds = req.user.role === "student"
+        ? await Student.find({ userId: req.user.id }).distinct("_id")
+        : await ParentStudentLink.find({ parentUserId: req.user.id }).distinct("studentId");
+      const students = await Student.find({
+        _id: { $in: studentIds },
+        status: "active",
+        ...(req.query.studentId ? { _id: req.query.studentId } : {}),
+      }).populate("userId", "name email").populate("classId", "className section").lean();
+      return {
+        user,
+        children: students.map((student) => ({
+          student,
+          enrollment: {
+            classId: student.classId,
+            rollNumber: student.rollNumber,
+          },
+        })),
+      };
+    });
+    if (!data) return res.status(404).json({ success: false, message: "Account not found" });
+    const selected = data.children.find(({ student }) => String(student._id) === String(req.query.studentId));
+    if (req.query.studentId && !selected) {
+      return res.status(403).json({ success: false, message: "You do not have access to this student's records" });
+    }
     return res.json({
       success: true,
       data: {
-        account: { name: user.name, email: user.email, role: req.user.roleName },
+        account: { name: data.user.name, email: data.user.email, role: req.user.roleName },
         student: selected ? studentSummary(selected) : null,
-        children: children.map(studentSummary),
+        children: data.children.map(studentSummary),
       },
     });
   } catch (error) {
@@ -208,7 +342,7 @@ exports.getDashboard = async (req, res) => {
     const [attendance, fees, assignments, exams, notices] = await Promise.all([
       attendanceFor(req, owned.student._id),
       feesFor(req, owned.student._id),
-      classAssignments(req, classId),
+      classAssignments(req, classId, owned.student._id),
       upcomingExams(req, classId),
       notificationsFor(req, owned.student, owned.enrollment),
     ]);
@@ -229,13 +363,15 @@ exports.getDashboard = async (req, res) => {
       ...entry,
       period: entry.templateId?.periods?.find((period) => period.order === entry.periodOrder) || null,
     }));
+    const feeSummary = feeDueSummary(fees);
     return res.json({
       success: true,
       data: {
         student,
         attendance: attendance.summary,
-        pendingAssignments: assignments.filter((item) => item.status === "pending").length,
-        feeDue: fees.reduce((sum, fee) => sum + fee.balance, 0),
+        pendingAssignments: assignments.filter((item) =>
+          item.studentStatus === "pending" && item.status !== "closed").length,
+        ...feeSummary,
         nextExam: exams[0] || null,
         todaySchedule,
         notifications: notices.slice(0, 5),
@@ -292,62 +428,307 @@ exports.getAssignments = async (req, res) => {
   try {
     const owned = await getPortalStudent(req, req.query.studentId);
     const classId = owned.enrollment.classId?._id || owned.enrollment.classId;
-    const data = await classAssignments(req, classId);
+    const data = await classAssignments(req, classId, owned.student._id);
     return res.json({ success: true, data });
   } catch (error) {
     return sendError(res, error, "Unable to load assignments");
   }
 };
 
-exports.createAssignment = async (req, res) => {
+exports.getManagedAssignments = async (req, res) => {
   try {
-    const classId = req.body.classId;
-    if (req.user.role === "teacher") {
-      const assigned = await TeacherAssignment.exists({
-        teacherId: req.user.id,
-        classId,
-        subjectId: req.body.subjectId,
-        academicYearId: req.academicYear._id,
-      });
-      if (!assigned) {
-        return res.status(403).json({ success: false, message: "You can only assign work to your assigned classes and subjects" });
-      }
+    const filter = await assignmentManagementFilter(req);
+    if (req.query.classId) {
+      filter.$and = [
+        { classId: filter.classId },
+        { classId: req.query.classId },
+      ];
+      delete filter.classId;
     }
-    const assignedSubject = await TeacherAssignment.exists({
+    const items = await PortalAssignment.find(filter)
+      .populate("classId", "className section")
+      .populate("subjectId", "name")
+      .populate("teacherId", "name")
+      .populate("createdBy", "name")
+      .sort({ dueDate: 1, createdAt: -1 })
+      .lean();
+    const assignmentIds = items.map((item) => item._id);
+    const classIds = [...new Set(items.map((item) => String(item.classId?._id || item.classId)))];
+    const [submissionCounts, enrollmentStudentIds] = assignmentIds.length
+      ? await Promise.all([
+        AssignmentSubmission.aggregate([
+          {
+            $match: {
+              organizationId: req.user.organizationId,
+              branchId: req.user.branchId || null,
+              academicYearId: req.academicYear._id,
+              assignmentId: { $in: assignmentIds },
+            },
+          },
+          { $group: { _id: "$assignmentId", count: { $sum: 1 } } },
+        ]),
+        Promise.all(classIds.map(async (classId) => ({
+          classId,
+          count: (await StudentEnrollment.distinct("studentId", {
+            organizationId: req.user.organizationId,
+            branchId: req.user.branchId || null,
+            academicYearId: req.academicYear._id,
+            classId,
+            status: { $in: ["enrolled", "repeated", "promoted"] },
+          })).filter((studentId) => studentId != null).length,
+        }))),
+      ])
+      : [[], []];
+    const submittedByAssignment = new Map(submissionCounts.map((item) => [String(item._id), item.count]));
+    const totalByClass = new Map(enrollmentStudentIds.map((item) => [String(item.classId), item.count]));
+    const today = new Date().toISOString().slice(0, 10);
+    const data = items.map((item) => ({
+      ...item,
+      status: item.status === "closed"
+        ? "closed"
+        : new Date(item.dueDate).toISOString().slice(0, 10) < today
+          ? "overdue"
+          : "active",
+      submittedCount: submittedByAssignment.get(String(item._id)) || 0,
+      totalStudents: totalByClass.get(String(item.classId?._id || item.classId)) || 0,
+    }));
+    return res.json({ success: true, data });
+  } catch (error) {
+    return sendError(res, error, "Unable to load classwork");
+  }
+};
+
+exports.getAssignmentOptions = async (req, res) => {
+  try {
+    if (req.user.role === "teacher") {
+      const { teachingMap } = await getTeacherScope(req.user, req.academicYear._id);
+      return res.json({ success: true, data: teachingMap });
+    }
+    const mappings = await ClassSubject.find({
+      organizationId: req.user.organizationId,
+      branchId: req.user.branchId || null,
       academicYearId: req.academicYear._id,
-      classId,
-      subjectId: req.body.subjectId,
-    });
+      ...(req.user.role === "teacher" ? { teacherId: req.user.id } : {}),
+    })
+      .populate("classId", "className section")
+      .populate("subjectId", "name")
+      .sort({ classId: 1, subjectId: 1 })
+      .lean();
+    return res.json({ success: true, data: mappings });
+  } catch (error) {
+    return sendError(res, error, "Unable to load classwork options");
+  }
+};
+
+exports.getManagedAssignmentAttachment = async (req, res) => {
+  try {
+    const assignment = await PortalAssignment.findOne({
+      _id: req.params.id,
+      ...(await assignmentManagementFilter(req)),
+    }).select("attachment");
+    if (!assignment?.attachment?.filename) {
+      return res.status(404).json({ success: false, message: "Assignment attachment not found" });
+    }
+    if (path.basename(assignment.attachment.filename) !== assignment.attachment.filename) {
+      return res.status(404).json({ success: false, message: "Assignment attachment not found" });
+    }
+    return res.download(
+      path.join(assignmentUploadDirectory, assignment.attachment.filename),
+      assignment.attachment.originalName,
+    );
+  } catch (error) {
+    return sendError(res, error, "Unable to download assignment attachment");
+  }
+};
+
+exports.getPortalAssignmentAttachment = async (req, res) => {
+  try {
+    const owned = await getPortalStudent(req, req.query.studentId);
+    const assignment = await PortalAssignment.findOne({
+      _id: req.params.id,
+      ...scopeFor(req),
+      classId: owned.enrollment.classId?._id || owned.enrollment.classId,
+    }).select("attachment");
+    if (!assignment?.attachment?.filename) {
+      return res.status(404).json({ success: false, message: "Assignment attachment not found" });
+    }
+    if (path.basename(assignment.attachment.filename) !== assignment.attachment.filename) {
+      return res.status(404).json({ success: false, message: "Assignment attachment not found" });
+    }
+    return res.download(
+      path.join(assignmentUploadDirectory, assignment.attachment.filename),
+      assignment.attachment.originalName,
+    );
+  } catch (error) {
+    return sendError(res, error, "Unable to download assignment attachment");
+  }
+};
+
+exports.createAssignment = async (req, res) => {
+  let uploadedFileSaved = false;
+  try {
+    const titleError = validateEntityName(req.body.title, "Assignment title");
+    if (titleError) {
+      removeUploadedAssignment(req.file);
+      return res.status(400).json({ success: false, message: titleError });
+    }
+    const classId = req.body.classId;
+    const { schoolClass, mapping } = await assignmentClassSubject(req, classId, req.body.subjectId);
     const enrolledClass = await StudentEnrollment.exists({
       ...scopeFor(req),
-      classId,
+      classId: schoolClass._id,
       status: { $in: ["enrolled", "repeated", "promoted"] },
     });
-    if (!assignedSubject || !enrolledClass) {
+    if (!enrolledClass) {
+      removeUploadedAssignment(req.file);
       return res.status(400).json({
         success: false,
-        message: "Select a current class and a subject assigned to that class",
+        message: "Select a class with students enrolled in the active academic year",
       });
     }
-    const [schoolClass, subject] = await Promise.all([
-      require("../models/Class").findById(classId),
-      Subject.findById(req.body.subjectId),
-    ]);
-    if (!schoolClass || !subject) {
-      return res.status(404).json({ success: false, message: "Class or subject not found" });
+    const subject = await Subject.findById(req.body.subjectId);
+    if (!subject) {
+      removeUploadedAssignment(req.file);
+      return res.status(404).json({ success: false, message: "Subject not found" });
     }
     const assignment = await PortalAssignment.create({
       ...scopeFor(req),
-      classId,
+      classId: schoolClass._id,
       subjectId: subject._id,
+      teacherId: mapping.teacherId,
       title: req.body.title,
       description: req.body.description || "",
       dueDate: req.body.dueDate,
+      allowLateSubmission: req.body.allowLateSubmission === "true" || req.body.allowLateSubmission === true,
+      allowMarkAsDone: req.body.allowMarkAsDone === "true" || req.body.allowMarkAsDone === true,
+      ...(req.body.maxMarks !== undefined && req.body.maxMarks !== ""
+        ? { maxMarks: Number(req.body.maxMarks) }
+        : {}),
       createdBy: req.user.id,
+      ...(req.file && {
+        attachment: {
+          filename: req.file.filename,
+          originalName: req.file.originalname,
+          mimetype: req.file.mimetype,
+          size: req.file.size,
+        },
+      }),
     });
-    return res.status(201).json({ success: true, data: assignment });
+    uploadedFileSaved = Boolean(req.file);
+    const recipients = await getClassPortalRecipientIds({
+      organizationId: req.user.organizationId,
+      branchId: req.user.branchId,
+      academicYearId: req.academicYear._id,
+      classId: schoolClass._id,
+    });
+    await createUserNotifications({
+      recipientIds: recipients,
+      category: "assignment",
+      title: "New classwork",
+      message: `${assignment.title} has been assigned${assignment.dueDate ? ` and is due ${new Date(assignment.dueDate).toLocaleDateString()}` : ""}.`,
+      link: "/portal/assignments",
+      organizationId: req.user.organizationId,
+      branchId: req.user.branchId,
+      io: req.app.get("io"),
+    });
+    return res.status(201).json({ success: true, data: await populatedAssignment(assignment._id) });
   } catch (error) {
+    if (!uploadedFileSaved) removeUploadedAssignment(req.file);
     return sendError(res, error, "Unable to create assignment");
+  }
+};
+
+exports.updateAssignment = async (req, res) => {
+  let uploadedFileSaved = false;
+  try {
+    const titleError = validateEntityName(req.body.title, "Assignment title");
+    if (titleError) {
+      removeUploadedAssignment(req.file);
+      return res.status(400).json({ success: false, message: titleError });
+    }
+    const filter = {
+      _id: req.params.id,
+      ...scopeFor(req),
+      ...(req.user.role === "teacher" ? { createdBy: req.user.id } : {}),
+    };
+    const assignment = await PortalAssignment.findOne(filter);
+    if (!assignment) {
+      removeUploadedAssignment(req.file);
+      return res.status(404).json({ success: false, message: "Classwork not found" });
+    }
+    const { schoolClass, mapping } = await assignmentClassSubject(req, req.body.classId, req.body.subjectId);
+    const enrolledClass = await StudentEnrollment.exists({
+      ...scopeFor(req),
+      classId: schoolClass._id,
+      status: { $in: ["enrolled", "repeated", "promoted"] },
+    });
+    if (!enrolledClass) {
+      removeUploadedAssignment(req.file);
+      return res.status(400).json({ success: false, message: "Select a class with students enrolled in the active academic year" });
+    }
+    const previousFilename = assignment.attachment?.filename;
+    assignment.classId = schoolClass._id;
+    assignment.subjectId = req.body.subjectId;
+    assignment.teacherId = mapping.teacherId;
+    assignment.title = req.body.title;
+    assignment.description = req.body.description || "";
+    assignment.dueDate = req.body.dueDate;
+    assignment.allowLateSubmission = req.body.allowLateSubmission === "true" || req.body.allowLateSubmission === true;
+    assignment.allowMarkAsDone = req.body.allowMarkAsDone === "true" || req.body.allowMarkAsDone === true;
+    assignment.maxMarks = req.body.maxMarks !== undefined && req.body.maxMarks !== ""
+      ? Number(req.body.maxMarks)
+      : undefined;
+    if (req.file) {
+      assignment.attachment = {
+        filename: req.file.filename,
+        originalName: req.file.originalname,
+        mimetype: req.file.mimetype,
+        size: req.file.size,
+      };
+    } else if (req.body.removeAttachment === "true") {
+      assignment.attachment = undefined;
+    }
+    await assignment.save();
+    uploadedFileSaved = Boolean(req.file);
+    if ((req.file || req.body.removeAttachment === "true") && previousFilename) {
+      removeStoredAssignment(previousFilename);
+    }
+    return res.json({ success: true, data: await populatedAssignment(assignment._id) });
+  } catch (error) {
+    if (!uploadedFileSaved) removeUploadedAssignment(req.file);
+    return sendError(res, error, "Unable to update classwork");
+  }
+};
+
+exports.deleteAssignment = async (req, res) => {
+  try {
+    const assignment = await PortalAssignment.findOne({
+      _id: req.params.id,
+      ...scopeFor(req),
+      ...(req.user.role === "teacher" ? { createdBy: req.user.id } : {}),
+    });
+    if (!assignment) {
+      return res.status(404).json({ success: false, message: "Classwork not found" });
+    }
+    const filename = assignment.attachment?.filename;
+    const submissionScope = {
+      organizationId: req.user.organizationId,
+      branchId: req.user.branchId || null,
+      academicYearId: req.academicYear._id,
+      assignmentId: assignment._id,
+    };
+    const submissions = await AssignmentSubmission.find(submissionScope)
+      .select("attachments.filename")
+      .lean();
+    await assignment.deleteOne();
+    await AssignmentSubmission.deleteMany(submissionScope);
+    removeStoredAssignment(filename);
+    submissions.forEach((submission) => {
+      submission.attachments?.forEach((attachment) => removeStoredAssignment(attachment.filename));
+    });
+    return res.json({ success: true, message: "Classwork deleted" });
+  } catch (error) {
+    return sendError(res, error, "Unable to delete classwork");
   }
 };
 
@@ -367,11 +748,21 @@ exports.getReportCard = async (req, res) => {
     const exam = await Exam.findOne({
       _id: req.params.examId,
       ...scopeFor(req),
-      status: "published",
     })
       .populate("examTypeId", "name")
       .lean();
-    if (!exam) return res.status(404).json({ success: false, message: "Published exam not found" });
+    if (!exam) return res.status(404).json({ success: false, message: "Exam not found" });
+    if (exam.status !== "published") {
+      return res.status(409).json({ success: false, message: "Exam is not published" });
+    }
+    const unavailableMessage = await getReportAvailabilityMessage({
+      scope: scopeFor(req),
+      exam,
+      studentId: owned.student._id,
+    });
+    if (unavailableMessage) {
+      return res.status(409).json({ success: false, message: unavailableMessage });
+    }
     const result = await ExamResult.findOne({
       ...scopeFor(req),
       examId: exam._id,

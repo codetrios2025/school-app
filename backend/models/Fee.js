@@ -93,8 +93,11 @@ const feeSchema = new mongoose.Schema(
     amount: {
       type: Number,
       required: true,
-      min: 0.01,
+      min: 0,
     },
+    grossAmount: { type: Number, min: 0, default: null },
+    concessionAmount: { type: Number, min: 0, default: 0 },
+    concessionId: { type: mongoose.Schema.Types.ObjectId, ref: "FeeConcession", default: null },
     currency: {
       type: String,
       required: true,

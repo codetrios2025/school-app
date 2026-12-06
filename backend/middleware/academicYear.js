@@ -4,7 +4,7 @@ const AcademicYear = require("../models/AcademicYear");
 const yearScope = (user) =>
   user.userType === "platform" || user.roleName === "Super Admin"
     ? {}
-    : { organizationId: user.organizationId };
+    : { organizationId: user.organizationId || null };
 
 exports.getAcademicYear = async (req) => {
   const requestedId =
@@ -56,7 +56,7 @@ exports.resolveAcademicYear = async (req, res, next) => {
         success: false,
         code: "ACADEMIC_YEAR_REQUIRED",
         message: "No academic year covers today. Configure one to continue using school modules.",
-        action: { label: "Open Academic Years", path: "/academic-years" },
+        action: { label: "Go to Academic Year", path: "/academic-years" },
       });
     }
     return next();

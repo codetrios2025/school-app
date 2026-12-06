@@ -37,7 +37,14 @@ const tenantFilter = (filter = {}, context = getTenantContext(), options = {}) =
   }
 
   if (options.branchScoped !== false && !context.organizationWide) {
-    tenantPredicate.branchId = context.branchId || null;
+    if (options.branchMembershipField && context.branchId) {
+      tenantPredicate.$or = [
+        { branchId: context.branchId },
+        { [options.branchMembershipField]: context.branchId },
+      ];
+    } else {
+      tenantPredicate.branchId = context.branchId || null;
+    }
   }
   return { $and: [filter, tenantPredicate] };
 };
@@ -49,6 +56,17 @@ const assignTenantFields = (document, context, options = {}) => {
   if (options.branchScoped === false) {
     document.branchId = null;
     document.schoolId = null;
+    return document;
+  }
+  const isBranchMember = options.branchMembershipField &&
+    context.branchId &&
+    Array.isArray(document[options.branchMembershipField]) &&
+    document[options.branchMembershipField].some((id) => sameId(id, context.branchId));
+  if (
+    isBranchMember &&
+    ((document.branchId != null && !sameId(document.branchId, context.branchId)) ||
+      (document.schoolId != null && !sameId(document.schoolId, context.branchId)))
+  ) {
     return document;
   }
   assertTenantValue(document.branchId, context.branchId);
@@ -64,8 +82,10 @@ const updateTenantFields = (update, context, options) => {
   if (!context?.organizationId || !update) return update;
   const tenantValues = { organizationId: context.organizationId };
   if (options.branchScoped !== false) {
-    tenantValues.branchId = context.branchId || null;
-    if (context.branchId) tenantValues.schoolId = context.branchId;
+    if (!options.branchMembershipField) {
+      tenantValues.branchId = context.branchId || null;
+      if (context.branchId) tenantValues.schoolId = context.branchId;
+    }
   } else {
     tenantValues.branchId = null;
     tenantValues.schoolId = null;
@@ -114,6 +134,13 @@ const updateTenantFields = (update, context, options) => {
     if (!Object.keys(values).length) delete scoped[operator];
   }
   if (scoped.$unset && !Object.keys(scoped.$unset).length) delete scoped.$unset;
+  if (options.branchMembershipField && options.branchScoped !== false) {
+    scoped.$setOnInsert = {
+      ...(scoped.$setOnInsert || {}),
+      branchId: context.branchId || null,
+      schoolId: context.branchId || null,
+    };
+  }
   scoped.$set = { ...set, ...tenantValues };
   return scoped;
 };
@@ -142,6 +169,7 @@ const tenantScopePlugin = (schema, options = {}) => {
   const pluginOptions = {
     branchScoped: schema.options.tenantBranchScoped !== false,
     globalReadable: Boolean(schema.options.tenantGlobalReadable),
+    branchMembershipField: schema.options.tenantBranchMembershipField,
     ...options,
   };
   const tenantFields = {};
@@ -203,45 +231,35 @@ const tenantScopePlugin = (schema, options = {}) => {
     else pipeline.unshift({ $match: match });
   });
 
-  schema.pre("insertMany", function scopeInsertMany(next, documents) {
-    try {
-      const context = getTenantContext();
-      if (context) documents.forEach((document) =>
-        assignTenantFields(document, context, pluginOptions),
-      );
-      next();
-    } catch (error) {
-      next(error);
-    }
+  schema.pre("insertMany", function scopeInsertMany(documents) {
+    const context = getTenantContext();
+    if (context) documents.forEach((document) =>
+      assignTenantFields(document, context, pluginOptions),
+    );
   });
 
-  schema.pre("bulkWrite", function scopeBulkWrite(next, operations) {
-    try {
-      const context = getTenantContext();
-      if (context) {
-        operations.forEach((operation) => {
-          const [name, definition] = Object.entries(operation)[0] || [];
-          if (!definition) return;
-          if (name === "insertOne") {
-            assignTenantFields(definition.document, context, pluginOptions);
-          } else {
-            definition.filter = tenantFilter(definition.filter, context, pluginOptions);
-            if (definition.update) {
-              definition.update = updateTenantFields(
-                definition.update,
-                context,
-                pluginOptions,
-              );
-            }
-            if (definition.replacement) {
-              assignTenantFields(definition.replacement, context, pluginOptions);
-            }
+  schema.pre("bulkWrite", function scopeBulkWrite(operations) {
+    const context = getTenantContext();
+    if (context) {
+      operations.forEach((operation) => {
+        const [name, definition] = Object.entries(operation)[0] || [];
+        if (!definition) return;
+        if (name === "insertOne") {
+          assignTenantFields(definition.document, context, pluginOptions);
+        } else {
+          definition.filter = tenantFilter(definition.filter, context, pluginOptions);
+          if (definition.update) {
+            definition.update = updateTenantFields(
+              definition.update,
+              context,
+              pluginOptions,
+            );
           }
-        });
-      }
-      next();
-    } catch (error) {
-      next(error);
+          if (definition.replacement) {
+            assignTenantFields(definition.replacement, context, pluginOptions);
+          }
+        }
+      });
     }
   });
 };

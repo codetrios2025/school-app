@@ -17,6 +17,7 @@ const roleSchema = new mongoose.Schema(
       trim: true,
       maxlength: 60,
     },
+    roleKey: { type: String, trim: true, lowercase: true },
     description: {
       type: String,
       trim: true,
@@ -42,5 +43,13 @@ const roleSchema = new mongoose.Schema(
 roleSchema.set("tenantBranchScoped", false);
 roleSchema.set("tenantGlobalReadable", true);
 roleSchema.index({ organizationId: 1, name: 1 }, { unique: true });
+roleSchema.index(
+  { organizationId: 1, roleKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { roleKey: { $type: "string" } },
+    name: "unique_organization_role_key",
+  },
+);
 
 module.exports = mongoose.model("Role", roleSchema);

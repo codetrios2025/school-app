@@ -5,6 +5,7 @@ const {
   MODULES,
   SYSTEM_ROLE_DEFINITIONS,
 } = require("../constants/rolePermissions");
+const { seedModuleCatalog } = require("../seeds/platformSeed");
 
 const MIGRATION_ID = "saas-tenancy-holychild-v1";
 const LEGACY_ORGANIZATION = {
@@ -13,16 +14,6 @@ const LEGACY_ORGANIZATION = {
   type: "independent",
   status: "active",
 };
-const ON_HOLD_MODULES = [
-  ["communication", "Communication"],
-  ["admissions", "Admissions"],
-  ["certificates", "Certificates"],
-  ["staff_payroll", "Staff / Payroll"],
-  ["library", "Library"],
-  ["transport", "Transport"],
-  ["events", "Events"],
-  ["backup", "Backup"],
-];
 const DATA_MODELS = [
   "User",
   "Role",
@@ -96,10 +87,26 @@ const findOrCreate = async (Model, filter, values) => {
 };
 
 const getUnlimitedPlan = async (Plan) => {
-  const existing = await Plan.findOne({ isUnlimited: true, isActive: true }).sort({
-    createdAt: 1,
-  });
-  if (existing) return { plan: existing, created: false };
+  const existing = await Plan.findOne({
+    name: /^Legacy Unlimited(?:\s|$)/i,
+  }).sort({ createdAt: 1 });
+  if (existing) {
+    let updated = false;
+    if (!existing.isSystem) {
+      existing.isSystem = true;
+      updated = true;
+    }
+    if (!existing.isUnlimited) {
+      existing.isUnlimited = true;
+      updated = true;
+    }
+    if (!existing.isActive) {
+      existing.isActive = true;
+      updated = true;
+    }
+    if (updated) await existing.save();
+    return { plan: existing, created: false };
+  }
 
   let name = "Legacy Unlimited";
   let suffix = 1;
@@ -120,6 +127,7 @@ const getUnlimitedPlan = async (Plan) => {
     },
     includedModules: MODULES,
     isUnlimited: true,
+    isSystem: true,
     isActive: true,
   });
   return { plan, created: true };
@@ -298,11 +306,8 @@ const run = async () => {
   const planResult = await getUnlimitedPlan(Plan);
   const plan = planResult.plan;
   let subscriptionCreated = false;
-  let subscription = await Subscription.findOne({
-    organizationId: organization._id,
-    planId: plan._id,
-    status: "active",
-  });
+  let subscription = await Subscription.findOne({ organizationId: organization._id })
+    .sort({ createdAt: -1 });
   if (!subscription) {
     const startDate = new Date();
     const endDate = new Date("9999-12-31T23:59:59.999Z");
@@ -315,41 +320,142 @@ const run = async () => {
       renewsAt: endDate,
     });
     subscriptionCreated = true;
+  } else {
+    const subscriptionUpdates = {};
+    if (String(subscription.planId) !== String(plan._id)) {
+      subscriptionUpdates.planId = plan._id;
+    }
+    if (!subscription.status) subscriptionUpdates.status = "active";
+    if (!subscription.startDate || Number.isNaN(new Date(subscription.startDate).getTime())) {
+      subscriptionUpdates.startDate = subscription.createdAt || new Date();
+    }
+    const legacyEndDate = new Date("9999-12-31T23:59:59.999Z");
+    const currentEndDate = subscription.endDate ? new Date(subscription.endDate) : null;
+    if (!currentEndDate || Number.isNaN(currentEndDate.getTime()) || currentEndDate.getUTCFullYear() < 9000) {
+      subscriptionUpdates.endDate = legacyEndDate;
+      subscriptionUpdates.renewsAt = legacyEndDate;
+    }
+    if (Object.keys(subscriptionUpdates).length) {
+      Object.assign(subscription, subscriptionUpdates);
+      await subscription.save();
+    }
   }
 
-  const currentModules = MODULES.map((key, index) => ({
-    key,
-    name: key.replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase()),
-    defaultEnabled: true,
-    comingSoon: false,
-    sortOrder: index,
-  }));
-  for (const [index, [key, name]] of ON_HOLD_MODULES.entries()) {
-    currentModules.push({
-      key,
-      name,
-      defaultEnabled: false,
-      comingSoon: true,
-      sortOrder: MODULES.length + index,
+  const organizationStatusResult = await db.collection(Organization.collection.name).updateMany(
+    {
+      $or: [
+        { status: { $exists: false } },
+        { status: null },
+        { status: { $nin: ["active", "suspended"] } },
+      ],
+    },
+    { $set: { status: "active" } },
+  );
+  const subscriptionRepairs = {
+    subscriptionsCreated: subscriptionCreated ? 1 : 0,
+    statusesSet: 0,
+    endDatesCorrected: 0,
+    legacyPlansAssigned: 0,
+  };
+  const subscriptions = await Subscription.find({}).lean();
+  const validStatuses = new Set(["trial", "active", "past_due", "suspended", "cancelled"]);
+  const legacyEndDate = new Date("9999-12-31T23:59:59.999Z");
+  for (const existingSubscription of subscriptions) {
+    const updates = {};
+    const subscriptionOrganizationId = String(existingSubscription.organizationId);
+    const isLegacyOrganization = subscriptionOrganizationId === String(organization._id);
+    const associatedPlan = existingSubscription.planId
+      ? await Plan.findById(existingSubscription.planId).lean()
+      : null;
+    const startDate = existingSubscription.startDate && !Number.isNaN(new Date(existingSubscription.startDate).getTime())
+      ? new Date(existingSubscription.startDate)
+      : new Date(existingSubscription.createdAt || Date.now());
+    if (!validStatuses.has(existingSubscription.status)) {
+      updates.status = existingSubscription.trialEndsAt && new Date(existingSubscription.trialEndsAt) > new Date()
+        ? "trial"
+        : "active";
+      subscriptionRepairs.statusesSet += 1;
+    }
+    if (isLegacyOrganization) {
+      if (String(existingSubscription.planId) !== String(plan._id)) {
+        updates.planId = plan._id;
+        subscriptionRepairs.legacyPlansAssigned += 1;
+      }
+      if (!existingSubscription.endDate || new Date(existingSubscription.endDate).getUTCFullYear() < 9000) {
+        updates.endDate = legacyEndDate;
+        updates.renewsAt = legacyEndDate;
+        subscriptionRepairs.endDatesCorrected += 1;
+      }
+    } else {
+      const endDate = existingSubscription.endDate ? new Date(existingSubscription.endDate) : null;
+      const invalidOrLegacyLongDate = !endDate || Number.isNaN(endDate.getTime()) ||
+        endDate.getTime() - startDate.getTime() > 10 * 365 * 24 * 60 * 60 * 1000;
+      if (invalidOrLegacyLongDate) {
+        if (existingSubscription.status === "trial" && existingSubscription.trialEndsAt &&
+            !Number.isNaN(new Date(existingSubscription.trialEndsAt).getTime())) {
+          updates.endDate = new Date(existingSubscription.trialEndsAt);
+        } else {
+          const fixedEndDate = new Date(startDate);
+          if (associatedPlan?.billingCycle === "yearly") fixedEndDate.setFullYear(fixedEndDate.getFullYear() + 1);
+          else fixedEndDate.setMonth(fixedEndDate.getMonth() + 1);
+          updates.endDate = fixedEndDate;
+        }
+        updates.renewsAt = updates.endDate;
+        subscriptionRepairs.endDatesCorrected += 1;
+      }
+    }
+    if (!associatedPlan && !isLegacyOrganization) {
+      const fallbackPlan = await Plan.findOne({
+        isActive: true,
+        isSystem: { $ne: true },
+        name: { $not: /^Legacy Unlimited/i },
+      }).sort({ price: 1, createdAt: 1 });
+      if (!fallbackPlan) {
+        throw new Error(`Organization ${subscriptionOrganizationId} has no plan and no active non-system plan is available.`);
+      }
+      updates.planId = fallbackPlan._id;
+    }
+    if (Object.keys(updates).length) {
+      await Subscription.updateOne({ _id: existingSubscription._id }, { $set: updates });
+    }
+  }
+
+  const allOrganizations = await Organization.find({ deletedAt: null }).select("_id").lean();
+  const activeNonSystemPlan = await Plan.findOne({
+    isActive: true,
+    isSystem: { $ne: true },
+    name: { $not: /^Legacy Unlimited/i },
+  }).sort({ trialDays: -1, price: 1 });
+  for (const existingOrg of allOrganizations) {
+    const alreadyHasSubscription = await Subscription.exists({ organizationId: existingOrg._id });
+    if (alreadyHasSubscription) continue;
+    if (String(existingOrg._id) === String(organization._id)) continue;
+    if (!activeNonSystemPlan) {
+      throw new Error(`Organization ${existingOrg._id} has no subscription and no active non-system plan is available.`);
+    }
+    const startDate = new Date();
+    const isTrial = activeNonSystemPlan.trialDays > 0;
+    const endDate = isTrial
+      ? new Date(startDate.getTime() + activeNonSystemPlan.trialDays * 24 * 60 * 60 * 1000)
+      : new Date(startDate);
+    if (!isTrial) {
+      if (activeNonSystemPlan.billingCycle === "yearly") endDate.setFullYear(endDate.getFullYear() + 1);
+      else endDate.setMonth(endDate.getMonth() + 1);
+    }
+    await Subscription.create({
+      organizationId: existingOrg._id,
+      planId: activeNonSystemPlan._id,
+      status: isTrial ? "trial" : "active",
+      startDate,
+      endDate,
+      trialEndsAt: isTrial ? endDate : undefined,
+      renewsAt: endDate,
     });
+    subscriptionRepairs.subscriptionsCreated += 1;
   }
-  let moduleCatalogCreated = 0;
-  const moduleCatalogCollection = db.collection(ModuleCatalog.collection.name);
-  const moduleCatalogTimestamp = new Date();
-  for (const module of currentModules) {
-    const result = await moduleCatalogCollection.updateOne(
-      { key: module.key },
-      {
-        $setOnInsert: {
-          ...module,
-          createdAt: moduleCatalogTimestamp,
-          updatedAt: moduleCatalogTimestamp,
-        },
-      },
-      { upsert: true },
-    );
-    moduleCatalogCreated += result.upsertedCount || 0;
-  }
+
+  const moduleCatalogSummary = await seedModuleCatalog();
+  const moduleCatalogCreated = moduleCatalogSummary.created;
 
   const oldSchoolIds = new Map();
   const updatedDocuments = {};
@@ -456,15 +562,18 @@ const run = async () => {
           organizations: organizationResult.created ? 1 : 0,
           branches: branchResult.created ? 1 : 0,
           plans: planResult.created ? 1 : 0,
-          subscriptions: subscriptionCreated ? 1 : 0,
+          subscriptions: subscriptionRepairs.subscriptionsCreated,
           systemRoles: roleDocumentsCreated,
           moduleCatalogEntries: moduleCatalogCreated,
+          moduleCatalog: moduleCatalogSummary,
         },
         settingsCopied: {
           organizationFields: organizationSettingsCopied,
           branchFields: branchSettingsCopied,
         },
         updatedDocuments,
+        organizationStatusesRepaired: organizationStatusResult.modifiedCount || 0,
+        subscriptionRepairs,
         obsoleteIndexesReplaced: indexesReplaced,
         legacySchoolIdsAdded,
         migrationLogCreated: Boolean(marker.upsertedCount),

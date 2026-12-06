@@ -3,6 +3,7 @@ const AcademicYear = require("../models/AcademicYear");
 const Student = require("../models/Student");
 const StudentEnrollment = require("../models/StudentEnrollment");
 const PromotionHistory = require("../models/PromotionHistory");
+const PromotionRun = require("../models/PromotionRun");
 const Class = require("../models/Class");
 const User = require("../models/User");
 const Attendance = require("../models/Attendance");
@@ -13,10 +14,24 @@ const { withTenantContext } = require("../plugins/tenantScope");
 
 const getYearScope = (req) => yearScope(req.user);
 
-const yearDates = (startDate, endDate) => ({
-  startDate: new Date(`${startDate}T00:00:00.000Z`),
-  endDate: new Date(`${endDate}T23:59:59.999Z`),
-});
+const yearDates = (startDate, endDate) => {
+  const start = new Date(startDate);
+  const end = new Date(endDate);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(startDate))) start.setUTCHours(0, 0, 0, 0);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(String(endDate))) end.setUTCHours(23, 59, 59, 999);
+  return { startDate: start, endDate: end };
+};
+
+const hasOverlappingYear = (req, dates, excludeId) => {
+  const filter = {
+    ...getYearScope(req),
+    isCanonical: { $ne: false },
+    startDate: { $lte: dates.endDate },
+    endDate: { $gte: dates.startDate },
+    ...(excludeId ? { _id: { $ne: excludeId } } : {}),
+  };
+  return AcademicYear.exists(filter);
+};
 
 exports.listAcademicYears = async (req, res) => {
   try {
@@ -32,15 +47,23 @@ exports.listAcademicYears = async (req, res) => {
 exports.createAcademicYear = async (req, res) => {
   try {
     const { name, startDate, endDate, status = "upcoming" } = req.body;
-    if (new Date(startDate) >= new Date(endDate)) {
+    const rawStartDate = new Date(startDate);
+    const rawEndDate = new Date(endDate);
+    const dates = yearDates(startDate, endDate);
+    if (Number.isNaN(rawStartDate.getTime()) || Number.isNaN(rawEndDate.getTime()) ||
+        rawStartDate >= rawEndDate) {
       return res.status(400).json({ success: false, message: "End date must be after start date" });
+    }
+    if (await hasOverlappingYear(req, dates)) {
+      return res.status(409).json({ success: false, message: "Academic years cannot overlap within an organization" });
     }
     const year = await AcademicYear.create({
       name,
-      ...yearDates(startDate, endDate),
+      ...dates,
       status,
       isCurrent: false,
       organizationId: req.user.organizationId,
+      branchId: null,
       isCanonical: true,
       schoolId: null,
     });
@@ -62,13 +85,20 @@ exports.updateAcademicYear = async (req, res) => {
     }
     const startDate = req.body.startDate || year.startDate;
     const endDate = req.body.endDate || year.endDate;
-    if (new Date(startDate) >= new Date(endDate)) {
+    const rawStartDate = new Date(startDate);
+    const rawEndDate = new Date(endDate);
+    const dates = yearDates(startDate, endDate);
+    if (Number.isNaN(rawStartDate.getTime()) || Number.isNaN(rawEndDate.getTime()) ||
+        rawStartDate >= rawEndDate) {
       return res.status(400).json({ success: false, message: "End date must be after start date" });
+    }
+    if (await hasOverlappingYear(req, dates, year._id)) {
+      return res.status(409).json({ success: false, message: "Academic years cannot overlap within an organization" });
     }
     if (req.body.name !== undefined) year.name = req.body.name;
     if (req.body.status !== undefined && !year.isCurrent) year.status = req.body.status;
-    year.startDate = startDate;
-    year.endDate = endDate;
+    year.startDate = dates.startDate;
+    year.endDate = dates.endDate;
     await year.save();
     return res.json({ success: true, data: year });
   } catch (error) {
@@ -78,6 +108,9 @@ exports.updateAcademicYear = async (req, res) => {
     return res.status(500).json({ success: false, message: "Unable to update academic year" });
   }
 };
+
+exports.hasOverlappingYear = hasOverlappingYear;
+exports.yearDates = yearDates;
 
 exports.setCurrentAcademicYear = async (req, res) => {
   try {
@@ -215,6 +248,7 @@ exports.runPromotion = async (req, res) => {
       !Array.isArray(decisions) || !decisions.length || decisions.length > 1000 ||
       decisions.some((item) => !item || typeof item !== "object" ||
         !mongoose.Types.ObjectId.isValid(item.studentId) ||
+        (item.toClassId && !mongoose.Types.ObjectId.isValid(item.toClassId)) ||
         !["promote", "repeat", "left"].includes(item.action))) {
     return res.status(400).json({ success: false, message: "Promotion details are invalid" });
   }
@@ -236,14 +270,35 @@ exports.runPromotion = async (req, res) => {
       return res.status(409).json({ success: false, message: "One or more students are no longer in the selected source class" });
     }
     const enrollmentByStudent = new Map(enrollments.map((entry) => [String(entry.studentId), entry]));
-    const students = await Student.find({ _id: { $in: studentIds } });
+    const students = await Student.find({ _id: { $in: studentIds } }).populate("userId", "name");
     const studentById = new Map(students.map((entry) => [String(entry._id), entry]));
-    const outcomes = { promoted: 0, repeated: 0, left: 0, failed: [] };
+    const selectedCounts = decisions.reduce((counts, decision) => {
+      counts[decision.action] += 1;
+      return counts;
+    }, { promote: 0, repeat: 0, left: 0 });
+    const run = await PromotionRun.create({
+      fromYearId: scope.fromYear._id,
+      toYearId: scope.toYear._id,
+      fromClassId: scope.fromClass._id,
+      toClassId: scope.toClass._id,
+      performedBy: req.user.id,
+      schoolId: req.user.branchId || null,
+      selectedCounts,
+    });
+    const outcomes = {
+      promoted: 0,
+      repeated: 0,
+      left: 0,
+      failed: [],
+      results: [],
+      selectedCounts,
+    };
     for (const decision of decisions) {
       const studentId = String(decision.studentId);
       const enrollment = enrollmentByStudent.get(studentId);
       const student = studentById.get(studentId);
-      const nextClass = decision.action === "repeat" ? scope.fromClass : scope.toClass;
+      const studentName = student?.userId?.name || "Student";
+      let nextClass = scope.toClass;
       const historyFilter = {
         studentId,
         fromYearId: scope.fromYear._id,
@@ -253,13 +308,33 @@ exports.runPromotion = async (req, res) => {
         decision.action === "left" ? "left" :
           decision.action === "repeat" ? "repeated" : "promoted";
       try {
+        if (decision.action === "repeat") {
+          nextClass = decision.toClassId
+            ? await Class.findById(decision.toClassId)
+            : scope.fromClass;
+        }
         if (!student) throw new Error("Student profile was not found");
+        if (!nextClass) throw new Error("The selected repeat class and section was not found");
+        if (decision.action === "repeat" && nextClass.className !== scope.fromClass.className) {
+          throw new Error("A repeated student must remain in the same class level");
+        }
         const existingHistory = await PromotionHistory.findOne(historyFilter).lean();
         if (existingHistory) {
-          if (existingHistory.action !== expectedEnrollmentStatus) {
+          if (existingHistory.action !== expectedEnrollmentStatus ||
+              String(existingHistory.toClassId || "") !==
+                String(decision.action === "left" ? "" : nextClass._id)) {
             throw new Error("A different promotion decision is already recorded");
           }
-          outcomes[decision.action === "left" ? "left" : decision.action === "repeat" ? "repeated" : "promoted"] += 1;
+          const outcome = decision.action === "left" ? "left" :
+            decision.action === "repeat" ? "repeated" : "promoted";
+          outcomes[outcome] += 1;
+          outcomes.results.push({
+            studentId,
+            studentName,
+            action: decision.action,
+            status: outcome,
+            toClassId: decision.action === "left" ? null : nextClass._id,
+          });
           continue;
         }
         if (["promoted", "left"].includes(enrollment.status) &&
@@ -267,30 +342,44 @@ exports.runPromotion = async (req, res) => {
           throw new Error("This student already has a different destination-year decision");
         }
         if (decision.action !== "left") {
-          const destinationEnrollment = await StudentEnrollment.findOneAndUpdate(
-            { studentId, academicYearId: scope.toYear._id },
-            {
-              $setOnInsert: {
-                studentId,
-                classId: nextClass._id,
-                academicYearId: scope.toYear._id,
-                rollNumber: enrollment.rollNumber,
-                status: decision.action === "repeat" ? "repeated" : "enrolled",
-                schoolId: req.user.branchId || null,
-              },
-            },
-            { upsert: true, new: true, runValidators: true },
-          );
+          let destinationEnrollment = await StudentEnrollment.findOne({
+            studentId,
+            academicYearId: scope.toYear._id,
+          });
           const expectedDestinationStatus =
             decision.action === "repeat" ? "repeated" : "enrolled";
-          if (String(destinationEnrollment.classId) !== String(nextClass._id) ||
-              destinationEnrollment.status !== expectedDestinationStatus) {
-            throw new Error("A conflicting destination-year enrollment already exists");
+          if (destinationEnrollment) {
+            if (destinationEnrollment.origin !== "promotion" ||
+                String(destinationEnrollment.classId) !== String(nextClass._id) ||
+                destinationEnrollment.status !== expectedDestinationStatus) {
+              throw new Error("A conflicting destination-year enrollment already exists");
+            }
+          } else {
+            destinationEnrollment = await StudentEnrollment.findOneAndUpdate(
+              { studentId, academicYearId: scope.toYear._id },
+              {
+                $setOnInsert: {
+                  studentId,
+                  classId: nextClass._id,
+                  academicYearId: scope.toYear._id,
+                  rollNumber: enrollment.rollNumber,
+                  status: expectedDestinationStatus,
+                  schoolId: req.user.branchId || null,
+                  origin: "promotion",
+                },
+              },
+              { upsert: true, new: true, runValidators: true },
+            );
+            if (String(destinationEnrollment.classId) !== String(nextClass._id) ||
+                destinationEnrollment.status !== expectedDestinationStatus ||
+                destinationEnrollment.origin !== "promotion") {
+              throw new Error("A conflicting destination-year enrollment already exists");
+            }
           }
           student.classId = nextClass._id;
           student.status = "active";
           await student.save();
-          await User.updateOne({ _id: student.userId }, { $set: { classId: nextClass._id } });
+          await User.updateOne({ _id: student.userId._id || student.userId }, { $set: { classId: nextClass._id } });
         } else {
           student.status = "inactive";
           await student.save();
@@ -303,16 +392,46 @@ exports.runPromotion = async (req, res) => {
           toYearId: scope.toYear._id,
           fromClassId: scope.fromClass._id,
           toClassId: decision.action === "left" ? null : nextClass._id,
-          action: decision.action === "left" ? "left" : decision.action === "repeat" ? "repeated" : "promoted",
+          action: expectedEnrollmentStatus,
           performedBy: req.user.id,
           schoolId: req.user.branchId || null,
         });
-        outcomes[decision.action === "left" ? "left" : decision.action === "repeat" ? "repeated" : "promoted"] += 1;
+        const outcome = decision.action === "left" ? "left" :
+          decision.action === "repeat" ? "repeated" : "promoted";
+        outcomes[outcome] += 1;
+        outcomes.results.push({
+          studentId,
+          studentName,
+          action: decision.action,
+          status: outcome,
+          toClassId: decision.action === "left" ? null : nextClass._id,
+        });
       } catch (error) {
-        outcomes.failed.push({ studentId, message: error.code === 11000 ? "A destination enrollment already exists" : error.message });
+        const message = error.code === 11000
+          ? "A conflicting destination-year enrollment already exists"
+          : error.message;
+        const failure = { studentId, studentName, message };
+        outcomes.failed.push(failure);
+        outcomes.results.push({
+          studentId,
+          studentName,
+          action: decision.action,
+          status: "failed",
+          toClassId: decision.action === "left" ? null : nextClass?._id || null,
+          message,
+        });
       }
     }
-    return res.json({ success: true, data: outcomes });
+    run.status = outcomes.failed.length ? "completed_with_errors" : "completed";
+    run.outcomeCounts = {
+      promoted: outcomes.promoted,
+      repeated: outcomes.repeated,
+      left: outcomes.left,
+      failed: outcomes.failed.length,
+    };
+    run.results = outcomes.results;
+    await run.save();
+    return res.json({ success: true, data: { ...outcomes, runId: run._id } });
   } catch {
     return res.status(500).json({ success: false, message: "Unable to run student promotion" });
   }
@@ -322,17 +441,28 @@ exports.getPromotionHistory = async (req, res) => {
   try {
     const page = Math.max(1, Number.parseInt(req.query.page, 10) || 1);
     const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit, 10) || 20));
-    const filter = getYearScope(req);
+    const conditions = [getYearScope(req)];
     if (req.query.academicYearId) {
-      filter.$or = [
-        { fromYearId: req.query.academicYearId },
-        { toYearId: req.query.academicYearId },
-      ];
+      conditions.push({
+        $or: [
+          { fromYearId: req.query.academicYearId },
+          { toYearId: req.query.academicYearId },
+        ],
+      });
     }
+    if (req.query.classId) {
+      conditions.push({
+        $or: [
+          { fromClassId: req.query.classId },
+          { toClassId: req.query.classId },
+          { "results.toClassId": req.query.classId },
+        ],
+      });
+    }
+    const filter = conditions.length === 1 ? conditions[0] : { $and: conditions };
     const [total, data] = await Promise.all([
-      PromotionHistory.countDocuments(filter),
-      PromotionHistory.find(filter)
-        .populate("studentId", "admissionNo userId")
+      PromotionRun.countDocuments(filter),
+      PromotionRun.find(filter)
         .populate("fromYearId", "name")
         .populate("toYearId", "name")
         .populate("fromClassId", "className section")

@@ -22,6 +22,11 @@ export function PersonCell({ name, subtext, image, className = "" }) {
 
 const statusTones = {
   active: "success",
+  trial: "warning",
+  past_due: "danger",
+  suspended: "danger",
+  cancelled: "danger",
+  expired: "danger",
   present: "success",
   paid: "success",
   inactive: "danger",

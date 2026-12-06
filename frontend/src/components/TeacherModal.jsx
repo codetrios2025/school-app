@@ -1,6 +1,7 @@
 import { useState } from "react";
 import FormDialog from "./UI/FormDialog";
 import Input from "./UI/Input";
+import { EmailInput, NameInput } from "./UI/ValidatedInputs";
 
 const emptyForm = { name: "", email: "", password: "" };
 
@@ -36,8 +37,8 @@ export default function TeacherModal({ isOpen, onClose, onSubmit, editData }) {
       saving={saving}
       submitLabel={editData ? "Save changes" : "Add teacher"}
     >
-      <Input label="Name" required value={form.name} onChange={update("name")} />
-      <Input label="Email" required type="email" value={form.email} onChange={update("email")} />
+      <NameInput label="Name" required value={form.name} onChange={update("name")} />
+      <EmailInput label="Email" required value={form.email} onChange={update("email")} />
       {!editData && <Input label="Password" type="password" value={form.password} onChange={update("password")} />}
     </FormDialog>
   );

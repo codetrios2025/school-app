@@ -13,6 +13,9 @@ const {
 const { sendEmail } = require("../utils/sendEmail");
 const { userWelcomeTemplate } = require("../utils/emailTemplates");
 const { getSystemRoleId } = require("../utils/systemRole");
+const { validateEmail, validateName, validatePhone } = require("../utils/contactValidation");
+const { withTenantContext } = require("../plugins/tenantScope");
+const { getTeacherScope } = require("../services/teacherScope");
 
 const credentialEmailFailureReason = (error) => {
   if (String(error.message || "").startsWith("SMTP configuration is incomplete")) {
@@ -36,7 +39,12 @@ const logCredentialEmailError = (context, error) => {
   });
 };
 
-const saveStudentEnrollment = async (student, academicYear, schoolId) => {
+const saveStudentEnrollment = async (
+  student,
+  academicYear,
+  schoolId,
+  { createIfMissing = true } = {},
+) => {
   if (!academicYear) return;
   await StudentEnrollment.findOneAndUpdate(
     { studentId: student._id, academicYearId: academicYear._id },
@@ -50,11 +58,13 @@ const saveStudentEnrollment = async (student, academicYear, schoolId) => {
       $setOnInsert: {
         studentId: student._id,
         academicYearId: academicYear._id,
+        ...(createIfMissing ? { origin: "admission" } : {}),
       },
     },
-    { upsert: true, new: true, runValidators: true },
+    { upsert: createIfMissing, new: true, runValidators: true },
   );
 };
+exports.saveStudentEnrollment = saveStudentEnrollment;
 
 const fileDetails = (file) => ({
   originalName: path.basename(file.originalname.replace(/\\/g, "/")).slice(0, 255),
@@ -110,10 +120,20 @@ const validateStudentImportRow = (data) => {
   ];
   const missing = required.find(([field]) => !data[field]);
   if (missing) return `${missing[1]} is required`;
-  if (!emailPattern.test(data.email)) return "Enter a valid student email";
-  if (data.parentEmail && !emailPattern.test(data.parentEmail)) {
-    return "Enter a valid parent email";
-  }
+  const fieldError = [
+    validateName(data.name, "Student name"),
+    validateName(data.fatherName, "Father name"),
+    validateName(data.motherName, "Mother name"),
+    validateName(data.emergencyContactName, "Emergency contact name"),
+    validateEmail(data.email, "Student email"),
+    validateEmail(data.parentEmail || "", "Parent email", true),
+    validatePhone(data.contactNumber, "Parent mobile number"),
+    validatePhone(data.emergencyContactNumber, "Emergency contact number"),
+    validatePhone(data.fatherContactNumber || "", "Father mobile number", true),
+    validatePhone(data.motherContactNumber || "", "Mother mobile number", true),
+    validatePhone(data.guardianContactNumber || "", "Guardian mobile number", true),
+  ].find(Boolean);
+  if (fieldError) return fieldError;
   if (!["male", "female", "other"].includes(data.gender)) {
     return "Gender must be male, female, or other";
   }
@@ -225,6 +245,7 @@ exports.createStudent = async (req, res) => {
       });
     }
 
+    const loginEnabled = data.createLogin !== false;
     const password = crypto.randomBytes(9).toString("base64url");
     const roleId = await getSystemRoleId("student");
     user = await User.create({
@@ -233,7 +254,12 @@ exports.createStudent = async (req, res) => {
       password,
       role: "student",
       roleId,
+      loginEnabled,
       classId: data.classId,
+      organizationId: req.user.organizationId,
+      branchId: req.user.branchId || req.user.schoolId || null,
+      branchIds: [req.user.branchId || req.user.schoolId].filter(Boolean),
+      defaultBranchId: req.user.branchId || req.user.schoolId || null,
       schoolId: req.user.branchId || req.user.schoolId || null,
       mustChangePassword: true,
     });
@@ -252,22 +278,25 @@ exports.createStudent = async (req, res) => {
       req.user.branchId || req.user.schoolId,
     );
 
-    let emailSent = true;
-    try {
-      await sendEmail({
-        to: data.parentEmail || data.email,
-        subject: "Your Child's School Account",
-        html: userWelcomeTemplate({
-          name: data.name,
-          email: data.email,
-          password,
-          role: "Student",
-          loginUrl: `${process.env.FRONTEND_URL}/`,
-        }),
-      });
-    } catch (error) {
-      emailSent = false;
-      console.error("Unable to send student account email:", error.message);
+    let emailSent = false;
+    if (loginEnabled) {
+      emailSent = true;
+      try {
+        await sendEmail({
+          to: data.parentEmail || data.email,
+          subject: "Your Child's School Account",
+          html: userWelcomeTemplate({
+            name: data.name,
+            email: data.email,
+            password,
+            role: "Student",
+            loginUrl: `${process.env.FRONTEND_URL}/`,
+          }),
+        });
+      } catch (error) {
+        emailSent = false;
+        console.error("Unable to send student account email:", error.message);
+      }
     }
 
     const populated = await populateStudent(
@@ -279,6 +308,7 @@ exports.createStudent = async (req, res) => {
         ? "Student created and account details sent"
         : "Student created, but the account email could not be sent",
       emailSent,
+      loginEnabled,
       data: populated,
     });
   } catch (error) {
@@ -326,6 +356,18 @@ exports.getStudents = async (req, res) => {
     if (req.query.classId) filter.classId = req.query.classId;
     if (req.query.gender) filter.gender = req.query.gender;
     if (req.query.status) filter.status = req.query.status;
+    const teacherScope = req.user.role === "teacher"
+      ? await getTeacherScope(req.user, req.academicYear?._id)
+      : null;
+    const teacherClassIds = teacherScope
+      ? [...new Set([
+          ...teacherScope.classTeacherOf.map((schoolClass) => String(schoolClass._id)),
+          ...teacherScope.teachingMap.map((mapping) => String(mapping.classId?._id || mapping.classId)),
+        ])]
+      : [];
+    if (teacherScope && req.query.classId && !teacherClassIds.includes(String(req.query.classId))) {
+      return res.status(403).json({ success: false, message: "You do not have access to this class" });
+    }
 
     if (search) {
       const safeSearch = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -345,6 +387,7 @@ exports.getStudents = async (req, res) => {
 
     const enrollmentFilter = {
       academicYearId: req.academicYear?._id,
+      ...(teacherScope && { classId: { $in: teacherClassIds } }),
       ...(filter.classId && { classId: filter.classId }),
     };
     const enrollments = req.academicYear
@@ -358,6 +401,12 @@ exports.getStudents = async (req, res) => {
     if (req.academicYear) {
       filter._id = { $in: enrollments.map((enrollment) => enrollment.studentId) };
       delete filter.classId;
+    }
+    if (teacherScope) {
+      filter._id = {
+        $in: teacherScope.allowedStudentIds.filter((id) =>
+          enrollments.some((enrollment) => String(enrollment.studentId) === String(id))),
+      };
     }
 
     const [total, data, activeCount] = await Promise.all([
@@ -394,6 +443,17 @@ exports.getStudents = async (req, res) => {
       activeCount,
       page,
       totalPages: Math.ceil(total / limit),
+      ...(teacherScope && {
+        teacherScope: {
+          defaultClassId: teacherScope.classTeacherOf.length === 1
+            ? teacherScope.classTeacherOf[0]._id
+            : null,
+          classes: [...new Map([
+            ...teacherScope.classTeacherOf,
+            ...teacherScope.teachingMap.map((mapping) => mapping.classId).filter(Boolean),
+          ].map((schoolClass) => [String(schoolClass._id), schoolClass])).values()],
+        },
+      }),
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: error.message });
@@ -476,6 +536,7 @@ exports.importStudents = async (req, res) => {
           student,
           req.academicYear,
           req.user.branchId || req.user.schoolId,
+          { createIfMissing: false },
         );
         await user.save();
         result.updated += 1;
@@ -489,6 +550,10 @@ exports.importStudents = async (req, res) => {
           role: "student",
           roleId: studentRoleId,
           classId: data.classId,
+          organizationId: req.user.organizationId,
+          branchId: req.user.branchId || req.user.schoolId || null,
+          branchIds: [req.user.branchId || req.user.schoolId].filter(Boolean),
+          defaultBranchId: req.user.branchId || req.user.schoolId || null,
           schoolId: req.user.branchId || req.user.schoolId || null,
           mustChangePassword: true,
         });
@@ -642,14 +707,18 @@ exports.createPortalAccounts = async (req, res) => {
     let newlyCreatedParent = null;
     let existingParentAccount = false;
     try {
-      let parent = await User.findOne({ email: parentEmail });
+      let parent = await withTenantContext({
+        organizationId: req.user.organizationId,
+        branchId: null,
+        organizationWide: true,
+      }, () => User.findOne({ email: parentEmail }));
       let password;
       if (parent && parent.role !== "parent") {
         failStudent("Parent email is already used by a non-parent account");
         continue;
       }
-      if (parent?.schoolId && schoolId && String(parent.schoolId) !== String(schoolId)) {
-        failStudent("Parent account belongs to a different school");
+      if (parent?.organizationId && String(parent.organizationId) !== String(req.user.organizationId)) {
+        failStudent("Parent account belongs to a different organization");
         continue;
       }
       if (parent?.status === "inactive") {
@@ -664,6 +733,10 @@ exports.createPortalAccounts = async (req, res) => {
           password,
           role: "parent",
           roleId: parentRoleId,
+          organizationId: req.user.organizationId,
+          branchId: req.user.branchId || schoolId || null,
+          branchIds: [req.user.branchId || schoolId].filter(Boolean),
+          defaultBranchId: req.user.branchId || schoolId || null,
           schoolId,
           mustChangePassword: true,
         });
@@ -681,7 +754,25 @@ exports.createPortalAccounts = async (req, res) => {
           parent.schoolId = schoolId;
           changed = true;
         }
-        if (changed) await parent.save();
+        const branchId = req.user.branchId || schoolId;
+        if (branchId && !(parent.branchIds || []).some((id) => String(id) === String(branchId))) {
+          parent.branchIds = [...(parent.branchIds || []), branchId];
+          changed = true;
+        }
+        if (!parent.defaultBranchId && branchId) {
+          parent.defaultBranchId = branchId;
+          changed = true;
+        }
+        if (!parent.organizationId) {
+          parent.organizationId = req.user.organizationId;
+          changed = true;
+        }
+        if (changed) {
+          await withTenantContext({
+            organizationId: req.user.organizationId,
+            branchId: parent.branchId || parent.schoolId || branchId || null,
+          }, () => parent.save());
+        }
       }
 
       const alreadyLinked = await ParentStudentLink.exists({
@@ -860,6 +951,12 @@ exports.getStudent = async (req, res) => {
     if (!student) {
       return res.status(404).json({ success: false, message: "Student not found" });
     }
+    if (req.user.role === "teacher") {
+      const scope = await getTeacherScope(req.user, req.academicYear?._id);
+      if (!scope.allowedStudentIds.some((id) => String(id) === String(student._id))) {
+        return res.status(403).json({ success: false, message: "You do not have access to this student" });
+      }
+    }
 
     const enrollment = req.academicYear
       ? await StudentEnrollment.findOne({
@@ -939,6 +1036,7 @@ exports.updateStudent = async (req, res) => {
       student,
       req.academicYear,
       req.user.branchId || req.user.schoolId,
+      { createIfMissing: false },
     );
     if (previousParentEmail && previousParentEmail !== student.parentEmail) {
       await ParentStudentLink.deleteMany({
@@ -1024,6 +1122,10 @@ exports.downloadStudentFile = async (req, res) => {
     }
 
     const isAdmin = req.user.role === "admin";
+    const isTeacher = req.user.role === "teacher" && (await getTeacherScope(
+      req.user,
+      req.academicYear?._id,
+    )).allowedStudentIds.some((id) => String(id) === String(student._id));
     const isStudent =
       req.user.role === "student" && student.userId.toString() === req.user.id;
     const isParent =
@@ -1033,7 +1135,7 @@ exports.downloadStudentFile = async (req, res) => {
         _id: req.user.id,
         email: student.parentEmail,
       }));
-    if (!isAdmin && !isStudent && !isParent) {
+    if (!isAdmin && !isTeacher && !isStudent && !isParent) {
       return res.status(403).json({ success: false, message: "Forbidden" });
     }
 

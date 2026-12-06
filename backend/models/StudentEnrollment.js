@@ -27,6 +27,10 @@ const studentEnrollmentSchema = new mongoose.Schema(
       default: "enrolled",
       required: true,
     },
+    origin: {
+      type: String,
+      enum: ["admission", "promotion", "migration_backfill"],
+    },
     schoolId: {
       type: mongoose.Schema.Types.ObjectId,
       default: null,

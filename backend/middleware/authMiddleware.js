@@ -13,6 +13,7 @@ const PlatformSystemSettings = require("../models/PlatformSystemSettings");
 const { withTenantContext } = require("../plugins/tenantScope");
 const {
   ACTIONS,
+  CORE_MODULES,
   FULL_ACCESS_PERMISSIONS,
   LEGACY_ROLE_TO_SYSTEM_ROLE,
   MODULES,
@@ -24,6 +25,14 @@ const { getAccessibleBranches, getDefaultBranch } = require("../services/branchA
 
 const permissionSet = (permissions = []) =>
   new Set(permissions.map(({ module, action }) => `${module}:${action}`));
+const LEGACY_MODULE_ALIASES = {
+  school_settings: ["settings"],
+  branches: ["branch"],
+  my_subscription: ["subscription"],
+  support_tickets: ["support"],
+  notifications_inbox: ["notifications"],
+  profile: ["portal"],
+};
 
 const permissionsForRole = (roleName, role, fallbackRole) =>
   roleName === "Super Admin"
@@ -44,12 +53,14 @@ const tenantModuleAvailability = async (organization, subscription) => {
   const moduleAvailability = Object.fromEntries(
     catalog.map((module) => [
       module.key,
-      !module.comingSoon &&
+      CORE_MODULES.includes(module.key) ||
+        (!module.comingSoon &&
         (overrides.has(module.key)
           ? overrides.get(module.key)
-          : Boolean(plan?.isUnlimited || included.has(module.key))),
+          : Boolean(plan?.isUnlimited || included.has(module.key)))),
     ]),
   );
+  for (const module of CORE_MODULES) moduleAvailability[module] = true;
   return { plan, moduleAvailability };
 };
 
@@ -85,7 +96,10 @@ const loadTenantIdentity = async (user, roleName, req, allowBranchSelection = fa
     throw error;
   }
 
-  const branches = await getAccessibleBranches({ ...user, organizationId }, roleName);
+  const branches = await getAccessibleBranches({
+    ...user.toObject(),
+    organizationId,
+  }, roleName);
   const requestedBranchId = allowBranchSelection ? null : req.get?.("x-branch-id");
   let selectedBranch = getDefaultBranch(user, branches, req.authBranchId);
   if (requestedBranchId) {
@@ -113,13 +127,9 @@ const loadTenantIdentity = async (user, roleName, req, allowBranchSelection = fa
   const subscription = await Subscription.findOne({ organizationId })
     .sort({ createdAt: -1 })
     .lean();
-  if (!subscription || ["suspended"].includes(subscription.status)) {
-    const error = new Error("This organization’s subscription is suspended or unavailable");
-    error.status = 403;
-    throw error;
-  }
   const { moduleAvailability } = await tenantModuleAvailability(organization, subscription);
-  const subscriptionExpired = subscription.endDate &&
+  const subscriptionUnavailable = !subscription || subscription.status === "suspended";
+  const subscriptionExpired = subscription?.endDate &&
     new Date(subscription.endDate).getTime() < Date.now();
 
   return {
@@ -130,10 +140,12 @@ const loadTenantIdentity = async (user, roleName, req, allowBranchSelection = fa
     organization,
     subscription,
     moduleAvailability,
-    tenantReadOnly: Boolean(subscriptionExpired),
-    readOnlyReason: subscriptionExpired
-      ? "The subscription has expired. Your data is read-only until the subscription is renewed."
-      : "",
+    tenantReadOnly: Boolean(subscriptionUnavailable || subscriptionExpired),
+    readOnlyReason: subscriptionUnavailable
+      ? "Subscription is unavailable. Manage your subscription or contact support."
+      : subscriptionExpired
+        ? "The subscription has expired. Your data is read-only until the subscription is renewed."
+        : "",
   };
 };
 
@@ -160,7 +172,14 @@ const authenticate = async (req, res, next, expectedUserType) => {
     }
     const requestPath = req.originalUrl?.split("?")[0] || "";
     const allowBranchSelection =
-      req.method === "POST" && requestPath.endsWith("/auth/switch-branch");
+      (req.method === "POST" && requestPath.endsWith("/auth/switch-branch")) ||
+      (req.method === "POST" && requestPath.endsWith("/auth/change-password")) ||
+      (req.method === "POST" && requestPath.endsWith("/auth/logout")) ||
+      (req.method === "GET" && (
+        requestPath.endsWith("/auth/me") ||
+        requestPath.endsWith("/roles/me/permissions") ||
+        requestPath.endsWith("/portal/profile")
+      ));
 
     if (decoded.userType === "platform") {
       const platformUser = await PlatformUser.findById(decoded.id).lean();
@@ -203,10 +222,13 @@ const authenticate = async (req, res, next, expectedUserType) => {
     req.authBranchId = decoded.branchId || null;
 
     const user = await User.findById(decoded.id)
-      .select("role roleId schoolId organizationId branchId branchIds defaultBranchId status mustChangePassword name email");
+      .select("role roleId schoolId organizationId branchId branchIds defaultBranchId status loginEnabled mustChangePassword name email");
     if (!user) return res.status(401).json({ message: "Account not found" });
     if (user.status !== "active") {
       return res.status(403).json({ message: "This account is inactive" });
+    }
+    if (user.loginEnabled === false) {
+      return res.status(403).json({ message: "Login is disabled for this account" });
     }
     const platformSettings = await PlatformSystemSettings.findOne({ key: "platform" }).lean();
     if (platformSettings?.maintenanceMode) {
@@ -264,6 +286,7 @@ const authenticate = async (req, res, next, expectedUserType) => {
       organizationId: tenant.organizationId,
       branchId: tenant.branchId,
       schoolId: tenant.branchId,
+      defaultBranchId: user.defaultBranchId || tenant.branchId || null,
       branchIds: tenant.branches.map((branch) => String(branch._id)),
       branches: tenant.branches,
       mustChangePassword: Boolean(user.mustChangePassword),
@@ -285,19 +308,6 @@ const authenticate = async (req, res, next, expectedUserType) => {
         message: "Change your temporary password before continuing",
       });
     }
-    if (
-      tenant.tenantReadOnly &&
-      !["GET", "HEAD", "OPTIONS"].includes(req.method) &&
-      !allowBranchSelection &&
-      !(req.method === "POST" && req.originalUrl?.split("?")[0].endsWith("/auth/change-password"))
-    ) {
-      return res.status(403).json({
-        success: false,
-        code: "SUBSCRIPTION_READ_ONLY",
-        message: tenant.readOnlyReason,
-      });
-    }
-
     if (allowBranchSelection) return next();
     return withTenantContext(
       { organizationId: tenant.organizationId, branchId: tenant.branchId },
@@ -312,6 +322,7 @@ const authenticate = async (req, res, next, expectedUserType) => {
 };
 
 exports.protect = (req, res, next) => authenticate(req, res, next, "tenant");
+exports.protectAuthenticated = (req, res, next) => authenticate(req, res, next);
 exports.protectBranchSelection = (req, res, next) =>
   authenticate(req, res, next, "tenant");
 exports.protectPlatform = (req, res, next) =>
@@ -337,6 +348,7 @@ exports.authorize = (module, action, options = {}) => {
     if (options.selfService && req.user?.id) return next();
     if (
       req.user.tenantReadOnly &&
+      !CORE_MODULES.includes(module) &&
       !["GET", "HEAD", "OPTIONS"].includes(req.method)
     ) {
       return res.status(403).json({
@@ -345,9 +357,11 @@ exports.authorize = (module, action, options = {}) => {
         message: req.user.readOnlyReason,
       });
     }
+    const planModule = module === "results" ? "exams" : module;
     if (
+      !CORE_MODULES.includes(planModule) &&
       req.user.moduleAvailability &&
-      req.user.moduleAvailability[module] !== true
+      req.user.moduleAvailability[planModule] !== true
     ) {
       return res.status(403).json({
         success: false,
@@ -378,13 +392,27 @@ exports.authorize = (module, action, options = {}) => {
       });
     }
 
+    if (
+      req.user.roleName === "Org Admin" &&
+      CORE_MODULES.includes(module) &&
+      (options.requireAll || []).every((required) => CORE_MODULES.includes(required.module))
+    ) return next();
+
     const permissions = permissionSet(req.user.permissions);
     const requiredPermissions = [
       { module, action },
       ...(options.requireAll || []),
     ];
     const missingPermission = requiredPermissions.find(
-      (required) => !permissions.has(`${required.module}:${required.action}`),
+      (required) => ![
+        required.module,
+        ...((required.module === "notifications_inbox" &&
+          !["view", "edit"].includes(required.action)) ||
+          (required.module === "profile" && required.action !== "view")
+          ? []
+          : LEGACY_MODULE_ALIASES[required.module] || []),
+      ].some((permissionModule) =>
+        permissions.has(`${permissionModule}:${required.action}`)),
     );
     if (missingPermission) {
       return res.status(403).json({
@@ -430,9 +458,10 @@ exports.requireTenantUser = (req, res, next) => {
 };
 
 exports.requireModule = (module) => (req, res, next) => {
+  const planModule = module === "results" ? "exams" : module;
   if (
     req.user?.userType !== "tenant" ||
-    req.user.moduleAvailability?.[module] !== true
+    (!CORE_MODULES.includes(planModule) && req.user.moduleAvailability?.[planModule] !== true)
   ) {
     return res.status(403).json({
       success: false,

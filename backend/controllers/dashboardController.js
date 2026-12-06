@@ -3,11 +3,12 @@ const Attendance = require("../models/Attendance");
 const Class = require("../models/Class");
 const Fee = require("../models/Fee");
 const Notification = require("../models/Notification");
+const PortalAssignment = require("../models/PortalAssignment");
 const SchoolSettings = require("../models/SchoolSettings");
 const Student = require("../models/Student");
-const TeacherAssignment = require("../models/TeacherAssignment");
 const User = require("../models/User");
 const StudentEnrollment = require("../models/StudentEnrollment");
+const { getTeacherScope } = require("../services/teacherScope");
 
 exports.getAdminDashboard = async (req, res) => {
   try {
@@ -23,10 +24,24 @@ exports.getAdminDashboard = async (req, res) => {
       notifications,
       schoolSettings,
     ] = await Promise.all([
-      StudentEnrollment.countDocuments({
-        academicYearId: req.academicYear._id,
-        status: { $in: ["enrolled", "repeated"] },
-      }),
+      StudentEnrollment.aggregate([
+        {
+          $match: {
+            academicYearId: req.academicYear._id,
+            status: { $in: ["enrolled", "repeated"] },
+          },
+        },
+        {
+          $lookup: {
+            from: Student.collection.name,
+            localField: "studentId",
+            foreignField: "_id",
+            as: "student",
+          },
+        },
+        { $match: { "student.status": "active" } },
+        { $count: "total" },
+      ]),
       User.countDocuments({ role: "teacher", status: "active" }),
       Class.countDocuments(),
       Attendance.countDocuments({ date: today, academicYearId: req.academicYear._id }),
@@ -50,6 +65,9 @@ exports.getAdminDashboard = async (req, res) => {
         {
           $project: {
             amount: 1,
+            currency: 1,
+            grossAmount: { $ifNull: ["$grossAmount", "$amount"] },
+            concessionAmount: { $ifNull: ["$concessionAmount", 0] },
             paid: { $sum: "$payments.amount" },
           },
         },
@@ -57,6 +75,8 @@ exports.getAdminDashboard = async (req, res) => {
           $group: {
             _id: "$currency",
             billed: { $sum: "$amount" },
+            grossBilled: { $sum: "$grossAmount" },
+            concessions: { $sum: "$concessionAmount" },
             collected: { $sum: "$paid" },
             outstanding: {
               $sum: {
@@ -87,7 +107,7 @@ exports.getAdminDashboard = async (req, res) => {
         academicYear: req.academicYear,
         schoolName: schoolSettings?.schoolName || "",
         summary: {
-          students,
+          students: students[0]?.total || 0,
           teachers,
           classes,
           attendanceSessionsToday,
@@ -97,6 +117,8 @@ exports.getAdminDashboard = async (req, res) => {
         feeTotals: feeTotals.map((fee) => ({
           currency: fee._id || "INR",
           billed: fee.billed,
+          grossBilled: fee.grossBilled,
+          concessions: fee.concessions,
           collected: fee.collected,
           outstanding: fee.outstanding,
         })),
@@ -130,85 +152,107 @@ exports.getAdminDashboard = async (req, res) => {
 
 exports.getTeacherDashboard = async (req, res) => {
   try {
-    const [teacher, assignments, classTeacherClasses, notifications, unreadNotifications] =
-      await Promise.all([
-        User.findById(req.user.id).select("name email teacherProfile status"),
-        TeacherAssignment.find({ teacherId: req.user.id, academicYearId: req.academicYear._id })
-          .populate("classId", "className section")
-          .populate("subjectId", "name")
-          .sort({ createdAt: -1 }),
-        Class.find({ classTeacherId: req.user.id }).select(
-          "className section classTeacherId",
-        ),
-        Notification.find({ recipients: req.user.id })
-          .sort({ createdAt: -1 })
-          .limit(5)
-          .select("title message createdAt readBy"),
-        Notification.countDocuments({
-          recipients: req.user.id,
-          readBy: { $ne: req.user.id },
-        }),
-      ]);
-
+    const [teacher, scope, notifications, unreadNotifications] = await Promise.all([
+      User.findById(req.user.id).select("name email teacherProfile status"),
+      getTeacherScope(req.user, req.academicYear._id),
+      Notification.find({ recipients: req.user.id })
+        .sort({ createdAt: -1 })
+        .limit(5)
+        .select("title message createdAt readBy"),
+      Notification.countDocuments({
+        recipients: req.user.id,
+        readBy: { $ne: req.user.id },
+      }),
+    ]);
+    const classTeacherIds = new Set(scope.classTeacherOf.map((item) => item._id.toString()));
     const classMap = new Map();
-    assignments.forEach((assignment) => {
-      if (assignment.classId) {
-        classMap.set(assignment.classId._id.toString(), assignment.classId);
+    scope.teachingMap.forEach((mapping) => {
+      if (mapping.classId) {
+        classMap.set(mapping.classId._id.toString(), mapping.classId);
       }
     });
-    classTeacherClasses.forEach((schoolClass) => {
+    scope.classTeacherOf.forEach((schoolClass) => {
       classMap.set(schoolClass._id.toString(), schoolClass);
     });
     const classIds = [...classMap.keys()];
     const today = new Date().toISOString().slice(0, 10);
-
-    const [studentCounts, todayAttendance, recentAttendance] =
+    const classObjectIds = classIds.map((id) => new mongoose.Types.ObjectId(id));
+    const classTeacherObjectIds = [...classTeacherIds].map((id) => new mongoose.Types.ObjectId(id));
+    const activeEnrollmentFilter = {
+      organizationId: req.user.organizationId,
+      branchId: req.user.branchId || null,
+      academicYearId: req.academicYear._id,
+      classId: { $in: classObjectIds },
+      status: { $in: ["enrolled", "repeated", "promoted"] },
+    };
+    const [studentCounts, attendanceToday, recentAttendance, classworkDue] =
       classIds.length === 0
-        ? [[], [], []]
+        ? [[], [], [], []]
         : await Promise.all([
-            Student.aggregate([
+            StudentEnrollment.aggregate([
+              { $match: activeEnrollmentFilter },
               {
-                $match: {
-                  classId: { $in: classIds.map((id) => new mongoose.Types.ObjectId(id)) },
-                  academicYearId: req.academicYear._id,
-                  status: { $in: ["enrolled", "repeated"] },
+                $lookup: {
+                  from: Student.collection.name,
+                  localField: "studentId",
+                  foreignField: "_id",
+                  as: "student",
                 },
               },
+              { $unwind: "$student" },
+              { $match: { "student.status": { $ne: "inactive" } } },
               { $group: { _id: "$classId", count: { $sum: 1 } } },
             ]),
+            classTeacherObjectIds.length
+              ? Attendance.distinct("classId", {
+                  classId: { $in: classTeacherObjectIds },
+                  date: today,
+                  academicYearId: req.academicYear._id,
+                })
+              : [],
             Attendance.find({
-              teacherId: req.user.id,
-              classId: { $in: classIds },
-              date: today,
-              academicYearId: req.academicYear._id,
-            }).select("classId subjectId date records"),
-            Attendance.find({
-              teacherId: req.user.id,
-              classId: { $in: classIds },
+              classId: { $in: classObjectIds },
               academicYearId: req.academicYear._id,
             })
               .populate("classId", "className section")
               .populate("subjectId", "name")
               .sort({ date: -1 })
               .limit(5),
+            PortalAssignment.find({
+              organizationId: req.user.organizationId,
+              branchId: req.user.branchId || null,
+              academicYearId: req.academicYear._id,
+              classId: { $in: classObjectIds },
+              dueDate: { $lte: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000) },
+            })
+              .populate("classId", "className section")
+              .populate("subjectId", "name")
+              .sort({ dueDate: 1 })
+              .limit(10)
+              .lean(),
           ]);
-
+    const attendanceClassIds = new Set(attendanceToday.map((id) => id.toString()));
+    const assignments = scope.teachingMap.map((mapping) => ({
+      _id: mapping._id,
+      classId: mapping.classId,
+      subjectId: mapping.subjectId,
+      createdAt: mapping.createdAt,
+    }));
     const countByClass = new Map(
       studentCounts.map((item) => [item._id.toString(), item.count]),
-    );
-    const attendanceByClass = new Map(
-      todayAttendance.map((item) => [item.classId.toString(), item]),
     );
     const classes = [...classMap.values()].map((schoolClass) => ({
       _id: schoolClass._id,
       className: schoolClass.className,
       section: schoolClass.section,
-      isClassTeacher: classTeacherClasses.some(
-        (item) => item._id.toString() === schoolClass._id.toString(),
-      ),
+      isClassTeacher: classTeacherIds.has(schoolClass._id.toString()),
       studentCount: countByClass.get(schoolClass._id.toString()) || 0,
-      attendanceMarked: attendanceByClass.has(schoolClass._id.toString()),
+      attendanceMarked: attendanceClassIds.has(schoolClass._id.toString()),
     }));
+    const activeStudentCount = await Student.countDocuments({
+      _id: { $in: scope.allowedStudentIds },
+      status: { $ne: "inactive" },
+    });
 
     return res.json({
       success: true,
@@ -218,22 +262,34 @@ exports.getTeacherDashboard = async (req, res) => {
         academicYear: req.academicYear,
         summary: {
           classes: classes.length,
-          students: classes.reduce((sum, item) => sum + item.studentCount, 0),
+          students: activeStudentCount,
           assignments: assignments.length,
-          attendanceMarked: todayAttendance.length,
-          attendancePending: Math.max(0, classes.length - todayAttendance.length),
+          attendanceMarked: attendanceToday.length,
+          attendancePending: [...classTeacherIds].filter((id) => !attendanceClassIds.has(id)).length,
           unreadNotifications,
         },
         classes,
         assignments: assignments.map((assignment) => ({
           _id: assignment._id,
-          title: assignment.title,
-          description: assignment.description,
+          title: assignment.subjectId?.name || "Teaching assignment",
+          description: "",
           className: assignment.classId
             ? `${assignment.classId.className} - ${assignment.classId.section}`
             : "Class not set",
           subject: assignment.subjectId?.name || "Subject not set",
           createdAt: assignment.createdAt,
+        })),
+        classworkDue: classworkDue.map((assignment) => ({
+          _id: assignment._id,
+          title: assignment.title,
+          className: assignment.classId
+            ? `${assignment.classId.className} - ${assignment.classId.section}`
+            : "Class",
+          subject: assignment.subjectId?.name || "Subject",
+          dueDate: assignment.dueDate,
+          status: new Date(assignment.dueDate).toISOString().slice(0, 10) < today
+            ? "overdue"
+            : "upcoming",
         })),
         recentAttendance: recentAttendance.map((attendance) => ({
           _id: attendance._id,

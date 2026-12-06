@@ -101,9 +101,23 @@ test("Super Admin role policy cannot be edited", async () => {
   assert.equal(response.statusCode, 409);
 });
 
+test("platform-user creation reports the exact invalid field before persistence", async () => {
+  for (const [body, expected] of [
+    [{ name: "", email: "valid@example.test", password: "temporary123", role: "support" }, /Name is required/],
+    [{ name: "Support", email: "invalid", password: "temporary123", role: "support" }, /Email must be a valid email address/],
+    [{ name: "Support", email: "valid@example.test", password: "short", role: "support" }, /Password must be between 8 and 128 characters/],
+    [{ name: "Support", email: "valid@example.test", password: "temporary123", role: "Support" }, /Platform role must be/],
+  ]) {
+    const response = responseStub();
+    await controller.createPlatformUser({ body }, response);
+    assert.equal(response.statusCode, 400);
+    assert.match(response.body.message, expected);
+  }
+});
+
 test("organization details query roles only for the requested organization", async () => {
   const originals = {
-    organization: Organization.findById,
+    organization: Organization.findOne,
     branches: Branch.find,
     subscription: Subscription.findOne,
     roles: Role.find,
@@ -112,7 +126,7 @@ test("organization details query roles only for the requested organization", asy
   };
   const organizationId = "0123456789abcdef01234567";
   let roleFilter;
-  Organization.findById = () => ({
+  Organization.findOne = () => ({
     lean: async () => ({ _id: organizationId, name: "School", slug: "school" }),
   });
   Branch.find = () => ({ sort: () => ({ lean: async () => [] }) });
@@ -137,7 +151,7 @@ test("organization details query roles only for the requested organization", asy
     assert.equal(response.body.data.roles[0].name, "Teacher");
     assert.equal(response.body.data.usage.students, 4);
   } finally {
-    Organization.findById = originals.organization;
+    Organization.findOne = originals.organization;
     Branch.find = originals.branches;
     Subscription.findOne = originals.subscription;
     Role.find = originals.roles;
@@ -148,7 +162,7 @@ test("organization details query roles only for the requested organization", asy
 
 test("impersonation chooses an active organization branch and writes an audit log", async (t) => {
   const originals = {
-    organization: Organization.findById,
+    organization: Organization.findOne,
     subscription: Subscription.findOne,
     roles: Role.findOne,
     users: User.findOne,
@@ -172,7 +186,7 @@ test("impersonation chooses an active organization branch and writes an audit lo
   };
   const auditEntries = [];
   process.env.JWT_SECRET = "test-secret";
-  Organization.findById = () => ({
+  Organization.findOne = () => ({
     lean: async () => ({ _id: organizationId, status: "active" }),
   });
   Subscription.findOne = () => ({
@@ -188,7 +202,7 @@ test("impersonation chooses an active organization branch and writes an audit lo
     return entry;
   };
   t.after(() => {
-    Organization.findById = originals.organization;
+    Organization.findOne = originals.organization;
     Subscription.findOne = originals.subscription;
     Role.findOne = originals.roles;
     User.findOne = originals.users;
@@ -216,13 +230,13 @@ test("impersonation chooses an active organization branch and writes an audit lo
 
 test("impersonation explains when an organization has no active branch", async (t) => {
   const originals = {
-    organization: Organization.findById,
+    organization: Organization.findOne,
     subscription: Subscription.findOne,
     roles: Role.findOne,
     users: User.findOne,
     branches: Branch.find,
   };
-  Organization.findById = () => ({
+  Organization.findOne = () => ({
     lean: async () => ({ _id: "0123456789abcdef01234567", status: "active" }),
   });
   Subscription.findOne = () => ({
@@ -234,7 +248,7 @@ test("impersonation explains when an organization has no active branch", async (
     sort: () => ({ lean: async () => [] }),
   });
   t.after(() => {
-    Organization.findById = originals.organization;
+    Organization.findOne = originals.organization;
     Subscription.findOne = originals.subscription;
     Role.findOne = originals.roles;
     User.findOne = originals.users;

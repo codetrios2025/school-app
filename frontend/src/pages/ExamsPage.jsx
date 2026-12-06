@@ -4,10 +4,13 @@ import { FiAward, FiDownload, FiPlus, FiUsers } from "react-icons/fi";
 import API from "../services/api";
 import PageHeader from "../components/UI/PageHeader";
 import StatCard from "../components/UI/StatCard";
+import Card from "../components/UI/Card";
 import PremiumDataTable from "../components/UI/PremiumDataTable";
 import FormDialog from "../components/UI/FormDialog";
 import ConfirmPopup from "../components/UI/ConfirmPopup";
+import ViewDialog from "../components/UI/ViewDialog";
 import Input from "../components/UI/Input";
+import { EntityNameInput } from "../components/UI/ValidatedInputs";
 import Select from "../components/UI/Select";
 import Tabs from "../components/UI/Tabs";
 import StatusBadge from "../components/UI/StatusBadge";
@@ -17,6 +20,8 @@ import IconButton from "../components/UI/IconButton";
 import { DateCell, PersonCell } from "../components/UI/tableTemplates";
 import { usePermission } from "../features/auth/permissions";
 import { notify } from "../utils/toast.jsx";
+import ExamMarksReadiness from "../components/ExamMarksReadiness";
+import { requestExamSchedule } from "../utils/examScheduleRequest";
 import { downloadReportCardsPdf } from "../utils/reportCardPdf";
 
 const emptyExam = () => ({ name: "", examTypeId: "", classId: "", startDate: "", endDate: "", status: "draft" });
@@ -97,6 +102,7 @@ export default function ExamsPage() {
   const [saving, setSaving] = useState(false);
   const [selectedExamId, setSelectedExamId] = useState("");
   const [selectedClassId, setSelectedClassId] = useState("");
+  const [selectedResultExamId, setSelectedResultExamId] = useState("");
   const [selectedSubjectId, setSelectedSubjectId] = useState("");
   const [schedule, setSchedule] = useState([]);
   const [scheduleLoading, setScheduleLoading] = useState(false);
@@ -110,10 +116,19 @@ export default function ExamsPage() {
   const [marksSaving, setMarksSaving] = useState(false);
   const [classResults, setClassResults] = useState([]);
   const [resultSummary, setResultSummary] = useState(null);
+  const [resultReadiness, setResultReadiness] = useState(null);
   const [resultsLoading, setResultsLoading] = useState(false);
   const [resultsError, setResultsError] = useState("");
   const [personalReports, setPersonalReports] = useState([]);
   const [reportLoading, setReportLoading] = useState(false);
+  const [reportClassId, setReportClassId] = useState("");
+  const [reportExamId, setReportExamId] = useState("");
+  const [reportStudentId, setReportStudentId] = useState("");
+  const [reportStudents, setReportStudents] = useState([]);
+  const [reportStudentsLoading, setReportStudentsLoading] = useState(false);
+  const [reportStudentsError, setReportStudentsError] = useState("");
+  const [reportCardData, setReportCardData] = useState(null);
+  const [reportCardDialog, setReportCardDialog] = useState(false);
   const [schemeDialog, setSchemeDialog] = useState(false);
   const [editingScheme, setEditingScheme] = useState(null);
   const [schemeForm, setSchemeForm] = useState({ name: "", passPercentage: 33, isDefault: false, ranges: defaultRanges });
@@ -139,9 +154,8 @@ export default function ExamsPage() {
         setSubjects(subjectResponse.data.data || []);
         setGradingSchemes(settingsResponse.data.data?.gradingSchemes || []);
         setExamTypes(settingsResponse.data.data?.examTypes || []);
-        setSelectedExamId((current) => current && nextExams.some((exam) => exam._id === current)
-          ? current
-          : nextExams[0]?._id || "");
+        setSelectedExamId((current) => current && nextExams.some((exam) => exam._id === current) ? current : "");
+        setSelectedResultExamId((current) => current && nextExams.some((exam) => exam._id === current) ? current : "");
         setPageError("");
       })
       .catch((error) => {
@@ -158,7 +172,8 @@ export default function ExamsPage() {
       return undefined;
     }
     let active = true;
-    API.get(`/exams/${selectedExamId}/schedule`)
+    const controller = new AbortController();
+    requestExamSchedule(API, selectedExamId, 15000, controller.signal)
       .then((response) => {
         if (!active) return;
         const entries = response.data.data || [];
@@ -170,12 +185,20 @@ export default function ExamsPage() {
         setScheduleError("");
       })
       .catch((error) => {
-        if (active) setScheduleError(error.response?.data?.message || "Unable to load exam schedule");
+        if (active) {
+          setSchedule([]);
+          setScheduleError(error.name === "TimeoutError"
+            ? "Loading the schedule timed out. Retry to try again."
+            : error.response?.data?.message || "Unable to load exam schedule");
+        }
       })
       .finally(() => {
         if (active) setScheduleLoading(false);
       });
-    return () => { active = false; };
+    return () => {
+      active = false;
+      controller.abort();
+    };
   }, [selectedExamId, refresh]);
 
   useEffect(() => {
@@ -215,38 +238,72 @@ export default function ExamsPage() {
         });
       return () => { active = false; };
     }
-    if (!selectedClassId || !selectedExamId) {
+    if (!selectedClassId || !selectedResultExamId) {
       return undefined;
     }
     let active = true;
-    API.get("/results/class", { params: { classId: selectedClassId, examId: selectedExamId } })
+    API.get("/results/class", { params: { classId: selectedClassId, examId: selectedResultExamId } })
       .then((response) => {
         if (!active) return;
         setClassResults(response.data.data || []);
         setResultSummary(response.data.summary || null);
+        setResultReadiness(response.data.readiness || null);
         setResultsError("");
       })
       .catch((error) => {
-        if (active) setResultsError(error.response?.data?.message || "Unable to load class results");
+        if (active) {
+          setResultReadiness(null);
+          setResultsError(error.response?.data?.message || "Unable to load class results");
+        }
       })
       .finally(() => {
         if (active) setResultsLoading(false);
       });
     return () => { active = false; };
-  }, [activeTab, selectedClassId, selectedExamId, selfService, refresh]);
+  }, [activeTab, selectedClassId, selectedResultExamId, selfService, refresh]);
+
+  useEffect(() => {
+    if (activeTab !== "reportCards" || !reportClassId) return undefined;
+    let active = true;
+    API.get("/students", { params: { classId: reportClassId, status: "active", page: 1, limit: 100 } })
+      .then((response) => {
+        if (!active) return;
+        setReportStudents(response.data.data || []);
+        setReportStudentsError("");
+        setReportStudentId("");
+      })
+      .catch((error) => {
+        if (active) setReportStudentsError(error.response?.data?.message || "Unable to load enrolled students");
+      })
+      .finally(() => {
+        if (active) setReportStudentsLoading(false);
+      });
+    return () => { active = false; };
+  }, [activeTab, reportClassId, selectedYearId, refresh]);
 
   const visibleTabs = useMemo(() => [
     { value: "exams", label: "Exams" },
     { value: "schedule", label: "Schedule" },
     ...(canEdit ? [{ value: "marks", label: "Marks Entry" }] : []),
     ...(canViewResults ? [{ value: "results", label: "Results" }] : []),
+    ...(canViewResults && !selfService ? [{ value: "reportCards", label: "Report Cards" }] : []),
     ...(canCreate ? [{ value: "settings", label: "Settings" }] : []),
-  ], [canCreate, canEdit, canViewResults]);
+  ], [canCreate, canEdit, canViewResults, selfService]);
 
   const activeTabForRender = visibleTabs.some((tab) => tab.value === activeTab) ? activeTab : "exams";
 
   const publishedExams = useMemo(() => exams.filter((exam) => exam.status === "published"), [exams]);
-  const resultExams = useMemo(() => publishedExams.filter((exam) => !selectedClassId || exam.classId?._id === selectedClassId), [publishedExams, selectedClassId]);
+  const resultExams = useMemo(() => exams.filter((exam) =>
+    ["marks_entry", "published"].includes(exam.status) &&
+    (!selectedClassId || exam.classId?._id === selectedClassId),
+  ), [exams, selectedClassId]);
+  const selectedResultExam = exams.find((exam) => exam._id === selectedResultExamId);
+  const activeWeightTotal = examTypes
+    .filter((type) => type.isActive)
+    .reduce((total, type) => total + Number(type.weightage || 0), 0);
+  const reportCardExams = useMemo(() => publishedExams.filter((exam) =>
+    !reportClassId || exam.classId?._id === reportClassId,
+  ), [publishedExams, reportClassId]);
   const counts = useMemo(() => ({
     total: exams.length,
     upcoming: exams.filter((exam) => new Date(exam.startDate) > new Date() && exam.status !== "published").length,
@@ -256,9 +313,10 @@ export default function ExamsPage() {
 
   const refreshPage = () => {
     setLoading(true);
+    setScheduleError("");
     setScheduleLoading(Boolean(selectedExamId));
     setMarksLoading(Boolean(activeTab === "marks" && selectedExamId && selectedSubjectId));
-    setResultsLoading(Boolean(activeTab === "results" && !selfService && selectedClassId && selectedExamId));
+    setResultsLoading(Boolean(activeTab === "results" && !selfService && selectedClassId && selectedResultExamId));
     setReportLoading(Boolean(activeTab === "results" && selfService));
     setRefresh((value) => value + 1);
   };
@@ -268,18 +326,26 @@ export default function ExamsPage() {
     if (tab === "marks") setMarksLoading(Boolean(selectedExamId && selectedSubjectId));
     if (tab === "results") {
       if (selfService) setReportLoading(true);
-      else setResultsLoading(Boolean(selectedClassId && selectedExamId));
+      else setResultsLoading(Boolean(selectedClassId && selectedResultExamId));
     }
+    if (tab === "reportCards") setReportStudentsLoading(Boolean(reportClassId));
   };
   const selectExam = (examId) => {
     setSelectedExamId(examId);
     setSelectedSubjectId("");
+    setSchedule([]);
+    setScheduleError("");
+    setMarks([]);
+    setMarksError("");
     setScheduleLoading(Boolean(examId));
     setMarksLoading(false);
   };
   const selectResultExam = (examId) => {
-    setSelectedExamId(examId);
+    setSelectedResultExamId(examId);
     setResultsLoading(Boolean(examId && selectedClassId));
+    setClassResults([]);
+    setResultsError("");
+    setResultReadiness(null);
     if (!examId) setResultSummary(null);
   };
   const runPromise = async (promise, messages, onSuccess = refreshPage) => {
@@ -374,9 +440,15 @@ export default function ExamsPage() {
   const markRows = marks.map((mark) => ({
     ...mark,
     entered: mark.isAbsent || (mark.marksObtained !== "" && mark.marksObtained !== null && mark.marksObtained !== undefined),
-    error: !mark.isAbsent && mark.marksObtained !== "" && Number(mark.marksObtained) > (schedule.find((item) => item.subjectId?._id === selectedSubjectId)?.maxMarks || 0)
-      ? `Maximum is ${schedule.find((item) => item.subjectId?._id === selectedSubjectId)?.maxMarks}`
-      : "",
+    error: mark.isAbsent
+      ? ""
+      : mark.marksObtained === "" || mark.marksObtained === null || mark.marksObtained === undefined
+        ? "Enter marks or mark absent"
+        : !Number.isFinite(Number(mark.marksObtained)) || Number(mark.marksObtained) < 0
+          ? "Marks must be zero or greater"
+          : Number(mark.marksObtained) > (schedule.find((item) => item.subjectId?._id === selectedSubjectId)?.maxMarks || 0)
+            ? `Maximum is ${schedule.find((item) => item.subjectId?._id === selectedSubjectId)?.maxMarks}`
+            : "",
   }));
   const enteredMarks = markRows.filter((item) => item.entered).length;
   const marksSchedule = schedule.find((item) => item.subjectId?._id === selectedSubjectId);
@@ -384,7 +456,7 @@ export default function ExamsPage() {
     item.studentId === studentId ? { ...item, ...update } : item
   )));
   const saveMarks = async () => {
-    if (!selectedExamId || !selectedSubjectId || markRows.some((item) => item.error)) return;
+    if (!selectedExamId || !selectedSubjectId || !marks.length || markRows.some((item) => item.error)) return;
     setMarksSaving(true);
     await runPromise(
       API.post(`/exams/${selectedExamId}/marks`, {
@@ -456,11 +528,14 @@ export default function ExamsPage() {
       setReportBusy(false);
     }
   };
-  const downloadClassReports = async () => {
+  const downloadClassReports = async (
+    classId = selectedClassId,
+    examId = selectedResultExamId,
+  ) => {
     setReportBusy(true);
     try {
-      const response = await API.get(`/results/class/${selectedClassId}/report-cards`, { params: { examId: selectedExamId } });
-      await downloadReportCardsPdf(response.data.data, `${className(exams.find((exam) => exam._id === selectedExamId))}-report-cards`);
+      const response = await API.get(`/results/class/${classId}/report-cards`, { params: { examId } });
+      await downloadReportCardsPdf(response.data.data, `${className(exams.find((exam) => exam._id === examId))}-report-cards`);
       notify.success("Class report cards downloaded");
     } catch (error) {
       notify.error(error.response?.data?.message || error.message || "Unable to download class report cards");
@@ -468,6 +543,48 @@ export default function ExamsPage() {
       setReportBusy(false);
     }
   };
+  const loadStudentReportCard = async () => {
+    const response = await API.get(`/results/student/${reportStudentId}/report-card`, {
+      params: { examId: reportExamId },
+    });
+    return response.data.data;
+  };
+  const viewStudentReportCard = async () => {
+    setReportBusy(true);
+    try {
+      const card = await loadStudentReportCard();
+      setReportCardData(card);
+      setReportCardDialog(true);
+    } catch (error) {
+      notify.error(error.response?.data?.message || "Unable to load report card");
+    } finally {
+      setReportBusy(false);
+    }
+  };
+  const downloadSelectedReportCard = async () => {
+    setReportBusy(true);
+    try {
+      const card = await loadStudentReportCard();
+      await downloadReportCardsPdf([card], "student-report-card");
+      notify.success("Report card downloaded");
+    } catch (error) {
+      notify.error(error.response?.data?.message || error.message || "Unable to download report card");
+    } finally {
+      setReportBusy(false);
+    }
+  };
+  const calculateSelectedResults = () => runPromise(
+    API.post(`/results/exams/${selectedResultExamId}/calculate`),
+    {
+      loading: "Calculating results...",
+      success: "Results calculated. Review the class results before publishing.",
+      error: (error) => error.response?.data?.message || "Unable to calculate results",
+    },
+    () => {
+      setResultsLoading(true);
+      setRefresh((value) => value + 1);
+    },
+  );
 
   const examColumns = [
     { field: "name", header: "Exam", sortable: true, style: { minWidth: "14rem" } },
@@ -476,6 +593,16 @@ export default function ExamsPage() {
     { field: "startDate", header: "Start date", body: (row) => <DateCell value={row.startDate} />, style: { minWidth: "10rem" } },
     { field: "endDate", header: "End date", body: (row) => <DateCell value={row.endDate} />, style: { minWidth: "10rem" } },
     { field: "status", header: "Status", body: (row) => <StatusBadge tone={examStatusTone(row.status)}>{row.status.replace("_", " ")}</StatusBadge>, style: { minWidth: "10rem" } },
+    {
+      field: "nextStep",
+      header: "Next step",
+      body: (row) => row.status === "marks_entry"
+        ? "Calculate results, then Publish"
+        : row.status === "published"
+          ? "Results published"
+          : "Add schedule and enter marks",
+      style: { minWidth: "14rem" },
+    },
   ];
   const scheduleColumns = [
     { field: "subjectId.name", header: "Subject", body: (row) => row.subjectId?.name || "—", style: { minWidth: "14rem" } },
@@ -492,14 +619,14 @@ export default function ExamsPage() {
     { field: "weightedTotal", header: "Weighted", body: (row) => <span className="tabular-nums">{row.weightedTotal == null ? "—" : `${row.weightedTotal}%`}</span>, style: { minWidth: "8rem" } },
     { field: "grade", header: "Grade", body: (row) => <StatusBadge tone={row.isPassed ? "success" : "danger"}>{row.grade}</StatusBadge>, style: { minWidth: "7rem" } },
     { field: "isPassed", header: "Result", body: (row) => <StatusBadge tone={row.isPassed ? "success" : "danger"}>{row.isPassed ? "Pass" : "Fail"}</StatusBadge>, style: { minWidth: "7rem" } },
-    { field: "reportCard", header: "Report card", body: (row) => (
+    { field: "reportCard", header: "Report card", body: (row) => selectedResultExam?.status === "published" ? (
       <IconButton
         icon={<FiDownload aria-hidden="true" />}
         aria-label={`Download report card for ${row.name}`}
         disabled={reportBusy}
-        onClick={() => downloadStudentReport(row.studentId, selectedExamId)}
+        onClick={() => downloadStudentReport(row.studentId, selectedResultExamId)}
       />
-    ), style: { minWidth: "8rem" } },
+    ) : <span className="text-muted">Available after publishing</span>, style: { minWidth: "12rem" } },
   ];
   const scheduleActions = canCreate && !readOnly ? {
     edit: openScheduleDialog,
@@ -510,6 +637,62 @@ export default function ExamsPage() {
   } : undefined;
   const selectedExam = exams.find((exam) => exam._id === selectedExamId);
   const marksReadOnly = readOnly || selectedExam?.status === "published";
+  const needsSetup = !loading && !pageError &&
+    (!gradingSchemes.length || !examTypes.length || !exams.length);
+  const firstExam = exams[0];
+  const setupSteps = [
+    {
+      title: "1. Create a grading scheme",
+      complete: gradingSchemes.length > 0,
+      description: "Define grade ranges before publishing results.",
+      action: () => openSchemeDialog(),
+      actionLabel: gradingSchemes.length ? "Manage schemes" : "Add grading scheme",
+      disabled: !canCreate || readOnly,
+    },
+    {
+      title: "2. Add exam types",
+      complete: examTypes.length > 0,
+      description: "Set up types such as Unit Test or Final.",
+      action: () => openTypeDialog(),
+      actionLabel: examTypes.length ? "Manage types" : "Add exam type",
+      disabled: !canCreate || readOnly,
+    },
+    {
+      title: "3. Create an exam",
+      complete: exams.length > 0,
+      description: "Choose an exam type, class, and dates.",
+      action: () => openExamDialog(),
+      actionLabel: exams.length ? "Create another" : "Create exam",
+      disabled: !canCreate || readOnly,
+    },
+    {
+      title: "4. Add the exam schedule",
+      complete: schedule.length > 0,
+      description: "Add subjects, dates, and marks limits.",
+      action: () => {
+        if (!selectedExamId && firstExam) selectExam(firstExam._id);
+        changeTab("schedule");
+      },
+      actionLabel: "Open schedule",
+      disabled: !firstExam || !canCreate || readOnly,
+    },
+    {
+      title: "5. Enter marks",
+      complete: selectedExam?.status === "marks_entry",
+      description: "Enter marks for students after scheduling subjects.",
+      action: () => changeTab("marks"),
+      actionLabel: "Open marks entry",
+      disabled: !selectedExamId || !schedule.length || !canEdit || readOnly,
+    },
+    {
+      title: "6. Publish results",
+      complete: exams.some((exam) => exam.status === "published"),
+      description: "Publish after marks are complete and reviewed.",
+      action: () => setConfirmAction({ exam: selectedExam, action: "publish" }),
+      actionLabel: "Publish results",
+      disabled: !selectedExam || selectedExam.status !== "marks_entry" || !canEdit || readOnly,
+    },
+  ];
 
   return (
     <section className="min-h-full animate-fade-in space-y-6 p-4 sm:p-6 lg:p-8">
@@ -526,6 +709,26 @@ export default function ExamsPage() {
         <StatCard label="Published exams" value={counts.published} icon={<FiAward />} loading={loading} />
       </div>
       <Tabs tabs={visibleTabs} value={activeTabForRender} onChange={changeTab} />
+
+      {needsSetup && activeTabForRender === "exams" && (
+        <Card className="p-5 sm:p-6">
+          <div className="mb-4">
+            <h2 className="font-semibold text-[var(--color-text)]">Exam setup checklist</h2>
+            <p className="mt-1 text-sm text-muted">Follow these steps to schedule exams and publish results.</p>
+          </div>
+          <ol className="space-y-3">
+            {setupSteps.map((step) => (
+              <li key={step.title} className="flex flex-wrap items-center justify-between gap-3 rounded-control border border-[var(--color-border)] p-3">
+                <div>
+                  <p className="text-sm font-semibold text-[var(--color-text)]">{step.title}{step.complete ? " · Done" : ""}</p>
+                  <p className="mt-1 text-xs text-muted">{step.description}</p>
+                </div>
+                <SecondaryButton disabled={step.disabled} onClick={step.action}>{step.actionLabel}</SecondaryButton>
+              </li>
+            ))}
+          </ol>
+        </Card>
+      )}
 
       {activeTabForRender === "exams" && (
         <PremiumDataTable
@@ -551,7 +754,7 @@ export default function ExamsPage() {
             canEdit: (exam) => exam.status !== "published",
             canDelete: (exam) => exam.status !== "published",
             getLabel: (exam) => exam.name,
-            moreActions: (exam) => !canCreate || readOnly ? [] : exam.status === "published"
+            moreActions: (exam) => !canEdit || readOnly ? [] : exam.status === "published"
               ? [
                   { label: "Unpublish", onSelect: () => setConfirmAction({ exam, action: "unpublish" }) },
                   { label: "Unlock marks", onSelect: () => setConfirmAction({ exam, action: "unlock" }) },
@@ -567,9 +770,9 @@ export default function ExamsPage() {
         <PremiumDataTable
           permissionModule="exams"
           columns={scheduleColumns}
-          data={schedule}
-          loading={scheduleLoading || loading}
-          error={scheduleError}
+          data={selectedExam ? schedule : []}
+          loading={Boolean(selectedExamId) && (scheduleLoading || loading)}
+          error={selectedExam ? scheduleError : ""}
           onRetry={refreshPage}
           title="Exam schedule"
           subtitle={selectedExam ? `${selectedExam.name} · ${className(selectedExam)}` : "Select an exam to manage its subjects and times."}
@@ -584,8 +787,8 @@ export default function ExamsPage() {
           onAdd={canCreate && !readOnly && selectedExam ? () => openScheduleDialog() : undefined}
           addLabel="Add subject"
           rowActions={scheduleActions}
-          emptyTitle="No scheduled subjects"
-          emptyMessage="Choose an exam and add subjects, dates, and marks limits."
+          emptyTitle={selectedExam ? "No scheduled subjects" : "Select an exam"}
+          emptyMessage={selectedExam ? "Add the subjects and dates for this exam." : "Choose an exam above to view or manage its schedule."}
         />
       )}
 
@@ -641,15 +844,18 @@ export default function ExamsPage() {
                 </label>
               ), style: { minWidth: "8rem" } },
               { field: "remarks", header: "Remarks", body: (row) => (
-                <input
-                  type="text"
-                  aria-label={`Remarks for ${row.name}`}
-                  maxLength="500"
-                  value={row.remarks}
-                  disabled={marksReadOnly}
-                  onChange={(event) => updateMark(row.studentId, { remarks: event.target.value })}
-                  className="premium-form-control h-10 min-w-36 rounded-[var(--radius-control)] border px-3 text-sm outline-none"
-                />
+                <div>
+                  <input
+                    type="text"
+                    aria-label={`Remarks for ${row.name}`}
+                    maxLength="500"
+                    value={row.remarks}
+                    disabled={marksReadOnly}
+                    onChange={(event) => updateMark(row.studentId, { remarks: event.target.value })}
+                    className="premium-form-control h-10 min-w-36 rounded-[var(--radius-control)] border px-3 text-sm outline-none"
+                  />
+                  <span className="mt-1 block text-xs text-muted">Optional comment for this subject, shown on the report card.</span>
+                </div>
               ), style: { minWidth: "12rem" } },
             ]}
             data={markRows}
@@ -698,22 +904,53 @@ export default function ExamsPage() {
             <div className="grid gap-4 rounded-card border border-[var(--color-border)] bg-[var(--color-card)] p-4 sm:grid-cols-3 sm:p-6">
               <Select label="Class *" required value={selectedClassId} onChange={(event) => {
                 const classId = event.target.value;
-                const firstExam = publishedExams.find((exam) => exam.classId?._id === classId);
                 setSelectedClassId(classId);
-                setSelectedExamId(firstExam?._id || "");
-                setResultsLoading(Boolean(classId && firstExam));
+                const currentExam = exams.find((exam) =>
+                  exam._id === selectedResultExamId &&
+                  exam.classId?._id === classId &&
+                  ["marks_entry", "published"].includes(exam.status),
+                );
+                setSelectedResultExamId(currentExam?._id || "");
+                setResultsLoading(Boolean(currentExam));
                 setResultsError("");
-                if (!classId || !firstExam) setResultSummary(null);
+                setResultReadiness(null);
+                setClassResults([]);
+                if (!classId || !currentExam) setResultSummary(null);
               }}>
                 <option value="">Select class</option>
                 {classes.map((schoolClass) => <option key={schoolClass._id} value={schoolClass._id}>{schoolClass.className} · {schoolClass.section}</option>)}
               </Select>
-              <Select label="Published exam *" required value={selectedExamId} onChange={(event) => selectResultExam(event.target.value)}>
+              <Select label="Exam to review *" required value={selectedResultExamId} onChange={(event) => selectResultExam(event.target.value)}>
                 <option value="">Select exam</option>
                 {resultExams.map((exam) => <option key={exam._id} value={exam._id}>{exam.name}</option>)}
               </Select>
-              <div className="flex items-end justify-end">
-                <SecondaryButton icon={<FiDownload aria-hidden="true" />} disabled={!selectedClassId || !selectedExamId || !canExportResults || reportBusy} loading={reportBusy} onClick={downloadClassReports}>Download class PDFs</SecondaryButton>
+              <div className="self-center text-sm text-muted">
+                <ExamMarksReadiness readiness={resultReadiness} />
+              </div>
+              <div className="flex flex-wrap items-end justify-end gap-2">
+                {selectedResultExam?.status === "marks_entry" && (
+                  <>
+                    <SecondaryButton disabled={!selectedResultExamId || !resultReadiness?.ready || !canEdit || readOnly} onClick={calculateSelectedResults}>
+                      Calculate results
+                    </SecondaryButton>
+                    <PrimaryButton
+                      disabled={!classResults.length || !canEdit || readOnly}
+                      onClick={() => setConfirmAction({ exam: selectedResultExam, action: "publish" })}
+                    >
+                      Publish results
+                    </PrimaryButton>
+                  </>
+                )}
+                {selectedResultExam?.status === "published" && (
+                  <SecondaryButton
+                    icon={<FiDownload aria-hidden="true" />}
+                    disabled={!selectedClassId || !canExportResults || reportBusy}
+                    loading={reportBusy}
+                    onClick={() => downloadClassReports(selectedClassId, selectedResultExamId)}
+                  >
+                    Download class PDFs
+                  </SecondaryButton>
+                )}
               </div>
             </div>
             <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
@@ -725,20 +962,107 @@ export default function ExamsPage() {
             <PremiumDataTable
               permissionModule="results"
               columns={resultColumns}
-              data={selectedClassId && selectedExamId ? classResults : []}
+              data={selectedClassId && selectedResultExamId ? classResults : []}
               loading={resultsLoading}
               error={resultsError}
               onRetry={() => setRefresh((value) => value + 1)}
               title="Class results"
-              subtitle={selectedExam ? `${selectedExam.name} · ${className(selectedExam)}` : "Choose a class and published exam."}
+              subtitle={selectedResultExam ? `${selectedResultExam.name} · ${className(selectedResultExam)} · ${selectedResultExam.status.replace("_", " ")}` : "Choose a class and exam to calculate or review results."}
               searchPlaceholder="Search students"
               globalFilterFields={["name", "admissionNo", "grade"]}
-              onExport={() => downloadCsv(classResults, `${selectedExam?.name || "exam"}-results`)}
-              emptyTitle="No published results"
-              emptyMessage="Results become available after all marks are entered and the exam is published."
+              onExport={() => downloadCsv(classResults, `${selectedResultExam?.name || "exam"}-results`)}
+              emptyTitle={!selectedResultExamId ? "Select an exam" : "No calculated results"}
+              emptyMessage={!selectedResultExamId
+                ? "Choose an exam in marks entry or one that has been published."
+                : selectedResultExam?.status === "marks_entry"
+                  ? "Calculate results after all marks are entered, then review them before publishing."
+                  : "No results are available for this published exam."}
             />
           </>
         )
+      )}
+
+      {activeTabForRender === "reportCards" && (
+        <div className="space-y-4">
+          <Card className="grid gap-4 p-4 sm:grid-cols-2 sm:p-6 lg:grid-cols-4">
+            <Select label="Class *" required value={reportClassId} onChange={(event) => {
+              const classId = event.target.value;
+              setReportClassId(classId);
+              setReportExamId("");
+              setReportStudentId("");
+              setReportStudents([]);
+              setReportStudentsError("");
+              setReportStudentsLoading(Boolean(classId));
+              setReportCardData(null);
+            }}>
+              <option value="">Select class</option>
+              {classes.filter((schoolClass) => publishedExams.some((exam) => exam.classId?._id === schoolClass._id))
+                .map((schoolClass) => <option key={schoolClass._id} value={schoolClass._id}>{schoolClass.className} · {schoolClass.section}</option>)}
+            </Select>
+            <Select label="Published exam *" required value={reportExamId} onChange={(event) => {
+              setReportExamId(event.target.value);
+              setReportStudentId("");
+              setReportCardData(null);
+            }}>
+              <option value="">Select exam</option>
+              {reportCardExams.map((exam) => <option key={exam._id} value={exam._id}>{exam.name}</option>)}
+            </Select>
+            <Select label="Student *" required value={reportStudentId} disabled={!reportClassId || reportStudentsLoading} onChange={(event) => {
+              setReportStudentId(event.target.value);
+              setReportCardData(null);
+            }}>
+              <option value="">{reportStudentsLoading ? "Loading students..." : "Select student"}</option>
+              {reportStudents.map((student) => <option key={student._id} value={student._id}>{student.userId?.name || "Student"} · {student.admissionNo || student.rollNumber || ""}</option>)}
+            </Select>
+            <div className="flex flex-wrap items-end gap-2">
+              <SecondaryButton
+                icon={<FiDownload aria-hidden="true" />}
+                disabled={!reportClassId || !reportExamId || !canExportResults || reportBusy}
+                loading={reportBusy}
+                onClick={() => downloadClassReports(reportClassId, reportExamId)}
+              >
+                Download class PDFs
+              </SecondaryButton>
+              <SecondaryButton disabled={!reportStudentId || !reportExamId || reportBusy} loading={reportBusy} onClick={viewStudentReportCard}>
+                View report card
+              </SecondaryButton>
+              <PrimaryButton disabled={!reportStudentId || !reportExamId || reportBusy} loading={reportBusy} onClick={downloadSelectedReportCard}>
+                Download PDF
+              </PrimaryButton>
+            </div>
+            {reportStudentsError && (
+              <div className="flex items-center gap-3 text-sm text-danger sm:col-span-2 lg:col-span-4" role="alert">
+                <span>{reportStudentsError}</span>
+                <SecondaryButton onClick={() => {
+                  setReportStudentsLoading(true);
+                  setRefresh((value) => value + 1);
+                }}>Retry</SecondaryButton>
+              </div>
+            )}
+            {!reportClassId && <p className="text-sm text-muted sm:col-span-2 lg:col-span-4">Choose a class with a published exam to list its enrolled students.</p>}
+            {reportClassId && !reportStudentsLoading && !reportStudentsError && reportStudents.length === 0 && (
+              <p className="text-sm text-muted sm:col-span-2 lg:col-span-4">No active students are enrolled in this class for the selected academic year.</p>
+            )}
+          </Card>
+          <PremiumDataTable
+            permissionModule="results"
+            columns={[
+              { field: "name", header: "Exam", body: (exam) => exam.name, style: { minWidth: "14rem" } },
+              { field: "classId", header: "Class", body: (exam) => className(exam), style: { minWidth: "12rem" } },
+              { field: "startDate", header: "Date", body: (exam) => <DateCell value={exam.startDate} />, style: { minWidth: "10rem" } },
+              { field: "status", header: "Status", body: () => <StatusBadge tone="success">Published</StatusBadge>, style: { minWidth: "8rem" } },
+            ]}
+            data={reportCardExams}
+            loading={loading}
+            error={pageError}
+            onRetry={refreshPage}
+            title="Published exams"
+            subtitle="Select an exam, class, and student to view or download report cards."
+            searchPlaceholder="Search published exams"
+            emptyTitle="No published exams"
+            emptyMessage="Published exams will appear here when results are ready."
+          />
+        </div>
       )}
 
       {activeTabForRender === "settings" && (
@@ -798,6 +1122,56 @@ export default function ExamsPage() {
         </div>
       )}
 
+      <ViewDialog
+        visible={reportCardDialog}
+        onHide={() => setReportCardDialog(false)}
+        title={`${reportCardData?.student?.name || "Student"} · Report card`}
+        subtitle={`${reportCardData?.academicYear || ""} · ${reportCardData?.results?.[0]?.examId?.name || ""}`}
+        status={reportCardData?.results?.[0] && (
+          <StatusBadge tone={reportCardData.results[0].isPassed ? "success" : "danger"}>
+            {reportCardData.results[0].percentage}% · {reportCardData.results[0].grade}
+          </StatusBadge>
+        )}
+        size="lg"
+      >
+        {reportCardData?.results?.[0] ? (
+          <div className="space-y-4">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <p className="text-sm text-muted">Class <span className="font-medium text-[var(--color-text)]">{reportCardData.student.className} {reportCardData.student.section}</span></p>
+              <p className="text-sm text-muted">Rank <span className="font-medium text-[var(--color-text)]">{reportCardData.results[0].rank}</span></p>
+              <p className="text-sm text-muted">Total <span className="font-medium text-[var(--color-text)]">{reportCardData.results[0].total} / {reportCardData.results[0].maxTotal}</span></p>
+              <p className="text-sm text-muted">Attendance <span className="font-medium text-[var(--color-text)]">{reportCardData.attendance?.percentage || 0}%</span></p>
+            </div>
+            <div className="overflow-x-auto rounded-control border border-[var(--color-border)]">
+              <table className="w-full min-w-[36rem] text-left text-sm">
+                <thead className="bg-[var(--color-surface)] text-muted">
+                  <tr>
+                    <th className="px-3 py-2 font-medium">Subject</th>
+                    <th className="px-3 py-2 font-medium">Marks</th>
+                    <th className="px-3 py-2 font-medium">Grade</th>
+                    <th className="px-3 py-2 font-medium">Result</th>
+                    <th className="px-3 py-2 font-medium">Remarks</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {reportCardData.results[0].subjects.map((subject) => (
+                    <tr key={subject.scheduleId || subject.subjectId?._id} className="border-t border-[var(--color-border)]">
+                      <td className="px-3 py-2">{subject.subjectId?.name || "Subject"}</td>
+                      <td className="px-3 py-2 tabular-nums">{subject.marksObtained} / {subject.maxMarks}</td>
+                      <td className="px-3 py-2">{subject.grade || "—"}</td>
+                      <td className="px-3 py-2">{subject.isPassed ? "Pass" : "Fail"}</td>
+                      <td className="px-3 py-2">{subject.remarks || "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        ) : (
+          <p className="text-sm text-muted">No report-card results are available for this exam.</p>
+        )}
+      </ViewDialog>
+
       <FormDialog
         key={`${examDialog}-${editingExam?._id || "new"}`}
         visible={examDialog}
@@ -809,7 +1183,7 @@ export default function ExamsPage() {
         onSubmit={saveExam}
         submitLabel={editingExam ? "Save changes" : "Create exam"}
       >
-        <Input label="Exam name *" required maxLength={120} value={examForm.name} onChange={(event) => setExamForm((current) => ({ ...current, name: event.target.value }))} placeholder="e.g. Mathematics Unit Test" />
+        <EntityNameInput label="Exam name *" required value={examForm.name} onChange={(event) => setExamForm((current) => ({ ...current, name: event.target.value }))} placeholder="e.g. Mathematics Unit Test" />
         <Select label="Exam type *" required value={examForm.examTypeId} onChange={(event) => setExamForm((current) => ({ ...current, examTypeId: event.target.value }))}>
           <option value="">Select exam type</option>
           {examTypes.filter((type) => type.isActive).map((type) => <option key={type._id} value={type._id}>{type.name} · {type.weightage}%</option>)}
@@ -818,11 +1192,14 @@ export default function ExamsPage() {
           <option value="">Select class</option>
           {classes.map((schoolClass) => <option key={schoolClass._id} value={schoolClass._id}>{schoolClass.className} · {schoolClass.section}</option>)}
         </Select>
-        <Select label="Status *" required value={examForm.status} onChange={(event) => setExamForm((current) => ({ ...current, status: event.target.value }))}>
-          <option value="draft">Draft</option>
-          <option value="ongoing">Ongoing</option>
-          <option value="marks_entry">Marks entry</option>
-        </Select>
+        <div>
+          <Select label="Status *" required value={examForm.status} onChange={(event) => setExamForm((current) => ({ ...current, status: event.target.value }))}>
+            <option value="draft">Draft</option>
+            <option value="ongoing">Ongoing</option>
+            <option value="marks_entry">Marks entry</option>
+          </Select>
+          <p className="mt-1.5 text-xs text-muted">Draft: setup only. Ongoing: exam is in progress. Marks entry: accept marks. Published: results are finalized and visible.</p>
+        </div>
         <Input label="Start date *" required type="date" min={shortDate(selectedYear?.startDate)} max={shortDate(selectedYear?.endDate)} value={examForm.startDate} onChange={(event) => setExamForm((current) => ({ ...current, startDate: event.target.value }))} />
         <Input label="End date *" required type="date" min={examForm.startDate || shortDate(selectedYear?.startDate)} max={shortDate(selectedYear?.endDate)} value={examForm.endDate} onChange={(event) => setExamForm((current) => ({ ...current, endDate: event.target.value }))} />
       </FormDialog>
@@ -852,17 +1229,26 @@ export default function ExamsPage() {
         visible={typeDialog}
         onHide={() => setTypeDialog(false)}
         title={editingType ? "Edit exam type" : "Add exam type"}
-        subtitle="Active exam type weightages may total up to 100%."
+        subtitle={`Active exam type weightages must total 100% before results can be calculated (currently ${Number(activeWeightTotal.toFixed(2))}%).`}
         saving={saving}
         onSubmit={saveType}
       >
-        <Input label="Name *" required maxLength={80} value={typeForm.name} onChange={(event) => setTypeForm((current) => ({ ...current, name: event.target.value }))} />
-        <Input label="Weightage *" required type="number" min="0" max="100" step="0.01" value={typeForm.weightage} onChange={(event) => setTypeForm((current) => ({ ...current, weightage: Number(event.target.value) }))} />
-        <Input label="Display order" type="number" min="0" max="1000" value={typeForm.order} onChange={(event) => setTypeForm((current) => ({ ...current, order: Number(event.target.value) }))} />
-        <label className="flex items-center gap-2 text-sm font-medium text-[var(--color-text)]">
-          <input type="checkbox" checked={typeForm.isActive} onChange={(event) => setTypeForm((current) => ({ ...current, isActive: event.target.checked }))} />
-          Active
-        </label>
+        <EntityNameInput label="Name *" required value={typeForm.name} onChange={(event) => setTypeForm((current) => ({ ...current, name: event.target.value }))} />
+        <div>
+          <Input label="Weightage *" required type="number" min="0" max="100" step="0.01" value={typeForm.weightage} onChange={(event) => setTypeForm((current) => ({ ...current, weightage: Number(event.target.value) }))} />
+          <p className="mt-1.5 text-xs text-muted">Share of the overall result used for weighted calculations.</p>
+        </div>
+        <div>
+          <Input label="Display order" type="number" min="0" max="1000" value={typeForm.order} onChange={(event) => setTypeForm((current) => ({ ...current, order: Number(event.target.value) }))} />
+          <p className="mt-1.5 text-xs text-muted">Lower numbers appear earlier in the exam type list.</p>
+        </div>
+        <div>
+          <label className="flex items-center gap-2 text-sm font-medium text-[var(--color-text)]">
+            <input type="checkbox" checked={typeForm.isActive} onChange={(event) => setTypeForm((current) => ({ ...current, isActive: event.target.checked }))} />
+            Active
+          </label>
+          <p className="mt-1.5 text-xs text-muted">Only active exam types can be selected for new exams.</p>
+        </div>
       </FormDialog>
 
       <FormDialog
@@ -875,7 +1261,7 @@ export default function ExamsPage() {
         saving={saving}
         onSubmit={saveScheme}
       >
-        <Input label="Scheme name *" required maxLength={80} value={schemeForm.name} onChange={(event) => setSchemeForm((current) => ({ ...current, name: event.target.value }))} />
+        <EntityNameInput label="Scheme name *" required value={schemeForm.name} onChange={(event) => setSchemeForm((current) => ({ ...current, name: event.target.value }))} />
         <Input label="Pass percentage *" required type="number" min="0" max="100" step="0.01" value={schemeForm.passPercentage} onChange={(event) => setSchemeForm((current) => ({ ...current, passPercentage: Number(event.target.value) }))} />
         <label className="flex items-center gap-2 text-sm font-medium text-[var(--color-text)] md:col-span-2">
           <input type="checkbox" checked={schemeForm.isDefault} onChange={(event) => setSchemeForm((current) => ({ ...current, isDefault: event.target.checked }))} />

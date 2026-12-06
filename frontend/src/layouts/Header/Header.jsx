@@ -10,7 +10,7 @@ import NotificationBell from "../../components/Notifications/NotificationBell";
 import NotificationDropdown from "../../components/Notifications/NotificationDropdown";
 import IconButton from "../../components/UI/IconButton";
 import SearchInput from "../../components/ui/SearchInput";
-import { FiBell, FiCalendar, FiChevronDown, FiChevronLeft, FiLogOut, FiMenu, FiMoon, FiSearch, FiSettings, FiSun, FiUser, FiX } from "react-icons/fi";
+import { FiCalendar, FiChevronDown, FiChevronLeft, FiLogOut, FiMenu, FiMoon, FiSearch, FiSettings, FiSun, FiUser, FiX } from "react-icons/fi";
 import { setTheme } from "../../utils/theme";
 import { hasPermission, usePermission } from "../../features/auth/permissions";
 import {
@@ -94,6 +94,7 @@ export default function Header({ onOpenMenu, platform = false }) {
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [branches, setBranches] = useState([]);
+  const [schoolName, setSchoolName] = useState("");
   const [selectedBranchId, setSelectedBranchId] = useState(
     () => localStorage.getItem("branchId") || "",
   );
@@ -110,6 +111,33 @@ export default function Header({ onOpenMenu, platform = false }) {
       years.find((year) => new Date(year.startDate) <= new Date() && new Date(year.endDate) >= new Date()),
     [years, selectedYearId],
   );
+
+  useEffect(() => {
+    if (!userId || platform) return undefined;
+    let active = true;
+    const applyBranding = (branding) => {
+      if (active) setSchoolName(branding?.schoolName || branding?.identityName || "");
+    };
+    const loadBranding = async (savedBranding) => {
+      if (savedBranding) {
+        applyBranding(savedBranding);
+        return;
+      }
+      try {
+        const response = await API.get(isPortalUser ? "/portal/identity" : "/school-settings/branding");
+        applyBranding(response.data.data);
+      } catch (error) {
+        if (active) notify.error(error.response?.data?.message || "Unable to load school branding");
+      }
+    };
+    const handleBrandingUpdated = (event) => loadBranding(event.detail);
+    loadBranding();
+    window.addEventListener("school-branding-updated", handleBrandingUpdated);
+    return () => {
+      active = false;
+      window.removeEventListener("school-branding-updated", handleBrandingUpdated);
+    };
+  }, [isPortalUser, platform, user?.branchId, userId]);
 
   useEffect(() => {
     if (!userId || !canViewAcademicYear) return undefined;
@@ -249,7 +277,11 @@ export default function Header({ onOpenMenu, platform = false }) {
   );
 
   return (
-    <div className="flex h-full min-w-0 items-center justify-end gap-3 px-3 sm:px-5">
+    <div
+      role="group"
+      aria-label={schoolName ? `${schoolName} header controls` : "School header controls"}
+      className="flex h-full min-w-0 items-center justify-end gap-3 px-3 sm:px-5"
+    >
       <IconButton
         icon={<FiMenu aria-hidden="true" />}
         aria-label="Open navigation"
@@ -379,39 +411,10 @@ export default function Header({ onOpenMenu, platform = false }) {
         </div>
       )}
 
-      {platform ? (
-        <div ref={notifRef} className="relative shrink-0">
-          <IconButton
-            icon={<FiBell aria-hidden="true" />}
-            aria-label="Platform notifications"
-            aria-haspopup="dialog"
-            aria-expanded={showNotif}
-            onClick={() => setShowNotif((previous) => !previous)}
-          />
-          {showNotif && (
-            <section
-              role="dialog"
-              aria-label="Platform notifications"
-              className="absolute right-0 top-full z-[1300] mt-3 w-[min(26rem,calc(100vw-2rem))] rounded-xl border border-[var(--color-border)] bg-[var(--color-card)] p-5 shadow-dropdown"
-            >
-              <h2 className="font-semibold text-[var(--color-text)]">Notifications</h2>
-              <p className="mt-2 text-sm text-muted">No platform notifications yet.</p>
-            </section>
-          )}
-        </div>
-      ) : isPortalUser ? (
-        <IconButton
-          icon={<FiBell aria-hidden="true" />}
-          aria-label="Notifications"
-          onClick={() => navigate("/portal/notifications")}
-          className="shrink-0"
-        />
-      ) : (
-        <div ref={notifRef} className="relative shrink-0">
-          <NotificationBell onClick={() => setShowNotif((previous) => !previous)} />
-          {showNotif && <NotificationDropdown onNavigate={() => setShowNotif(false)} />}
-        </div>
-      )}
+      <div ref={notifRef} className="relative shrink-0">
+        <NotificationBell onClick={() => setShowNotif((previous) => !previous)} />
+        {showNotif && <NotificationDropdown onNavigate={() => setShowNotif(false)} />}
+      </div>
 
       <div ref={profileRef} className="relative shrink-0">
         <button

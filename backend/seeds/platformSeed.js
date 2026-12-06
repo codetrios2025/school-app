@@ -1,0 +1,198 @@
+require("dotenv").config();
+const ModuleCatalog = require("../models/ModuleCatalog");
+const PlatformRole = require("../models/PlatformRole");
+const PlatformSystemSettings = require("../models/PlatformSystemSettings");
+const Role = require("../models/Role");
+const { PLATFORM_ROLE_DEFINITIONS } = require("../constants/platformPermissions");
+const { SYSTEM_ROLE_DEFINITIONS } = require("../constants/rolePermissions");
+
+const moduleDefinitions = [
+  ["dashboard", "Dashboard", "School and organization overview.", "Core", "enabled"],
+  ["classes", "Classes", "Manage classes and sections.", "Academics", "enabled"],
+  ["subjects", "Subjects", "Manage subjects and curriculum.", "Academics", "enabled"],
+  ["students", "Students", "Manage student records.", "People", "enabled"],
+  ["teachers", "Teachers", "Manage teacher records.", "People", "enabled"],
+  ["assignments", "Assignments", "Create and track class assignments.", "Academics", "enabled"],
+  ["attendance", "Attendance", "Record student attendance.", "Academics", "enabled"],
+  ["attendance_reports", "Attendance Reports", "Review attendance summaries.", "Reports", "enabled"],
+  ["fees", "Fees", "Manage student fees and collections.", "Finance", "enabled"],
+  ["notifications", "Notifications", "Send and manage school notifications.", "Communication", "enabled"],
+  ["settings", "School Settings", "Configure school and branch settings.", "Administration", "enabled"],
+  ["roles", "Roles & Permissions", "Manage school roles and permissions.", "Administration", "enabled"],
+  ["academic_year", "Academic Year", "Manage organization academic years.", "Academics", "enabled"],
+  ["exams", "Exams", "Manage examinations and schedules.", "Academics", "enabled"],
+  ["timetable", "Timetable", "Manage class timetables.", "Academics", "enabled"],
+  ["portal", "Parent & Student Portal", "Provide portal access to families.", "Portal", "enabled"],
+  ["communication", "Communication", "Additional school communication tools.", "On hold", "coming_soon"],
+  ["admissions", "Admissions", "Manage the admissions workflow.", "On hold", "coming_soon"],
+  ["certificates", "Certificates", "Generate school certificates.", "On hold", "coming_soon"],
+  ["staff_payroll", "Staff Payroll", "Manage staff payroll.", "On hold", "coming_soon"],
+  ["library", "Library", "Manage library resources and lending.", "On hold", "coming_soon"],
+  ["transport", "Transport", "Manage school transport.", "On hold", "coming_soon"],
+  ["events", "Events", "Manage school events.", "On hold", "coming_soon"],
+  ["backup_export", "Backup & Export", "Manage data backup and export.", "On hold", "coming_soon"],
+].map(([key, name, description, group, status], order) => ({
+  key,
+  name,
+  description,
+  group,
+  category: group,
+  order,
+  sortOrder: order,
+  status,
+  defaultEnabled: status === "enabled",
+  comingSoon: status === "coming_soon",
+}));
+
+const defaultSettings = {
+  key: "platform",
+  platformName: "EduSmart",
+  defaultTrialDays: 14,
+  gstPercent: 18,
+  invoicePrefix: "EDU",
+  paymentBankDetails: "Configure bank transfer instructions in System Settings.",
+  paymentUpiId: "Configure the UPI ID in System Settings.",
+  paymentContact: "Configure payment contact details in System Settings.",
+};
+
+const SCHOOL_TEMPLATE_NAMES = new Set([
+  "Org Admin",
+  "Branch Admin",
+  "Principal",
+  "Teacher",
+  "Accountant",
+  "Student",
+  "Parent",
+]);
+
+const isMissing = (value) => value === undefined || value === null;
+
+const seedRecord = async (Model, identity, defaults) => {
+  const insertDefaults = { ...defaults };
+  for (const field of Object.keys(identity)) delete insertDefaults[field];
+  const result = await Model.updateOne(
+    identity,
+    { $setOnInsert: insertDefaults },
+    { upsert: true, setDefaultsOnInsert: false },
+  );
+  if (result.upsertedCount || result.upsertedId) return "created";
+
+  const existing = await Model.findOne(identity).lean();
+  if (!existing) {
+    throw new Error(`Seed record was not found after upsert: ${JSON.stringify(identity)}`);
+  }
+  const missing = Object.fromEntries(
+    Object.entries(defaults)
+      .filter(([field]) => isMissing(existing[field]))
+      .map(([field, value]) => [field, value]),
+  );
+  if (Object.keys(missing).length) {
+    await Model.updateOne(identity, { $set: missing });
+    return "filled";
+  }
+  return "skipped";
+};
+
+const summarize = () => ({ created: 0, filled: 0, skipped: 0 });
+
+const seedModuleCatalog = async () => {
+  const summary = summarize();
+  for (const definition of moduleDefinitions) {
+    const existing = await ModuleCatalog.findOne({ key: definition.key }).lean();
+    const defaults = { ...definition };
+    if (existing?.comingSoon === true && isMissing(existing.status)) {
+      defaults.status = "coming_soon";
+      defaults.defaultEnabled = false;
+      defaults.comingSoon = true;
+    } else if (existing?.comingSoon === false && isMissing(existing.status)) {
+      defaults.status = "enabled";
+    }
+    const outcome = await seedRecord(ModuleCatalog, { key: definition.key }, defaults);
+    summary[outcome] += 1;
+  }
+  return summary;
+};
+
+const seedPlatformRoles = async () => {
+  const summary = summarize();
+  for (const definition of PLATFORM_ROLE_DEFINITIONS) {
+    const outcome = await seedRecord(
+      PlatformRole,
+      { role: definition.role },
+      { ...definition, isSystem: true },
+    );
+    summary[outcome] += 1;
+  }
+  return summary;
+};
+
+const seedSchoolRoleTemplates = async () => {
+  const summary = summarize();
+  for (const definition of SYSTEM_ROLE_DEFINITIONS.filter(({ name }) =>
+    SCHOOL_TEMPLATE_NAMES.has(name))) {
+    const outcome = await seedRecord(
+      Role,
+      {
+        name: definition.name,
+        organizationId: null,
+        schoolId: null,
+        isSystem: true,
+      },
+      {
+        ...definition,
+        isSystem: true,
+        organizationId: null,
+        schoolId: null,
+      },
+    );
+    summary[outcome] += 1;
+  }
+  return summary;
+};
+
+const seedPlatform = async () => {
+  const modules = await seedModuleCatalog();
+  const platformRoles = await seedPlatformRoles();
+  const schoolRoleTemplates = await seedSchoolRoleTemplates();
+  const settings = await seedRecord(
+    PlatformSystemSettings,
+    { key: defaultSettings.key },
+    defaultSettings,
+  );
+  return {
+    modules,
+    platformRoles,
+    schoolRoleTemplates,
+    systemSettings: { [settings]: 1 },
+  };
+};
+
+module.exports = {
+  moduleDefinitions,
+  seedModuleCatalog,
+  seedPlatformRoles,
+  seedPlatform,
+};
+
+if (require.main === module) {
+  const mongoose = require("mongoose");
+  const { ensurePlatformAdmin } = require("./platformAdminBootstrap");
+
+  const run = async () => {
+    if (!process.env.MONGO_URI) throw new Error("Missing required .env setting: MONGO_URI");
+    await mongoose.connect(process.env.MONGO_URI);
+    const summary = await seedPlatform();
+    console.log("Platform seed summary:", JSON.stringify(summary));
+    const admin = await ensurePlatformAdmin();
+    console.log(`Super Admin bootstrap: ${admin.created ? "created" : "skipped"}.`);
+  };
+
+  run()
+    .catch((error) => {
+      console.error("Platform seed failed:", error.message);
+      process.exitCode = 1;
+    })
+    .finally(async () => {
+      if (mongoose.connection.readyState) await mongoose.disconnect();
+    });
+}

@@ -21,4 +21,20 @@ API.interceptors.request.use((req) => {
   return req;
 });
 
+API.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    const response = error.response;
+    if (
+      typeof window !== "undefined" &&
+      response?.data?.code === "ACADEMIC_YEAR_REQUIRED"
+    ) {
+      window.dispatchEvent(new CustomEvent("academic-year-required", {
+        detail: response.data,
+      }));
+    }
+    return Promise.reject(error);
+  },
+);
+
 export default API;

@@ -15,6 +15,7 @@ import API from "../../services/api";
 import Card from "../../components/ui/Card";
 import Button from "../../components/ui/Button";
 import Input from "../../components/ui/Input";
+import { EmailInput, NameInput, PhoneInput } from "../../components/UI/ValidatedInputs";
 import Select from "../../components/ui/Select";
 import { Skeleton } from "../../components/ui/Skeleton";
 import PageHeader from "../../components/UI/PageHeader";
@@ -29,6 +30,7 @@ const steps = [
 const initialForm = {
   name: "",
   email: "",
+  createLogin: true,
   admissionNo: "",
   classId: "",
   rollNumber: "",
@@ -100,8 +102,21 @@ const getValue = (object, path) =>
   path.split(".").reduce((value, key) => value?.[key], object);
 
 function Field({ label, name, value, onChange, type = "text", required = false, ...props }) {
+  const personNameFields = new Set([
+    "name",
+    "fatherName",
+    "motherName",
+    "parentName",
+    "guardianName",
+    "emergencyContactName",
+  ]);
+  const FieldInput = type === "email"
+    ? EmailInput
+    : type === "tel"
+      ? PhoneInput
+      : personNameFields.has(name) ? NameInput : Input;
   return (
-    <Input
+    <FieldInput
       label={`${label}${required ? " *" : ""}`}
       type={type}
       name={name}
@@ -394,7 +409,9 @@ export default function AddStudent() {
           API.post("/students", formData),
           {
             loading: "Saving student...",
-            success: (result) => result.data.emailSent === false
+            success: (result) => result.data.loginEnabled === false
+              ? "Student added without a login account"
+              : result.data.emailSent === false
               ? { type: "error", message: "Student was added, but the account email could not be sent" }
               : "Student added successfully",
             error: (requestError) => requestError.response?.data?.errors?.[0]?.msg ||
@@ -597,6 +614,20 @@ export default function AddStudent() {
                         />
                       )}
                     </div>
+                    {!isEditing && (
+                      <label className="mt-4 flex items-start gap-3 rounded-lg border border-[var(--color-border)] p-3 text-sm text-[var(--color-text)]">
+                        <input
+                          type="checkbox"
+                          checked={form.createLogin}
+                          onChange={(event) => setForm((current) => ({ ...current, createLogin: event.target.checked }))}
+                          className="mt-1 accent-[var(--color-primary)]"
+                        />
+                        <span>
+                          <span className="block font-medium">Create student login</span>
+                          <span className="mt-0.5 block text-xs text-muted">When disabled, the student record is saved but portal sign-in is unavailable.</span>
+                        </span>
+                      </label>
+                    )}
                   </div>
                 </div>
               </div>

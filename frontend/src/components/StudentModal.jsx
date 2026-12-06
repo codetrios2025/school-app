@@ -1,6 +1,7 @@
 import { useState } from "react";
 import FormDialog from "./UI/FormDialog";
 import Input from "./UI/Input";
+import { EmailInput, NameInput, PhoneInput } from "./UI/ValidatedInputs";
 import Select from "./UI/Select";
 import { notify } from "../utils/toast.jsx";
 
@@ -67,8 +68,8 @@ export default function StudentModal({ isOpen, onClose, onSubmit, editData, clas
       saving={saving}
       submitLabel={editData ? "Save changes" : "Add student"}
     >
-      <Input label="Student name" required value={form.name} onChange={update("name")} />
-      <Input label="Student email" required type="email" value={form.email} onChange={update("email")} />
+      <NameInput label="Student name" required value={form.name} onChange={update("name")} />
+      <EmailInput label="Student email" required value={form.email} onChange={update("email")} />
       <Input label="Roll number" required value={form.rollNumber} onChange={update("rollNumber")} />
       <Select label="Class" required value={form.classId} onChange={update("classId")}>
         <option value="">Select class</option>
@@ -78,9 +79,9 @@ export default function StudentModal({ isOpen, onClose, onSubmit, editData, clas
           </option>
         ))}
       </Select>
-      <Input label="Parent name" value={form.parentName} onChange={update("parentName")} />
-      <Input label="Parent email" type="email" value={form.parentEmail} onChange={update("parentEmail")} />
-      <Input label="Contact number" type="tel" value={form.contactNumber} onChange={update("contactNumber")} />
+      <NameInput label="Parent name" value={form.parentName} onChange={update("parentName")} />
+      <EmailInput label="Parent email" value={form.parentEmail} onChange={update("parentEmail")} />
+      <PhoneInput label="Contact number" value={form.contactNumber} onChange={update("contactNumber")} />
     </FormDialog>
   );
 }

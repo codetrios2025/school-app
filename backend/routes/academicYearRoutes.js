@@ -30,6 +30,7 @@ const promotionFields = [
   body("decisions").isArray({ min: 1, max: 1000 }),
   body("decisions.*.studentId").isMongoId(),
   body("decisions.*.action").isIn(["promote", "repeat", "left"]),
+  body("decisions.*.toClassId").optional().isMongoId(),
 ];
 
 router.get("/", protect, authorize("academic_year", "view"), listAcademicYears);

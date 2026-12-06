@@ -1,14 +1,18 @@
 const Attendance = require("../models/Attendance");
 const Exam = require("../models/Exam");
 const ExamResult = require("../models/ExamResult");
+const ExamSchedule = require("../models/ExamSchedule");
+const Mark = require("../models/Mark");
 const ExamType = require("../models/ExamType");
-const SchoolSettings = require("../models/SchoolSettings");
 const Student = require("../models/Student");
 const StudentEnrollment = require("../models/StudentEnrollment");
-const TeacherAssignment = require("../models/TeacherAssignment");
+const ClassSubject = require("../models/ClassSubject");
 const ParentStudentLink = require("../models/ParentStudentLink");
 const { getPortalChildren } = require("../services/portalAccess");
 const { calculateExamResults } = require("../services/examResults");
+const { getReportAvailabilityMessage } = require("../services/examReportAvailability");
+const { summarizeMarksReadiness } = require("../services/examMarksReadiness");
+const { resolveSchoolBranding } = require("../services/schoolBranding");
 
 const yearScope = (req) => ({
   schoolId: req.user.branchId || req.user.schoolId || null,
@@ -19,7 +23,9 @@ const sendError = (res, error, fallback) =>
 
 const assertTeacherClass = async (req, classId) => {
   if (req.user.role !== "teacher") return;
-  const assigned = await TeacherAssignment.exists({
+  const assigned = await ClassSubject.exists({
+    organizationId: req.user.organizationId,
+    branchId: req.user.branchId || null,
     teacherId: req.user.id,
     classId,
     academicYearId: req.academicYear._id,
@@ -75,18 +81,33 @@ const attendanceByStudent = async (req, studentIds) => {
   }]));
 };
 
-const settingsForReport = async () => {
-  const settings = await SchoolSettings.findOne({ key: "school" })
-    .select("schoolName logo")
-    .lean();
+const settingsForReport = async (req) => {
+  const branding = await resolveSchoolBranding(req.user);
   return {
-    schoolName: settings?.schoolName || "School",
-    logoUrl: settings?.logo?.filename ? "/results/school-logo" : null,
+    schoolName: branding.schoolName,
+    logoUrl: branding.logoUrl?.startsWith("/school-settings/")
+      ? "/results/school-logo"
+      : branding.logoUrl,
   };
 };
 
 const reportCardFor = async (req, student, { examId } = {}) => {
   const scope = yearScope(req);
+  if (examId) {
+    const exam = await Exam.findOne({ _id: examId, ...scope });
+    if (!exam) throw Object.assign(new Error("Exam not found"), { status: 404 });
+    if (exam.status !== "published") {
+      throw Object.assign(new Error("Exam is not published"), { status: 409 });
+    }
+    const unavailableMessage = await getReportAvailabilityMessage({
+      scope,
+      exam,
+      studentId: student._id,
+    });
+    if (unavailableMessage) {
+      throw Object.assign(new Error(unavailableMessage), { status: 409 });
+    }
+  }
   const enrollment = await StudentEnrollment.findOne({
     ...scope,
     studentId: student._id,
@@ -108,7 +129,7 @@ const reportCardFor = async (req, student, { examId } = {}) => {
     .lean();
   const publishedResults = results.filter((result) => result.examId);
   const [school, attendance] = await Promise.all([
-    settingsForReport(),
+    settingsForReport(req),
     attendanceByStudent(req, [student._id]),
   ]);
   const attendanceSummary = attendance.get(String(student._id)) || { total: 0, present: 0, percentage: 0 };
@@ -132,6 +153,9 @@ exports.calculateResults = async (req, res) => {
   try {
     const exam = await Exam.findOne({ _id: req.params.examId, ...yearScope(req) });
     if (!exam) return res.status(404).json({ success: false, message: "Exam not found" });
+    if (exam.status !== "marks_entry") {
+      return res.status(409).json({ success: false, message: "Enter marks before calculating results" });
+    }
     const result = await calculateExamResults(exam);
     return res.json({ success: true, data: result });
   } catch (error) {
@@ -146,9 +170,9 @@ exports.getClassResults = async (req, res) => {
       _id: req.query.examId,
       classId: req.query.classId,
       ...yearScope(req),
-      status: "published",
+      status: { $in: ["marks_entry", "published"] },
     }).populate("examTypeId", "name weightage");
-    if (!exam) return res.status(404).json({ success: false, message: "Published exam not found" });
+    if (!exam) return res.status(404).json({ success: false, message: "Exam results are not available for this class" });
     const results = await ExamResult.find({
       ...yearScope(req),
       classId: exam.classId,
@@ -156,10 +180,27 @@ exports.getClassResults = async (req, res) => {
     })
       .populate({ path: "studentId", select: "admissionNo rollNumber userId", populate: { path: "userId", select: "name" } })
       .lean();
+    const [scheduleIds, eligibleStudentIds] = await Promise.all([
+      ExamSchedule.find({ ...yearScope(req), examId: exam._id }).distinct("_id"),
+      StudentEnrollment.find({
+        ...yearScope(req),
+        classId: exam.classId,
+        status: { $in: ["enrolled", "repeated"] },
+      }).distinct("studentId"),
+    ]);
+    const marks = scheduleIds.length && eligibleStudentIds.length
+      ? await Mark.find({
+        ...yearScope(req),
+        examId: exam._id,
+        scheduleId: { $in: scheduleIds },
+        studentId: { $in: eligibleStudentIds },
+      }).select("studentId scheduleId").lean()
+      : [];
+    const readiness = summarizeMarksReadiness(scheduleIds, eligibleStudentIds, marks);
     const publishedExams = await Exam.find({
       ...yearScope(req),
       classId: exam.classId,
-      status: "published",
+      status: { $in: ["marks_entry", "published"] },
     }).select("_id examTypeId");
     const [allResults, types] = await Promise.all([
       ExamResult.find({
@@ -208,13 +249,16 @@ exports.getClassResults = async (req, res) => {
     return res.json({
       success: true,
       data,
-      exam: { _id: exam._id, name: exam.name, examType: exam.examTypeId?.name },
+      calculated: data.length > 0,
+      message: data.length ? null : "Results have not been calculated yet.",
+      exam: { _id: exam._id, name: exam.name, examType: exam.examTypeId?.name, status: exam.status },
       summary: {
         passPercentage: data.length ? Number(((passed / data.length) * 100).toFixed(2)) : 0,
         topper: data[0] || null,
         average: data.length ? Number((data.reduce((sum, item) => sum + item.percentage, 0) / data.length).toFixed(2)) : 0,
         failCount: data.length - passed,
       },
+      readiness,
     });
   } catch (error) {
     return sendError(res, error, "Unable to load class results");
@@ -264,9 +308,15 @@ exports.getClassReportCards = async (req, res) => {
       _id: req.query.examId,
       classId: req.params.classId,
       ...scope,
-      status: "published",
     }).populate("examTypeId", "name weightage").populate("classId", "className section");
-    if (!exam) return res.status(404).json({ success: false, message: "Published exam not found" });
+    if (!exam) return res.status(404).json({ success: false, message: "Exam not found" });
+    if (exam.status !== "published") {
+      return res.status(409).json({ success: false, message: "Exam is not published" });
+    }
+    const unavailableMessage = await getReportAvailabilityMessage({ scope, exam });
+    if (unavailableMessage) {
+      return res.status(409).json({ success: false, message: unavailableMessage });
+    }
     const [enrollments, results, attendance, school] = await Promise.all([
       StudentEnrollment.find({
         ...scope,
@@ -291,7 +341,7 @@ exports.getClassReportCards = async (req, res) => {
           },
         },
       ]),
-      settingsForReport(),
+      settingsForReport(req),
     ]);
     const resultByStudent = new Map(results.map((result) => [String(result.studentId), result]));
     const attendanceById = new Map(attendance.map((row) => [String(row._id), row]));

@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import { Navigate, Outlet, useLocation } from "react-router-dom";
+import { Link, Navigate, Outlet, useLocation } from "react-router-dom";
 import Sidebar from "./Sidebar/Sidebar";
 import Header from "./Header/Header";
 import "./DashboardLayout.module.css";
@@ -15,6 +15,16 @@ export default function DashboardLayout() {
     () => localStorage.getItem("school-app-sidebar-collapsed") === "true",
   );
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [academicYearNotice, setAcademicYearNotice] = useState(null);
+
+  useEffect(() => {
+    const showNotice = (event) => setAcademicYearNotice(event.detail || {
+      message: "No academic year covers today.",
+      action: { label: "Go to Academic Year", path: "/academic-years" },
+    });
+    window.addEventListener("academic-year-required", showNotice);
+    return () => window.removeEventListener("academic-year-required", showNotice);
+  }, []);
 
   if (!token) return <Navigate to="/login" replace />;
   if (user?.userType === "platform") {
@@ -78,6 +88,21 @@ export default function DashboardLayout() {
             {user?.tenantReadOnly && (
               <div role="alert" className="mx-4 mt-4 rounded-lg border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-[var(--color-text)] sm:mx-6 lg:mx-8">
                 {user.readOnlyReason || "This organization is read-only until its subscription is renewed."}
+              </div>
+            )}
+            {academicYearNotice && (
+              <div role="alert" className="mx-4 mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning/40 bg-warning/10 px-4 py-3 text-sm text-[var(--color-text)] sm:mx-6 lg:mx-8">
+                <span>{academicYearNotice.message || "No academic year covers today."}</span>
+                <div className="flex items-center gap-3">
+                  <Link
+                    className="font-semibold text-[var(--color-primary)] hover:underline"
+                    to={academicYearNotice.action?.path || "/academic-years"}
+                    onClick={() => setAcademicYearNotice(null)}
+                  >
+                    Go to Academic Year
+                  </Link>
+                  <button type="button" className="text-muted hover:text-[var(--color-text)]" onClick={() => setAcademicYearNotice(null)} aria-label="Dismiss academic year notice">Dismiss</button>
+                </div>
               </div>
             )}
             {user?.impersonatedBy && (

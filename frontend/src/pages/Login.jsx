@@ -10,6 +10,7 @@ import AuthLayout from "../components/AuthLayout";
 import { loginSuccess } from "../features/auth/authSlice";
 import { notify } from "../utils/toast.jsx";
 import IconButton from "../components/UI/IconButton";
+import { EmailInput } from "../components/UI/ValidatedInputs";
 import styles from "../components/AuthLayout.module.css";
 
 export default function Login() {
@@ -65,22 +66,23 @@ export default function Login() {
           <label className={styles.label} htmlFor="login-email">Email address <span className={styles.requiredMarker}>*</span></label>
           <div className={styles.inputWrap}>
             <span className={styles.inputIcon} aria-hidden="true"><FaEnvelope /></span>
-            <input
+            <EmailInput
               id="login-email"
-              type="email"
+              label={null}
+              aria-label="Email address"
               autoComplete="email"
               placeholder="you@school.edu"
               className={styles.input}
-              aria-invalid={Boolean(fieldError("email"))}
-              aria-describedby={fieldError("email")}
-              {...formik.getFieldProps("email")}
+              name="email"
+              value={formik.values.email}
+              error={formik.touched.email ? formik.errors.email : undefined}
+              onBlur={formik.handleBlur}
               onChange={(event) => {
-                formik.handleChange(event);
+                formik.setFieldValue("email", event.target.value);
                 if (error) setError("");
               }}
             />
           </div>
-          {fieldError("email") && <span id="email-error" className={styles.fieldError}>{formik.errors.email}</span>}
         </div>
 
         <div className={styles.field}>

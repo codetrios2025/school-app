@@ -12,7 +12,7 @@ const planLimitsSchema = new mongoose.Schema(
 
 const planSchema = new mongoose.Schema(
   {
-    name: { type: String, required: true, trim: true, maxlength: 80 },
+    name: { type: String, required: true, trim: true, maxlength: 100 },
     description: { type: String, trim: true, maxlength: 500, default: "" },
     price: { type: Number, min: 0, required: true, default: 0 },
     currency: { type: String, uppercase: true, default: "INR", maxlength: 3 },
@@ -21,6 +21,7 @@ const planSchema = new mongoose.Schema(
     limits: { type: planLimitsSchema, default: () => ({}) },
     includedModules: [{ type: String, trim: true }],
     isUnlimited: { type: Boolean, default: false },
+    isSystem: { type: Boolean, default: false, index: true },
     isActive: { type: Boolean, default: true, index: true },
   },
   { timestamps: true, tenantScope: false },

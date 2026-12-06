@@ -34,7 +34,10 @@ export default function NotificationPage() {
 
   useEffect(() => {
     let active = true;
-    Promise.all([API.get("/notifications/classes"), API.get("/school-settings")])
+    Promise.all([
+      API.get("/notifications/classes"),
+      API.get(isAdmin ? "/school-settings" : "/school-settings/branding"),
+    ])
       .then(([classResponse, settingsResponse]) => {
         if (!active) return;
         setClasses(classResponse.data.data || []);
@@ -81,17 +84,20 @@ export default function NotificationPage() {
     if (!form.title.trim() || !form.message.trim()) return notify.error("Add a notification title and message");
     if (classRequired && !form.classId) return notify.error("Select a class");
     if (form.target === "individual" && !form.recipientId) return notify.error("Select an individual recipient");
-    if (!channels.includes("email") && !channels.includes("whatsapp")) return notify.error("Select email or WhatsApp in addition to the dashboard");
     setSending(true); setDeliveryResult(null);
     try {
       const response = await notify.promise(
         API.post("/notifications", { ...form, title: form.title.trim(), message: form.message.trim(), channels: ["inApp", ...channels] }),
         {
           loading: "Sending notification...",
-          success: (result) => result.data.data?.deliverySummary?.email?.failed ||
-            result.data.data?.deliverySummary?.whatsapp?.failed
-            ? { type: "error", message: result.data.message || "Unable to send notification" }
-            : result.data.message || "Notification sent",
+          success: (result) => {
+            const summary = result.data.data?.deliverySummary || {};
+            const partial = ["email", "whatsapp"].some((channel) =>
+              summary[channel]?.failed || summary[channel]?.unavailable);
+            return partial
+              ? { type: "info", message: result.data.message || "Delivered in-app." }
+              : result.data.message || "Notification sent";
+          },
           error: (requestError) => requestError.response?.data?.message || "Unable to send notification",
         },
       );
