@@ -690,13 +690,14 @@ exports.createBranch = async (req, res) => {
   if (!organization || organization.status !== "active") {
     return res.status(404).json({ success: false, message: "Active organization not found" });
   }
-  const { plan } = await getPlanForOrganization(organizationId);
+  const { plan, subscription } = await getPlanForOrganization(organizationId);
   const branchCount = await Branch.countDocuments({ organizationId, status: "active" });
-  if (!plan || (!plan.isUnlimited && branchCount >= plan.limits.branches)) {
-    return res.status(403).json({
+  const branchLimit = Number(plan?.limits?.branches || 0) + (Number(subscription?.extraBranches) || 0);
+  if (!plan || (!plan.isUnlimited && branchCount >= branchLimit)) {
+    return res.status(400).json({
       success: false,
       code: "PLAN_LIMIT_REACHED",
-      message: "This organization has reached its branch limit. Upgrade the plan to add another branch.",
+      message: `Branch limit reached (${branchCount} of ${plan?.isUnlimited ? "Unlimited" : branchLimit}). Increase the subscription branch limit to add another branch.`,
     });
   }
   const slug = normalizeSlug(req.body.slug || name);
@@ -875,11 +876,22 @@ exports.listSubscriptions = async (_req, res) => {
   const requestBySubscription = new Map(
     requests.map((request) => [String(request.subscriptionId), request]),
   );
-  return respond(res, subscriptions.map((subscription) => ({
-    ...subscription,
-    status: subscriptionStatusForDisplay(subscription),
-    planChangeRequest: requestBySubscription.get(String(subscription._id)) || null,
-  })));
+  return respond(res, subscriptions.map((subscription) => {
+    const extraBranches = Number(subscription.extraBranches) || 0;
+    const effectiveBranchLimit = subscription.planId?.isUnlimited
+      ? null
+      : (Number(subscription.planId?.limits?.branches) || 0) + extraBranches;
+    return {
+      ...subscription,
+      extraBranches,
+      limits: {
+        ...(subscription.planId?.limits || {}),
+        branches: effectiveBranchLimit,
+      },
+      status: subscriptionStatusForDisplay(subscription),
+      planChangeRequest: requestBySubscription.get(String(subscription._id)) || null,
+    };
+  }));
 };
 
 exports.countPendingPlanChangeRequests = async (_req, res) => {
@@ -939,6 +951,30 @@ exports.updateSubscription = async (req, res) => {
       subscription.status = "cancelled";
       subscription.cancelAtPeriodEnd = false;
       auditAction = "subscription.cancelled";
+    } else if (action === "set_extra_branches") {
+      const extraBranches = Number(req.body.extraBranches);
+      if (!Number.isInteger(extraBranches) || extraBranches < 0 || extraBranches > 10000) {
+        return res.status(400).json({
+          success: false,
+          message: "Extra branches must be a whole number from 0 to 10,000.",
+        });
+      }
+      const previousExtraBranches = Number(subscription.extraBranches) || 0;
+      subscription.extraBranches = extraBranches;
+      auditAction = "subscription.extra_branches_updated";
+      await subscription.save();
+      await writeAudit(
+        req,
+        auditAction,
+        "Subscription",
+        subscription._id,
+        subscription.organizationId,
+        {
+          previousExtraBranches,
+          extraBranches,
+        },
+      );
+      return respond(res, subscription);
     } else {
       return res.status(400).json({ success: false, message: "Choose a supported subscription action." });
     }

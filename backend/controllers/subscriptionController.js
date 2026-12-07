@@ -104,7 +104,15 @@ exports.getMine = async (req, res) => {
       planId: subscription.planId || null,
       status: displayStatus,
       usage: { branches, students, teachers, storageBytes, storageGb },
-      limits: subscription.planId?.limits || {},
+      limits: {
+        ...(subscription.planId?.limits || {}),
+        branches: subscription.planId?.isUnlimited
+          ? null
+          : Math.max(
+            Number(subscription.planId?.limits?.branches) || 0,
+            0,
+          ) + (Number(subscription.extraBranches) || 0),
+      },
       invoices: invoices.map((invoice) => ({
         ...invoice,
         status: invoice.status === "pending" && new Date(invoice.dueDate) < new Date()

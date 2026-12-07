@@ -1,4 +1,5 @@
 import { render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import TenantAdminPage from "./TenantAdminPage";
@@ -11,6 +12,7 @@ const mocks = vi.hoisted(() => ({
   remove: vi.fn(),
   navigate: vi.fn(),
   canRequestPlanChange: true,
+  canCreateBranch: true,
 }));
 
 vi.mock("../services/api", () => ({
@@ -30,11 +32,13 @@ vi.mock("react-redux", () => ({
     },
   }),
 }));
-vi.mock("react-router-dom", () => ({
+vi.mock("react-router-dom", async (importOriginal) => ({
+  ...await importOriginal(),
   useNavigate: () => mocks.navigate,
 }));
 vi.mock("../features/auth/permissions", () => ({
   usePermission: (module, action) =>
+    (module === "branch" && action === "create" && mocks.canCreateBranch) ||
     (module === "support_tickets" && ["view", "create", "edit"].includes(action)) ||
     (module === "subscription" && action === "create" && mocks.canRequestPlanChange),
 }));
@@ -58,6 +62,113 @@ describe("Org Admin support page", () => {
     expect(screen.getByLabelText(/subject/i).isConnected).toBe(true);
     expect(screen.getByLabelText(/category/i).isConnected).toBe(true);
     expect(screen.getByLabelText(/priority/i).isConnected).toBe(true);
+  });
+});
+
+describe("Org Admin branches page", () => {
+  beforeEach(() => {
+    mocks.get.mockReset();
+    mocks.canCreateBranch = false;
+    mocks.get.mockImplementation(async (url) => {
+      if (url === "/branches/mine") {
+        return {
+          data: {
+            data: [{ _id: "branch-1", name: "North Branch", slug: "north", status: "active" }],
+          },
+        };
+      }
+      if (url === "/subscriptions/mine") {
+        return {
+          data: {
+            data: {
+              planId: { name: "Group", limits: { branches: 5 } },
+              limits: { branches: 5 },
+              usage: { branches: 2 },
+            },
+          },
+        };
+      }
+      return { data: { data: [] } };
+    });
+  });
+
+  it("shows Add Branch to Org Admin while permissions are unresolved", async () => {
+    render(<TenantAdminPage page="branches" />);
+
+    const addBranchButton = await screen.findByRole("button", { name: /add branch/i });
+    expect(addBranchButton.disabled).toBe(false);
+    expect(screen.getByRole("button", { name: "Edit North Branch" })).toBeTruthy();
+    await userEvent.setup().click(addBranchButton);
+    expect(await screen.findByRole("heading", { name: "Add branch" })).toBeTruthy();
+    expect(screen.getByLabelText(/branch admin name/i)).toBeTruthy();
+  });
+
+  it("disables branch creation at the plan limit and links to My Subscription", async () => {
+    mocks.get.mockImplementation(async (url) => {
+      if (url === "/branches/mine") {
+        return {
+          data: {
+            data: [
+              { _id: "branch-1", name: "North", status: "active" },
+              { _id: "branch-2", name: "South", status: "active" },
+              { _id: "branch-3", name: "East", status: "active" },
+            ],
+          },
+        };
+      }
+      if (url === "/subscriptions/mine") {
+        return {
+          data: {
+            data: {
+              planId: { name: "Group", limits: { branches: 3 } },
+              limits: { branches: 3 },
+              usage: { branches: 3 },
+            },
+          },
+        };
+      }
+      return { data: { data: [] } };
+    });
+
+    render(<MemoryRouter><TenantAdminPage page="branches" /></MemoryRouter>);
+
+    const addBranchButton = await screen.findByRole("button", {
+      name: "Branch limit reached (3 of 3). Request plan change",
+    });
+    expect(addBranchButton.disabled).toBe(true);
+    expect((await screen.findByRole("link", { name: "My Subscription" })).getAttribute("href")).toBe("/my-subscription");
+    expect(screen.getByText("3 of 3")).toBeTruthy();
+  });
+
+  it("lets Org Admin edit and suspend an existing branch", async () => {
+    const user = userEvent.setup();
+    mocks.get.mockImplementation(async (url) => {
+      if (url === "/branches/mine") {
+        return {
+          data: {
+            data: [{ _id: "branch-1", name: "North Branch", slug: "north", status: "active" }],
+          },
+        };
+      }
+      if (url === "/subscriptions/mine") {
+        return {
+          data: {
+            data: {
+              planId: { name: "Group", limits: { branches: 5 } },
+              limits: { branches: 5 },
+              usage: { branches: 1 },
+            },
+          },
+        };
+      }
+      return { data: { data: [] } };
+    });
+
+    render(<TenantAdminPage page="branches" />);
+
+    await user.click(await screen.findByRole("button", { name: "Edit North Branch" }));
+    expect(await screen.findByRole("heading", { name: "Edit branch" })).toBeTruthy();
+    expect(screen.getByLabelText("Status").querySelector('option[value="suspended"]')).toBeTruthy();
   });
 });
 

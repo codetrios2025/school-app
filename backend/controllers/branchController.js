@@ -121,11 +121,12 @@ exports.createMine = async (req, res) => {
     organizationId: req.user.organizationId,
     status: "active",
   });
-  if (!plan || (!plan.isUnlimited && count >= plan.limits.branches)) {
-    return res.status(403).json({
+  const branchLimit = Number(plan?.limits?.branches || 0) + (Number(subscription?.extraBranches) || 0);
+  if (!plan || (!plan.isUnlimited && count >= branchLimit)) {
+    return res.status(400).json({
       success: false,
       code: "PLAN_LIMIT_REACHED",
-      message: "Your plan has reached its branch limit. Contact the platform team to upgrade.",
+      message: `Branch limit reached (${count} of ${plan?.isUnlimited ? "Unlimited" : branchLimit}). Request a plan change from My Subscription.`,
     });
   }
   const slug = String(req.body.slug || name)

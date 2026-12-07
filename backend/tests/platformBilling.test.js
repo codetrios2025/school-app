@@ -474,6 +474,34 @@ test("platform pending plan-request count is scoped to pending requests", async 
   });
 });
 
+test("platform extra branch overrides are saved and audited", async () => {
+  const subscription = {
+    _id: "subscription-1",
+    organizationId: "organization-1",
+    extraBranches: 1,
+    save: async () => {},
+  };
+  let auditEntry;
+  await withStubs({
+    "Subscription.findById": async () => subscription,
+    "PlatformAuditLog.create": async (entry) => { auditEntry = entry; },
+  }, async () => {
+    const response = responseStub();
+    await controller.updateSubscription({
+      params: { id: subscription._id },
+      body: { action: "set_extra_branches", extraBranches: 3 },
+      user: { id: "platform-user-1", email: "admin@example.test", role: "super_admin" },
+      ip: "127.0.0.1",
+    }, response);
+
+    assert.equal(response.statusCode, 200);
+    assert.equal(subscription.extraBranches, 3);
+    assert.equal(auditEntry.action, "subscription.extra_branches_updated");
+    assert.equal(auditEntry.organizationId, subscription.organizationId);
+    assert.deepEqual(auditEntry.details, { previousExtraBranches: 1, extraBranches: 3 });
+  });
+});
+
 test("organization admins can see their invoices and payment instructions", async () => {
   const organizationId = "0123456789abcdef01234567";
   const invoice = { invoiceNumber: "EDU-001", status: "pending", dueDate: new Date("2099-01-01") };

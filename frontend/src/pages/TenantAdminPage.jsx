@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { jsPDF } from "jspdf";
 import {
   FiArrowRight,
@@ -111,11 +111,11 @@ export default function TenantAdminPage({ page }) {
   const [planRequestSaving, setPlanRequestSaving] = useState(false);
   const [availablePlans, setAvailablePlans] = useState([]);
   const [planRequestForm, setPlanRequestForm] = useState({ planId: "", preferredStartDate: "", note: "" });
-  const canCreateBranch = usePermission("branch", "create");
-  const canEditBranch = usePermission("branch", "edit");
+  const isOrgAdmin = user?.roleName === "Org Admin";
+  const hasBranchEditPermission = usePermission("branch", "edit");
+  const canEditBranch = isOrgAdmin || hasBranchEditPermission;
   const canCreateSupport = usePermission("support_tickets", "create");
   const canEditSupport = usePermission("support", "edit");
-  const isOrgAdmin = user?.roleName === "Org Admin";
   const currentBranchId = String(user?.branchId || "");
 
   const fetchData = useCallback(async () => {
@@ -471,9 +471,12 @@ export default function TenantAdminPage({ page }) {
     },
   ], [downloadInvoicePdf]);
 
-  const branchCount = subscription?.usage?.branches ?? rows.length;
   const activeBranchCount = rows.filter((branch) => branch.status === "active").length;
+  const branchCount = subscription?.usage?.branches ?? activeBranchCount;
   const branchLimit = subscription?.planId?.isUnlimited ? null : subscription?.limits?.branches;
+  const branchLimitReached = branchLimit != null &&
+    Number.isFinite(Number(branchLimit)) &&
+    branchCount >= Number(branchLimit);
   const plan = subscription?.planId;
   const requestedPlan = availablePlans.find((item) => String(item._id) === String(planRequestForm.planId));
   const hasPendingPlanRequest = subscription?.planChangeRequest?.status === "pending";
@@ -684,7 +687,23 @@ export default function TenantAdminPage({ page }) {
           title="Branches"
           subtitle="Manage your campuses, branch users, and active workspace."
           breadcrumbs={["Organization", "Branches"]}
-          actions={canCreateBranch && <PrimaryButton onClick={openNewBranch}>Add branch</PrimaryButton>}
+          actions={isOrgAdmin && (
+            <div className="flex flex-wrap items-center gap-3">
+              <PrimaryButton disabled={branchLimitReached} onClick={openNewBranch}>
+                {branchLimitReached
+                  ? `Branch limit reached (${branchCount} of ${branchLimit}). Request plan change`
+                  : "Add Branch"}
+              </PrimaryButton>
+              {branchLimitReached && (
+                <Link
+                  to="/my-subscription"
+                  className="text-sm font-medium text-[var(--color-accent)] underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-accent)]"
+                >
+                  My Subscription
+                </Link>
+              )}
+            </div>
+          )}
         />
         {error && (
           <div className="rounded-card border border-danger/30 bg-danger/5 p-4 text-sm text-danger" role="alert">
@@ -703,7 +722,7 @@ export default function TenantAdminPage({ page }) {
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           <StatCard label="Total branches" value={loading ? "—" : rows.length} icon={<FiGitBranch />} loading={loading} />
           <StatCard label="Active branches" value={loading ? "—" : activeBranchCount} icon={<FiUsers />} loading={loading} />
-          <StatCard label="Plan limit used" value={loading ? "—" : `${branchCount} / ${branchLimit == null ? "Unlimited" : branchLimit}`} loading={loading} />
+          <StatCard label="Branches" value={loading ? "—" : `${branchCount} of ${branchLimit == null ? "Unlimited" : branchLimit}`} loading={loading} />
         </div>
         <PremiumDataTable
           title="Branch directory"
@@ -741,6 +760,7 @@ export default function TenantAdminPage({ page }) {
           {editingBranch && (
             <Select label="Status" value={branchForm.status || editingBranch.status} onChange={(event) => setBranchForm((current) => ({ ...current, status: event.target.value }))}>
               <option value="active">Active</option>
+              <option value="suspended">Suspended</option>
               <option value="inactive">Inactive</option>
             </Select>
           )}

@@ -113,5 +113,28 @@ describe("Platform subscription plan requests", () => {
         }),
       );
     });
+
+  });
+
+  it("allows Super Admin to set extra branches for one subscription", async () => {
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter>
+        <PlatformSection section="subscriptions" />
+      </MemoryRouter>,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Set extra branches" }));
+    const extraBranches = await screen.findByLabelText("Extra branches *");
+    expect(extraBranches.value).toBe("0");
+    fireEvent.change(extraBranches, { target: { value: "2" } });
+    await user.click(screen.getByRole("button", { name: "Save branch limit" }));
+
+    await waitFor(() => {
+      expect(mocks.patch).toHaveBeenCalledWith(
+        "/platform/subscriptions/subscription-1",
+        { action: "set_extra_branches", extraBranches: 2 },
+      );
+    });
   });
 });

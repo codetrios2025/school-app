@@ -434,9 +434,74 @@ const main = async () => {
         adminPassword: "Branch!Passw0rd-Temporary",
       },
     });
+    const thirdBranch = await request("Create third branch under the plan limit", "/api/branches", {
+      method: "POST",
+      token: adminToken,
+      body: {
+        name: "East Branch 3",
+        slug: "e2e-branch-three",
+        adminName: "East Branch Admin",
+        adminEmail: "branch-admin-three@e2e.example.test",
+        adminPassword: "Branch!Passw0rd-Temporary",
+      },
+    });
+    assert.ok(thirdBranch.firstAdmin?.id, "Org Admin should create a branch while below the limit");
+    let branchLimitError;
+    try {
+      await request("Reject branch creation at plan limit", "/api/branches", {
+        method: "POST",
+        token: adminToken,
+        body: {
+          name: "West Branch 4",
+          slug: "e2e-branch-four",
+          adminName: "West Branch Admin",
+          adminEmail: "branch-admin-four@e2e.example.test",
+        },
+      });
+    } catch (error) {
+      branchLimitError = error;
+    }
+    assert.match(branchLimitError?.message || "", /failed \(400\).*Branch limit reached \(3 of 3\)/);
+    await request("Set one extra branch for the organization", `/api/platform/subscriptions/${matchingSubscription._id}`, {
+      method: "PATCH",
+      token: platformToken,
+      body: { action: "set_extra_branches", extraBranches: 1 },
+    });
+    const overriddenSubscription = await request("Verify branch limit override", "/api/subscriptions/mine", {
+      token: adminToken,
+    });
+    assert.equal(overriddenSubscription.extraBranches, 1);
+    assert.equal(overriddenSubscription.limits.branches, 4);
+    const fourthBranch = await request("Create branch allowed by platform override", "/api/branches", {
+      method: "POST",
+      token: adminToken,
+      body: {
+        name: "West Branch 4",
+        slug: "e2e-branch-four",
+        adminName: "West Branch Admin",
+        adminEmail: "branch-admin-four@e2e.example.test",
+        adminPassword: "Branch!Passw0rd-Temporary",
+      },
+    });
+    assert.ok(fourthBranch.firstAdmin?.id, "Platform override should allow one more branch");
     const branchAdminLogin = await login(secondBranch.firstAdmin.email, secondBranch.firstAdmin.temporaryPassword);
     await changeTenantPassword(branchAdminLogin.token, secondBranch.firstAdmin.temporaryPassword);
     const branchAdminToken = branchAdminLogin.token;
+    await expectForbidden("Reject branch creation by Branch Admin", "/api/branches", {
+      method: "POST",
+      token: branchAdminToken,
+      body: {
+        name: "Unauthorized Branch",
+        slug: "e2e-unauthorized-branch",
+        adminName: "Unauthorized Admin",
+        adminEmail: "unauthorized-admin@e2e.example.test",
+      },
+    });
+    await expectForbidden("Reject branch edit by Branch Admin", `/api/branches/${thirdBranch._id}`, {
+      method: "PATCH",
+      token: branchAdminToken,
+      body: { name: "Unauthorized Rename" },
+    });
     const branchAdminMe = await request("Load branch administrator identity", "/api/auth/me", {
       token: branchAdminToken,
     });

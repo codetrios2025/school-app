@@ -82,6 +82,7 @@ const sections = {
     columns: [
       { header: "Organization", body: (row) => row.organizationId?.name || "—" },
       { header: "Plan", body: (row) => row.planId?.name || "—" },
+      { header: "Extra branches", body: (row) => Number(row.extraBranches) || 0 },
       ["status", "Status"], ["startDate", "Start date"], ["endDate", "End date"],
       { header: "Plan change request", body: (row) => row.planChangeRequest?.requestedPlanId?.name || "—" },
       { header: "Request status", body: (row) => row.planChangeRequest ? <StatusBadge status={row.planChangeRequest.status} /> : "—" },
@@ -618,6 +619,8 @@ export default function PlatformSection({ section }) {
         requestId: row.planChangeRequest?._id || "",
         decisionNote: "",
       });
+    } else if (action === "set_extra_branches") {
+      setActionForm({ extraBranches: String(Number(row.extraBranches) || 0) });
     } else {
       setActionForm({ days: "7" });
     }
@@ -644,6 +647,11 @@ export default function PlatformSection({ section }) {
           decisionNote: actionForm.decisionNote,
         });
         window.dispatchEvent(new Event("plan-requests-updated"));
+      } else if (actionDialog.action === "set_extra_branches") {
+        response = await API.patch(`/platform/subscriptions/${actionDialog.row._id}`, {
+          action: "set_extra_branches",
+          extraBranches: Number(actionForm.extraBranches),
+        });
       } else {
         response = await API.patch(`/platform/subscriptions/${actionDialog.row._id}`, {
           action: actionDialog.action,
@@ -848,6 +856,7 @@ export default function PlatformSection({ section }) {
         }
         return [
           { label: "Change plan", onSelect: () => openSubscriptionAction(row, "change_plan") },
+          { label: "Set extra branches", onSelect: () => openSubscriptionAction(row, "set_extra_branches") },
           ...(row.status === "trial" ? [{ label: "Extend trial", onSelect: () => openSubscriptionAction(row, "extend_trial") }] : []),
           ...(row.planChangeRequest ? [
             { label: `Approve request: ${row.planChangeRequest.requestedPlanId?.name || "plan"}`, onSelect: () => openSubscriptionAction(row, "approve_plan_request") },
@@ -1520,6 +1529,8 @@ export default function PlatformSection({ section }) {
       onHide={() => setActionDialog(null)}
       title={actionDialog?.action === "change_plan"
         ? "Change subscription plan"
+        : actionDialog?.action === "set_extra_branches"
+          ? `Extra branches · ${actionDialog.row.organizationId?.name || "organization"}`
         : actionDialog?.action === "record_payment"
           ? "Record payment"
           : actionDialog?.action === "approve_plan_request" || actionDialog?.action === "reject_plan_request"
@@ -1529,6 +1540,8 @@ export default function PlatformSection({ section }) {
       saving={saving}
       submitLabel={actionDialog?.action === "change_plan"
         ? "Change plan"
+        : actionDialog?.action === "set_extra_branches"
+          ? "Save branch limit"
         : actionDialog?.action === "record_payment"
           ? "Record payment"
           : actionDialog?.action === "approve_plan_request"
@@ -1542,6 +1555,22 @@ export default function PlatformSection({ section }) {
           <option value="">Select a plan</option>
           {plans.filter((plan) => plan.isActive && !plan.isSystem && !/^Legacy Unlimited/i.test(plan.name)).map((plan) => <option key={plan._id} value={plan._id}>{plan.name} · {plan.billingCycle}</option>)}
         </Select>
+      ) : actionDialog?.action === "set_extra_branches" ? (
+        <>
+          <p className="text-sm text-muted md:col-span-2">
+            These additional active branches are added to the organization’s plan limit. Every change is recorded in the audit log.
+          </p>
+          <Input
+            label="Extra branches *"
+            type="number"
+            min="0"
+            max="10000"
+            step="1"
+            required
+            value={actionForm.extraBranches || "0"}
+            onChange={(event) => setActionForm((current) => ({ ...current, extraBranches: event.target.value }))}
+          />
+        </>
       ) : actionDialog?.action === "record_payment" ? (
         <>
           <Input label="Amount *" type="number" min="0.01" step="0.01" required value={actionForm.amount || ""} onChange={(event) => setActionForm((current) => ({ ...current, amount: event.target.value }))} />

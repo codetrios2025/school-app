@@ -20,6 +20,7 @@ const subscriptionSchema = new mongoose.Schema(
     trialEndsAt: Date,
     renewsAt: Date,
     cancelAtPeriodEnd: { type: Boolean, default: false },
+    extraBranches: { type: Number, min: 0, max: 10000, default: 0 },
     notes: { type: String, trim: true, maxlength: 1000, default: "" },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "PlatformUser" },
   },
