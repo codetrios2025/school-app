@@ -23,6 +23,7 @@ import SecondaryButton from "../components/UI/SecondaryButton";
 import StatCard from "../components/ui/StatCard";
 import { Skeleton } from "../components/ui/Skeleton";
 import { Table, TableBody, TableCell, TableHead, TableRow } from "../components/ui/Table";
+import UpcomingEventsCard from "../components/UpcomingEventsCard";
 
 const pageConfig = {
   dashboard: { endpoint: "dashboard", description: "Your school day at a glance." },
@@ -48,6 +49,62 @@ const displayDate = (value, options = { month: "short", day: "numeric", year: "n
 };
 const money = (amount, currency = "INR") =>
   new Intl.NumberFormat(undefined, { style: "currency", currency, maximumFractionDigits: 2 }).format(amount || 0);
+
+function CommunicationPreferences() {
+  const [optedOut, setOptedOut] = useState([]);
+  const [available, setAvailable] = useState(true);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    API.get("/communication/preferences")
+      .then((response) => {
+        if (active) setOptedOut(response.data.data?.optedOutChannels || []);
+      })
+      .catch((error) => {
+        if (!active) return;
+        if (error.response?.status === 403) setAvailable(false);
+        else notify.error(error);
+      });
+    return () => { active = false; };
+  }, []);
+
+  const toggle = async (channel) => {
+    const updated = optedOut.includes(channel)
+      ? optedOut.filter((item) => item !== channel)
+      : [...optedOut, channel];
+    setSaving(true);
+    try {
+      const response = await API.put("/communication/preferences", { optedOutChannels: updated });
+      setOptedOut(response.data.data?.optedOutChannels || updated);
+    } catch (error) {
+      notify.error(error);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (!available) return null;
+  return (
+    <Card className="p-5">
+      <h2 className="font-semibold text-[var(--color-text)]">Message preferences</h2>
+      <p className="mt-1 text-sm text-muted">Choose which optional external message channels you receive.</p>
+      <div className="mt-3 flex flex-wrap gap-4">
+        {["email", "sms", "whatsapp"].map((channel) => (
+          <label key={channel} className="flex items-center gap-2 text-sm capitalize">
+            <input
+              type="checkbox"
+              checked={!optedOut.includes(channel)}
+              disabled={saving}
+              onChange={() => toggle(channel)}
+            />
+            Receive {channel}
+          </label>
+        ))}
+      </div>
+    </Card>
+  );
+}
 
 function LoadingView({ title, description }) {
   return (
@@ -170,6 +227,7 @@ function DashboardView({ data }) {
           ) : <EmptyState icon={<FiBell />} title="No notifications yet" />}
         </Card>
       </div>
+      <UpcomingEventsCard portalUser />
       <Card className="overflow-hidden">
         <header className="border-b border-[var(--color-border)] px-5 py-4">
           <h2 className="font-semibold text-[var(--color-text)]">Upcoming school events</h2>
@@ -476,6 +534,7 @@ function PageContent({ page, data, month, setMonth, studentId, studentName, user
   if (page === "notifications") {
     return (
       <div className="space-y-3">
+        <CommunicationPreferences />
         {(data || []).length ? data.map((item) => (
           <Card key={item._id} className="p-5">
             <div className="flex flex-wrap items-start justify-between gap-2"><h2 className="font-semibold text-[var(--color-text)]">{item.title}</h2><time className="text-xs text-muted">{displayDate(item.createdAt)}</time></div>

@@ -14,6 +14,7 @@ const User = require("../models/User");
 const { calculateExamResults } = require("../services/examResults");
 const { validateEntityName } = require("../utils/contactValidation");
 const { createUserNotifications, getClassPortalRecipientIds } = require("../services/userNotifications");
+const { getClassRecipients, queueAutomaticAlert } = require("../services/communication");
 
 const yearScope = (req) => ({
   schoolId: req.user.branchId || req.user.schoolId || null,
@@ -467,6 +468,27 @@ exports.createSchedule = async (req, res) => {
       passMarks: req.body.passMarks,
     });
     await ExamResult.deleteMany({ examId: exam._id, ...yearScope(req) });
+    try {
+      const recipients = await getClassRecipients({
+        organizationId: req.user.organizationId,
+        branchId: req.user.branchId,
+        academicYearId: exam.academicYearId,
+        classId: exam.classId,
+      });
+      await queueAutomaticAlert({
+        organizationId: req.user.organizationId,
+        branchId: req.user.branchId,
+        academicYearId: exam.academicYearId,
+        key: "exam_schedule_created",
+        alertKey: `exam-schedule:${exam._id}`,
+        recipients,
+        title: "Exam schedule created",
+        variables: { className: exam.name },
+        io: req.app.get("io"),
+      });
+    } catch (error) {
+      console.error("Unable to queue exam schedule communication alert:", error.message);
+    }
     return res.status(201).json({ success: true, data: schedule });
   } catch (error) {
     return sendError(res, error, "Unable to add schedule entry");
@@ -676,6 +698,28 @@ exports.changeExamState = async (req, res) => {
         branchId: req.user.branchId,
         io: req.app.get("io"),
       });
+      try {
+        const recipients = await getClassRecipients({
+          organizationId: req.user.organizationId,
+          branchId: req.user.branchId,
+          academicYearId: exam.academicYearId,
+          classId: exam.classId,
+        });
+        await queueAutomaticAlert({
+          organizationId: req.user.organizationId,
+          branchId: req.user.branchId,
+          academicYearId: exam.academicYearId,
+          key: "results_published",
+          alertKey: `results-published:${exam._id}`,
+          recipients,
+          title: "Exam results published",
+          variables: { className: exam.name },
+          externalOnly: true,
+          io: req.app.get("io"),
+        });
+      } catch (error) {
+        console.error("Unable to queue exam result communication alert:", error.message);
+      }
     }
     return res.json({ success: true, data: exam });
   } catch (error) {

@@ -1,7 +1,9 @@
 const mongoose = require("mongoose");
 const Attendance = require("../models/Attendance");
 const Student = require("../models/Student");
+const StudentEnrollment = require("../models/StudentEnrollment");
 const User = require("../models/User");
+const { getDaysOff } = require("../services/calendarEvents");
 
 // 📊 Class Report (date range)
 exports.getClassReport = async (req, res) => {
@@ -74,11 +76,26 @@ exports.getStudentReport = async (req, res) => {
       "records.studentId": studentId,
       academicYearId: req.academicYear?._id,
     });
+    const enrollment = await StudentEnrollment.findOne({
+      studentId,
+      academicYearId: req.academicYear?._id,
+      status: { $in: ["enrolled", "repeated", "promoted"] },
+    }).select("classId").lean();
+    const daysOff = await getDaysOff({
+      organizationId: req.user.organizationId,
+      branchId: req.user.branchId || null,
+      academicYearId: req.academicYear?._id,
+      classId: enrollment?.classId,
+      fromDate: start,
+      toDate: end,
+      includeEvents: req.user.moduleAvailability?.events === true,
+    });
 
     let present = 0;
     let total = 0;
 
     records.forEach((att) => {
+      if (daysOff.has(att.date)) return;
       att.records.forEach((r) => {
         if (r.studentId.toString() === studentId) {
           total++;

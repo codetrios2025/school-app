@@ -23,6 +23,35 @@ const editableFields = [
   "postalCode",
   "mapUrl",
 ];
+const normalizeWeeklyOffs = (value) => {
+  let weeklyOffs = value;
+  if (typeof weeklyOffs === "string") {
+    try {
+      weeklyOffs = JSON.parse(weeklyOffs);
+    } catch {
+      return null;
+    }
+  }
+  if (!weeklyOffs || !Array.isArray(weeklyOffs.weekdays) || !Array.isArray(weeklyOffs.nthWeekdays)) {
+    return null;
+  }
+  const weekdays = [...new Set(weeklyOffs.weekdays.map(Number))];
+  if (weekdays.some((day) => !Number.isInteger(day) || day < 0 || day > 6)) return null;
+  const nthWeekdays = weeklyOffs.nthWeekdays.map((item) => ({
+    weekday: Number(item.weekday),
+    occurrence: Number(item.occurrence),
+  }));
+  if (nthWeekdays.some((item) =>
+    !Number.isInteger(item.weekday) || item.weekday < 0 || item.weekday > 6 ||
+    !Number.isInteger(item.occurrence) || item.occurrence < 1 || item.occurrence > 5)) return null;
+  return {
+    weekdays,
+    nthWeekdays: [...new Map(nthWeekdays.map((item) => [
+      `${item.weekday}:${item.occurrence}`,
+      item,
+    ])).values()],
+  };
+};
 
 const removeStoredLogo = (filename) => {
   if (!filename || path.basename(filename) !== filename) return;
@@ -175,6 +204,17 @@ exports.updateSchoolSettings = async (req, res) => {
           message: "Configure Twilio credentials before enabling WhatsApp notifications",
         });
       }
+    }
+    if (req.body.weeklyOffs !== undefined) {
+      const weeklyOffs = normalizeWeeklyOffs(req.body.weeklyOffs);
+      if (!weeklyOffs) {
+        removeUploadedFile(req.file);
+        return res.status(400).json({
+          success: false,
+          message: "Weekly off settings contain an invalid weekday or occurrence",
+        });
+      }
+      updates.weeklyOffs = weeklyOffs;
     }
 
     const current = await SchoolSettings.findOne({ key: "school" });

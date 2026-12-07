@@ -18,6 +18,7 @@ import SecondaryButton from "../components/UI/SecondaryButton";
 import { notify } from "../utils/toast.jsx";
 import { Table, TableHead, TableBody, TableRow, TableCell, TableSkeleton } from "../components/UI";
 import { usePermission } from "../features/auth/permissions";
+import CalendarDateWarning from "../components/CalendarDateWarning";
 
 const methods = [
   { value: "cash", label: "Cash" },
@@ -736,6 +737,12 @@ export default function FeePage() {
           </div>
           <Input label="Amount (INR) *" required type="number" min="0.01" step="0.01" value={feeForm.amount} onChange={(event) => setFeeForm({ ...feeForm, amount: event.target.value })} />
           <Input label="Due date *" required type="date" value={feeForm.dueDate} onChange={(event) => setFeeForm({ ...feeForm, dueDate: event.target.value })} />
+          <CalendarDateWarning
+            date={feeForm.dueDate}
+            classId={students.find((student) => String(student._id) === String(feeForm.studentId))?.classId?._id ||
+              students.find((student) => String(student._id) === String(feeForm.studentId))?.classId}
+            purpose="The fee due date"
+          />
           <label className="premium-field md:col-span-2">
             <span className="premium-field-label">Description</span>
             <textarea

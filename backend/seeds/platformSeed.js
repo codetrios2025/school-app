@@ -23,13 +23,13 @@ const moduleDefinitions = [
   ["exams", "Exams", "Manage examinations and schedules.", "Academics", "enabled"],
   ["timetable", "Timetable", "Manage class timetables.", "Academics", "enabled"],
   ["portal", "Parent & Student Portal", "Provide portal access to families.", "Portal", "enabled"],
-  ["communication", "Communication", "Additional school communication tools.", "On hold", "coming_soon"],
+  ["communication", "Communication", "Announcements, scheduled messages, and delivery management.", "Communication", "enabled"],
   ["admissions", "Admissions", "Manage the admissions workflow.", "On hold", "coming_soon"],
   ["certificates", "Certificates", "Generate school certificates.", "On hold", "coming_soon"],
   ["staff_payroll", "Staff Payroll", "Manage staff payroll.", "On hold", "coming_soon"],
   ["library", "Library", "Manage library resources and lending.", "On hold", "coming_soon"],
   ["transport", "Transport", "Manage school transport.", "On hold", "coming_soon"],
-  ["events", "Events", "Manage school events.", "On hold", "coming_soon"],
+  ["events", "Events & Holidays", "Manage school events and holidays.", "Academics", "enabled"],
   ["backup_export", "Backup & Export", "Manage data backup and export.", "On hold", "coming_soon"],
 ].map(([key, name, description, group, status], order) => ({
   key,
@@ -100,7 +100,12 @@ const seedModuleCatalog = async () => {
   for (const definition of moduleDefinitions) {
     const existing = await ModuleCatalog.findOne({ key: definition.key }).lean();
     const defaults = { ...definition };
-    if (existing?.comingSoon === true && isMissing(existing.status)) {
+    if (["communication", "events"].includes(definition.key) && existing) {
+      await ModuleCatalog.updateOne(
+        { key: definition.key },
+        { $set: { status: "enabled", defaultEnabled: true, comingSoon: false } },
+      );
+    } else if (existing?.comingSoon === true && isMissing(existing.status)) {
       defaults.status = "coming_soon";
       defaults.defaultEnabled = false;
       defaults.comingSoon = true;
@@ -128,8 +133,9 @@ const seedPlatformRoles = async () => {
 
 const seedSchoolRoleTemplates = async () => {
   const summary = summarize();
-  for (const definition of SYSTEM_ROLE_DEFINITIONS.filter(({ name }) =>
-    SCHOOL_TEMPLATE_NAMES.has(name))) {
+  const definitions = SYSTEM_ROLE_DEFINITIONS.filter(({ name }) =>
+    SCHOOL_TEMPLATE_NAMES.has(name));
+  for (const definition of definitions) {
     const outcome = await seedRecord(
       Role,
       {
@@ -146,6 +152,29 @@ const seedSchoolRoleTemplates = async () => {
       },
     );
     summary[outcome] += 1;
+  }
+  const modulePermissions = new Map(
+    SYSTEM_ROLE_DEFINITIONS.map((definition) => [
+      definition.name,
+      definition.permissions.filter((permission) =>
+        ["communication", "events"].includes(permission.module)),
+    ]),
+  );
+  const existingRoles = await Role.find({
+    name: { $in: [...modulePermissions.keys()] },
+  }).select("_id name permissions").lean();
+  for (const role of existingRoles) {
+    const expected = modulePermissions.get(role.name) || [];
+    const current = role.permissions || [];
+    const missing = expected.filter((permission) => !current.some(
+      (item) => item.module === permission.module && item.action === permission.action,
+    ));
+    if (missing.length) {
+      await Role.updateOne(
+        { _id: role._id },
+        { $set: { permissions: [...current, ...missing] } },
+      );
+    }
   }
   return summary;
 };

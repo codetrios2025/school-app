@@ -20,6 +20,10 @@ const AcademicYear = require("../models/AcademicYear");
 const Role = require("../models/Role");
 const User = require("../models/User");
 const Student = require("../models/Student");
+const DeliveryLog = require("../models/DeliveryLog");
+const CommunicationAlertSetting = require("../models/CommunicationAlertSetting");
+const CommunicationSettings = require("../models/CommunicationSettings");
+const CommunicationTemplate = require("../models/CommunicationTemplate");
 const { withTenantContext } = require("../plugins/tenantScope");
 const { sendEmail } = require("../utils/sendEmail");
 const { buildInvoicePdf } = require("../utils/platformInvoicePdf");
@@ -31,6 +35,10 @@ const {
   PLATFORM_PERMISSION_KEYS,
 } = require("../constants/platformPermissions");
 const { ManualPaymentAdapter } = require("../services/paymentGateway");
+const {
+  ensureCommunicationDefaults,
+  ensureCommunicationDefaultsForOrganization,
+} = require("../services/communication");
 const { currentSchoolAcademicYear } = require("../utils/schoolAcademicYear");
 const { validateEmail, validateEntityName, validateName, validatePhone } = require("../utils/contactValidation");
 const {
@@ -38,6 +46,13 @@ const {
   getTenantTicketRecipientIds,
 } = require("../services/userNotifications");
 const manualPaymentAdapter = new ManualPaymentAdapter();
+const ensurePlanCommunicationDefaults = async (plan) => {
+  if (!plan?.includedModules?.includes("communication")) return;
+  const organizationIds = await Subscription.distinct("organizationId", { planId: plan._id });
+  for (const organizationId of organizationIds) {
+    await ensureCommunicationDefaultsForOrganization(organizationId);
+  }
+};
 const escapeHtml = (value) => String(value)
   .replace(/&/g, "&amp;")
   .replace(/</g, "&lt;")
@@ -56,6 +71,9 @@ const cleanupOrganizationSetup = async (organizationId) => {
     ["school settings", () => SchoolSettings.deleteMany({ organizationId })],
     ["branches", () => Branch.deleteMany({ organizationId })],
     ["roles", () => Role.deleteMany({ organizationId })],
+    ["communication templates", () => CommunicationTemplate.deleteMany({ organizationId })],
+    ["communication alert settings", () => CommunicationAlertSetting.deleteMany({ organizationId })],
+    ["communication settings", () => CommunicationSettings.deleteMany({ organizationId })],
     ["organization", () => Organization.deleteOne({ _id: organizationId })],
   ];
   const failures = [];
@@ -272,6 +290,24 @@ exports.dashboard = async (req, res) => {
 exports.reports = async (req, res) => {
   const organizations = await Organization.find({ deletedAt: null }).select("name createdAt").lean();
   const subscriptions = await Subscription.find({}).populate("planId", "name").lean();
+  const monthStart = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1));
+  const messageUsage = await DeliveryLog.aggregate([
+    {
+      $match: {
+        organizationId: { $in: organizations.map((organization) => organization._id) },
+        channel: { $in: ["sms", "whatsapp"] },
+        quotaAt: { $gte: monthStart, $lt: new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() + 1, 1)) },
+      },
+    },
+    { $group: { _id: { organizationId: "$organizationId", channel: "$channel" }, count: { $sum: 1 } } },
+  ]);
+  const messageUsageByOrganization = new Map();
+  for (const item of messageUsage) {
+    const organizationId = String(item._id.organizationId);
+    const usage = messageUsageByOrganization.get(organizationId) || { sms: 0, whatsapp: 0 };
+    usage[item._id.channel] = item.count;
+    messageUsageByOrganization.set(organizationId, usage);
+  }
   const usage = await Promise.all(organizations.map(async (organization) => {
     const [branchCount, studentCount, teacherCount] = await Promise.all([
       Branch.countDocuments({ organizationId: organization._id }),
@@ -283,6 +319,7 @@ exports.reports = async (req, res) => {
       branches: branchCount,
       students: studentCount,
       teachers: teacherCount,
+      communication: messageUsageByOrganization.get(String(organization._id)) || { sms: 0, whatsapp: 0 },
     };
   }));
   const planDistribution = subscriptions.reduce((counts, subscription) => {
@@ -433,6 +470,7 @@ exports.createOrganization = async (req, res) => {
       status: "active",
       isMain: true,
     });
+    await ensureCommunicationDefaults(organization._id, branch._id);
     await withTenantContext(
       { organizationId: organization._id, branchId: branch._id },
       () => SchoolSettings.create({ key: "school", schoolName: name }),
@@ -547,6 +585,10 @@ exports.updateOrganization = async (req, res) => {
     if (Object.prototype.hasOwnProperty.call(req.body, field)) organization[field] = req.body[field];
   }
   await organization.save();
+  if (Array.isArray(organization.moduleOverrides) &&
+    organization.moduleOverrides.some((item) => item.module === "communication" && item.enabled)) {
+    await ensureCommunicationDefaultsForOrganization(organization._id);
+  }
   await writeAudit(req, `organization.${req.body.status || "updated"}`, "Organization", organization._id, organization._id);
   return respond(res, organization);
 };
@@ -817,7 +859,7 @@ exports.syncModules = async (req, res) => {
 };
 
 exports.updatePlan = async (req, res) => {
-  const allowedFields = ["name", "description", "price", "currency", "billingCycle", "trialDays", "limits", "includedModules", "isUnlimited", "isActive"];
+  const allowedFields = ["name", "description", "price", "currency", "billingCycle", "trialDays", "limits", "quotas", "includedModules", "isUnlimited", "isActive"];
   const updates = Object.fromEntries(
     allowedFields
       .filter((field) => Object.prototype.hasOwnProperty.call(req.body, field))
@@ -838,6 +880,7 @@ exports.updatePlan = async (req, res) => {
     runValidators: true,
   });
   if (!plan) return res.status(404).json({ success: false, message: "Plan not found" });
+  await ensurePlanCommunicationDefaults(plan);
   await writeAudit(req, "plan.updated", "Plan", plan._id);
   return respond(res, plan);
 };
@@ -905,6 +948,7 @@ exports.updateSubscription = async (req, res) => {
   const { action } = req.body || {};
   if (action) {
     let auditAction;
+    let changedPlan = null;
     if (action === "change_plan") {
       if (!req.body.planId || !mongoose.Types.ObjectId.isValid(req.body.planId)) {
         return res.status(400).json({ success: false, message: "Choose a valid plan." });
@@ -914,6 +958,7 @@ exports.updateSubscription = async (req, res) => {
         return res.status(400).json({ success: false, message: "Choose an active, non-system plan." });
       }
       subscription.planId = plan._id;
+      changedPlan = plan;
       auditAction = "subscription.plan_changed";
     } else if (action === "extend_trial") {
       const days = Number(req.body.days);
@@ -979,6 +1024,9 @@ exports.updateSubscription = async (req, res) => {
       return res.status(400).json({ success: false, message: "Choose a supported subscription action." });
     }
     await subscription.save();
+    if (changedPlan?.includedModules?.includes("communication")) {
+      await ensureCommunicationDefaultsForOrganization(subscription.organizationId);
+    }
     await writeAudit(req, auditAction, "Subscription", subscription._id, subscription.organizationId, {
       action,
       planId: subscription.planId ? String(subscription.planId) : null,
@@ -1006,8 +1054,13 @@ exports.updateSubscription = async (req, res) => {
       return res.status(400).json({ success: false, message: "Choose an active, non-system plan." });
     }
   }
+  let assignedPlan = null;
+  if (updates.planId !== undefined) assignedPlan = await Plan.findById(updates.planId).lean();
   Object.assign(subscription, updates);
   await subscription.save();
+  if (assignedPlan?.includedModules?.includes("communication")) {
+    await ensureCommunicationDefaultsForOrganization(subscription.organizationId);
+  }
   await writeAudit(req, "subscription.updated", "Subscription", subscription._id, subscription.organizationId);
   return respond(res, subscription);
 };
@@ -1211,6 +1264,10 @@ exports.reviewPlanChangeRequest = async (req, res) => {
     });
     if (!plan) return res.status(409).json({ success: false, message: "The requested plan is no longer available." });
     subscription.planId = plan._id;
+    if (plan.includedModules?.includes("communication")) {
+      await ensureCommunicationDefaultsForOrganization(subscription.organizationId);
+    }
+    await ensurePlanCommunicationDefaults(plan);
     await subscription.save();
     request.status = "approved";
   } else {

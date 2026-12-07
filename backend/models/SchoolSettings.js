@@ -23,6 +23,13 @@ const schoolSettingsSchema = new mongoose.Schema(
     postalCode: { type: String, trim: true, maxlength: 20 },
     mapUrl: { type: String, trim: true, maxlength: 1000 },
     whatsappNotificationsEnabled: { type: Boolean, default: false },
+    weeklyOffs: {
+      weekdays: [{ type: Number, min: 0, max: 6 }],
+      nthWeekdays: [{
+        weekday: { type: Number, min: 0, max: 6, required: true },
+        occurrence: { type: Number, min: 1, max: 5, required: true },
+      }],
+    },
     logo: {
       originalName: { type: String, trim: true, maxlength: 255 },
       filename: { type: String, trim: true, maxlength: 100 },

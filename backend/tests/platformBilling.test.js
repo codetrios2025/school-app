@@ -17,6 +17,11 @@ const UserNotification = require("../models/UserNotification");
 const PlanChangeRequest = require("../models/PlanChangeRequest");
 const SupportTicket = require("../models/SupportTicket");
 const AcademicYear = require("../models/AcademicYear");
+const DeliveryLog = require("../models/DeliveryLog");
+const CommunicationAlertSetting = require("../models/CommunicationAlertSetting");
+const CommunicationSettings = require("../models/CommunicationSettings");
+const CommunicationTemplate = require("../models/CommunicationTemplate");
+const ModuleCatalog = require("../models/ModuleCatalog");
 const controller = require("../controllers/platformController");
 const subscriptionController = require("../controllers/subscriptionController");
 const { buildInvoicePdf } = require("../utils/platformInvoicePdf");
@@ -55,6 +60,11 @@ const withStubs = async (stubs, callback) => {
         AcademicYear,
         Student,
         SchoolSettings,
+        DeliveryLog,
+        CommunicationAlertSetting,
+        CommunicationSettings,
+        CommunicationTemplate,
+        ModuleCatalog,
       }[modelName];
       return [key, Model[method]];
     }),
@@ -78,6 +88,11 @@ const withStubs = async (stubs, callback) => {
       AcademicYear,
       Student,
       SchoolSettings,
+      DeliveryLog,
+      CommunicationAlertSetting,
+      CommunicationSettings,
+      CommunicationTemplate,
+      ModuleCatalog,
     }[modelName];
     Model[method] = implementation;
   }
@@ -103,6 +118,11 @@ const withStubs = async (stubs, callback) => {
         AcademicYear,
         Student,
         SchoolSettings,
+        DeliveryLog,
+        CommunicationAlertSetting,
+        CommunicationSettings,
+        CommunicationTemplate,
+        ModuleCatalog,
       }[modelName];
       Model[method] = implementation;
     }
@@ -171,6 +191,8 @@ test("organization onboarding creates trial and active subscriptions with finite
   const createdSubscriptions = [];
   const createdAcademicYears = [];
   const createdSchoolSettings = [];
+  const createdCommunicationTemplates = [];
+  const createdCommunicationAlerts = [];
   const seededRoleNames = [];
   const plans = new Map([
     [trialPlanId, { _id: trialPlanId, trialDays: 14, billingCycle: "monthly" }],
@@ -181,6 +203,17 @@ test("organization onboarding creates trial and active subscriptions with finite
     "Organization.exists": async () => false,
     "Organization.create": async (values) => ({ _id: organizationId, ...values }),
     "Branch.create": async (values) => ({ _id: branchId, ...values }),
+    "CommunicationTemplate.updateOne": async (filter) => {
+      createdCommunicationTemplates.push(filter);
+      return { upsertedCount: 1 };
+    },
+    "CommunicationSettings.findOne": () => ({ lean: async () => null }),
+    "CommunicationSettings.deleteOne": async () => ({ deletedCount: 0 }),
+    "CommunicationAlertSetting.find": () => ({ lean: async () => [] }),
+    "CommunicationAlertSetting.updateOne": async (filter) => {
+      createdCommunicationAlerts.push(filter);
+      return { upsertedCount: 1 };
+    },
     "SchoolSettings.create": async (values) => {
       createdSchoolSettings.push(values);
       return values;
@@ -235,6 +268,8 @@ test("organization onboarding creates trial and active subscriptions with finite
     }
   });
   assert.equal(createdSubscriptions.length, 2);
+  assert.equal(createdCommunicationTemplates.length, 6);
+  assert.equal(createdCommunicationAlerts.length, 16);
   assert.ok(createdSubscriptions[0].startDate.getTime() >= now.getTime());
   assert.equal(createdAcademicYears.length, 2);
   assert.deepEqual(
@@ -502,6 +537,68 @@ test("platform extra branch overrides are saved and audited", async () => {
   });
 });
 
+test("enabling Communication for a plan or organization seeds every existing branch", async () => {
+  const planOrganizationId = "0123456789abcdef01234567";
+  const overrideOrganizationId = "0123456789abcdef01234568";
+  const branchId = "0123456789abcdef01234569";
+  const planId = "0123456789abcdef01234570";
+  const seededTemplates = [];
+  const seededAlerts = [];
+  const organization = {
+    _id: overrideOrganizationId,
+    moduleOverrides: [],
+    save: async () => {},
+  };
+  await withStubs({
+    "ModuleCatalog.distinct": async () => ["communication"],
+    "Plan.findByIdAndUpdate": async () => ({
+      _id: planId,
+      includedModules: ["communication"],
+    }),
+    "Subscription.distinct": async () => [planOrganizationId],
+    "Branch.find": () => ({
+      select() { return this; },
+      lean: async () => [{ _id: branchId }],
+    }),
+    "CommunicationTemplate.updateOne": async (filter) => {
+      seededTemplates.push(filter);
+      return { upsertedCount: 1 };
+    },
+    "CommunicationSettings.findOne": () => ({ lean: async () => null }),
+    "CommunicationSettings.deleteOne": async () => ({ deletedCount: 0 }),
+    "CommunicationAlertSetting.find": () => ({ lean: async () => [] }),
+    "CommunicationAlertSetting.updateOne": async (filter) => {
+      seededAlerts.push(filter);
+      return { upsertedCount: 1 };
+    },
+    "Organization.findOne": async () => organization,
+    "PlatformAuditLog.create": async (entry) => entry,
+  }, async () => {
+    const planResponse = responseStub();
+    await controller.updatePlan({
+      params: { id: planId },
+      body: { includedModules: ["communication"] },
+      user: { id: "0123456789abcdef01234571" },
+    }, planResponse);
+    assert.equal(planResponse.statusCode, 200);
+
+    const organizationResponse = responseStub();
+    await controller.updateOrganization({
+      params: { id: overrideOrganizationId },
+      body: { moduleOverrides: [{ module: "communication", enabled: true }] },
+      user: { id: "0123456789abcdef01234571" },
+    }, organizationResponse);
+    assert.equal(organizationResponse.statusCode, 200);
+  });
+
+  assert.equal(seededTemplates.length, 6);
+  assert.ok(seededTemplates.slice(0, 3).every((filter) =>
+    String(filter.organizationId) === planOrganizationId && String(filter.branchId) === branchId));
+  assert.ok(seededTemplates.slice(3).every((filter) =>
+    String(filter.organizationId) === overrideOrganizationId && String(filter.branchId) === branchId));
+  assert.equal(seededAlerts.length, 16);
+});
+
 test("organization admins can see their invoices and payment instructions", async () => {
   const organizationId = "0123456789abcdef01234567";
   const invoice = { invoiceNumber: "EDU-001", status: "pending", dueDate: new Date("2099-01-01") };
@@ -532,6 +629,7 @@ test("organization admins can see their invoices and payment instructions", asyn
     "User.countDocuments": async () => 1,
     "User.aggregate": async () => [],
     "SchoolSettings.aggregate": async () => [],
+    "DeliveryLog.countDocuments": async () => 0,
     "Branch.aggregate": async () => [],
     "PlatformInvoice.find": () => ({
       sort() { return this; },

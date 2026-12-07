@@ -7,6 +7,7 @@ const ClassSubject = require("../models/ClassSubject");
 const PlatformInvoice = require("../models/PlatformInvoice");
 const PlatformSystemSettings = require("../models/PlatformSystemSettings");
 const PlanChangeRequest = require("../models/PlanChangeRequest");
+const DeliveryLog = require("../models/DeliveryLog");
 const SchoolSettings = require("../models/SchoolSettings");
 const Student = require("../models/Student");
 const Subscription = require("../models/Subscription");
@@ -107,6 +108,7 @@ test("My Subscription tolerates a subscription with no plan or status", async (t
     invoicesFind: PlatformInvoice.find,
     settingsFindOne: PlatformSystemSettings.findOne,
     planChangeFindOne: PlanChangeRequest.findOne,
+    deliveryLogCount: DeliveryLog.countDocuments,
   };
   Subscription.findOne = () => ({
     sort() { return this; },
@@ -130,6 +132,7 @@ test("My Subscription tolerates a subscription with no plan or status", async (t
     populate() { return this; },
     lean: async () => ({ _id: "request-1", status: "pending" }),
   });
+  DeliveryLog.countDocuments = async () => 0;
   t.after(() => {
     Subscription.findOne = originals.subscriptionFindOne;
     Branch.countDocuments = originals.branchCount;
@@ -142,6 +145,7 @@ test("My Subscription tolerates a subscription with no plan or status", async (t
     PlatformInvoice.find = originals.invoicesFind;
     PlatformSystemSettings.findOne = originals.settingsFindOne;
     PlanChangeRequest.findOne = originals.planChangeFindOne;
+    DeliveryLog.countDocuments = originals.deliveryLogCount;
   });
   const response = captureResponse();
 

@@ -44,6 +44,8 @@ import OrganizationDetail from "../pages/Platform/OrganizationDetail";
 import ChooseBranchPage from "../pages/ChooseBranchPage";
 import BranchDetailPage from "../pages/BranchDetailPage";
 import UsersStaffPage from "../pages/UsersStaffPage";
+import CommunicationPage from "../pages/CommunicationPage";
+import EventsPage from "../pages/EventsPage";
 
 export default function AppRoutes() {
   const dispatch = useDispatch();
@@ -215,6 +217,22 @@ export default function AppRoutes() {
           }
         />
         <Route
+          path="/communication"
+          element={
+            <PermissionRoute module="communication" action="view" roles={["admin", "teacher"]}>
+              <CommunicationPage />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/portal/events"
+          element={
+            <PermissionRoute module="events" action="view" roles={["student", "parent"]}>
+              <EventsPage readOnly />
+            </PermissionRoute>
+          }
+        />
+        <Route
           path="/notification-history"
           element={
             <PermissionRoute
@@ -223,6 +241,14 @@ export default function AppRoutes() {
               roles={["admin", "teacher"]}
             >
               <NotificationHistory />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/events"
+          element={
+            <PermissionRoute module="events" action="view" roles={["admin", "teacher"]}>
+              <EventsPage />
             </PermissionRoute>
           }
         />

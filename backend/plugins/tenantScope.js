@@ -145,6 +145,12 @@ const updateTenantFields = (update, context, options) => {
   return scoped;
 };
 
+const schemaHasIndex = (schema, keys) => schema.indexes().some(([existingKeys]) => {
+  const fields = Object.keys(keys);
+  return fields.length === Object.keys(existingKeys).length &&
+    fields.every((field) => existingKeys[field] === keys[field]);
+});
+
 const scopeOperation = function scopeOperation(options) {
   const context = getTenantContext();
   if (!context) return;
@@ -188,7 +194,8 @@ const tenantScopePlugin = (schema, options = {}) => {
     };
   }
   if (Object.keys(tenantFields).length) schema.add(tenantFields);
-  schema.index({ organizationId: 1, branchId: 1 });
+  const tenantIndex = { organizationId: 1, branchId: 1 };
+  if (!schemaHasIndex(schema, tenantIndex)) schema.index(tenantIndex);
 
   schema.pre("save", function scopeSave() {
     assignTenantFields(this, getTenantContext(), pluginOptions);

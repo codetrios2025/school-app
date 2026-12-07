@@ -47,7 +47,7 @@ const emptyTicketForm = () => ({
 });
 
 function UsageBar({ label, used = 0, limit, unit = "" }) {
-  const unlimited = limit == null || limit <= 0;
+  const unlimited = limit == null;
   const percentage = unlimited ? 0 : Math.min(100, (Number(used) / Number(limit)) * 100);
   const value = Number(used) || 0;
   return (
@@ -581,6 +581,8 @@ export default function TenantAdminPage({ page }) {
                 <UsageBar label="Students" used={subscription.usage?.students} limit={plan?.isUnlimited ? null : subscription.limits?.students} />
                 <UsageBar label="Teachers" used={subscription.usage?.teachers} limit={plan?.isUnlimited ? null : subscription.limits?.teachers} />
                 <UsageBar label="Storage" used={subscription.usage?.storageGb} limit={plan?.isUnlimited ? null : subscription.limits?.storageGb} unit="GB" />
+                <UsageBar label="Monthly SMS" used={subscription.communicationUsage?.sms?.used} limit={subscription.communicationUsage?.sms?.limit} />
+                <UsageBar label="Monthly WhatsApp" used={subscription.communicationUsage?.whatsapp?.used} limit={subscription.communicationUsage?.whatsapp?.limit} />
               </div>
             </SectionCard>
             <SectionCard title="Included modules">

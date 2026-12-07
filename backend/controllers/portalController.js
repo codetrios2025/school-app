@@ -20,6 +20,8 @@ const { resolveSchoolBranding } = require("../services/schoolBranding");
 const { validateEntityName } = require("../utils/contactValidation");
 const { getReportAvailabilityMessage } = require("../services/examReportAvailability");
 const { getTeacherScope } = require("../services/teacherScope");
+const { getClassRecipients, queueAutomaticAlert } = require("../services/communication");
+const { getDaysOff } = require("../services/calendarEvents");
 const {
   createUserNotifications,
   getClassPortalRecipientIds,
@@ -59,7 +61,7 @@ const serializeFee = (fee) => {
 const sendError = (res, error, fallback) =>
   res.status(error.status || 500).json({ success: false, message: error.message || fallback });
 
-const attendanceFor = async (req, studentId, month) => {
+const attendanceFor = async (req, studentId, month, classId) => {
   const match = {
     ...scopeFor(req),
     "records.studentId": studentId,
@@ -69,8 +71,22 @@ const attendanceFor = async (req, studentId, month) => {
     .select("date records")
     .sort({ date: -1 })
     .lean();
+  const daysOff = rows.length
+    ? await getDaysOff({
+        organizationId: req.user.organizationId,
+        branchId: req.user.branchId || null,
+        academicYearId: req.academicYear._id,
+        classId,
+        fromDate: month ? `${month}-01` : rows[rows.length - 1].date,
+        toDate: month
+          ? `${month}-${String(new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate()).padStart(2, "0")}`
+          : rows[0].date,
+        includeEvents: req.user.moduleAvailability?.events === true,
+      })
+    : new Map();
   const records = [];
   rows.forEach((attendance) => {
+    if (daysOff.has(attendance.date)) return;
     attendance.records.forEach((record) => {
       if (String(record.studentId) === String(studentId)) {
         records.push({
@@ -340,7 +356,7 @@ exports.getDashboard = async (req, res) => {
     const student = studentSummary(owned);
     const classId = owned.enrollment.classId?._id || owned.enrollment.classId;
     const [attendance, fees, assignments, exams, notices] = await Promise.all([
-      attendanceFor(req, owned.student._id),
+      attendanceFor(req, owned.student._id, undefined, classId),
       feesFor(req, owned.student._id),
       classAssignments(req, classId, owned.student._id),
       upcomingExams(req, classId),
@@ -398,7 +414,8 @@ exports.getAttendance = async (req, res) => {
   try {
     const owned = await getPortalStudent(req, req.query.studentId);
     const month = req.query.month;
-    const data = await attendanceFor(req, owned.student._id, month);
+    const classId = owned.enrollment.classId?._id || owned.enrollment.classId;
+    const data = await attendanceFor(req, owned.student._id, month, classId);
     return res.json({ success: true, data });
   } catch (error) {
     return sendError(res, error, "Unable to load attendance");
@@ -631,6 +648,28 @@ exports.createAssignment = async (req, res) => {
       branchId: req.user.branchId,
       io: req.app.get("io"),
     });
+    try {
+      const recipients = await getClassRecipients({
+        organizationId: req.user.organizationId,
+        branchId: req.user.branchId,
+        academicYearId: req.academicYear._id,
+        classId: schoolClass._id,
+      });
+      await queueAutomaticAlert({
+        organizationId: req.user.organizationId,
+        branchId: req.user.branchId,
+        academicYearId: req.academicYear._id,
+        key: "classwork_posted",
+        alertKey: `classwork-posted:${assignment._id}`,
+        recipients,
+        title: "New classwork",
+        variables: { className: `${schoolClass.className}${schoolClass.section ? `-${schoolClass.section}` : ""}` },
+        externalOnly: true,
+        io: req.app.get("io"),
+      });
+    } catch (error) {
+      console.error("Unable to queue classwork communication alert:", error.message);
+    }
     return res.status(201).json({ success: true, data: await populatedAssignment(assignment._id) });
   } catch (error) {
     if (!uploadedFileSaved) removeUploadedAssignment(req.file);

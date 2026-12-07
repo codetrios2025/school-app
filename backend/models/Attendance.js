@@ -25,6 +25,8 @@ const attendanceSchema = new mongoose.Schema(
       ref: "User",
       required: true,
     },
+    holidayOverrideReason: { type: String, trim: true, maxlength: 500, default: "" },
+    holidayOverrideBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
 
     date: {
       type: String, // YYYY-MM-DD

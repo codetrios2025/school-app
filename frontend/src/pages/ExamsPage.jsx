@@ -23,6 +23,7 @@ import { notify } from "../utils/toast.jsx";
 import ExamMarksReadiness from "../components/ExamMarksReadiness";
 import { requestExamSchedule } from "../utils/examScheduleRequest";
 import { downloadReportCardsPdf } from "../utils/reportCardPdf";
+import CalendarDateWarning from "../components/CalendarDateWarning";
 
 const emptyExam = () => ({ name: "", examTypeId: "", classId: "", startDate: "", endDate: "", status: "draft" });
 const emptySchedule = () => ({ subjectId: "", date: "", startTime: "", endTime: "", maxMarks: 100, passMarks: 33 });
@@ -1218,6 +1219,7 @@ export default function ExamsPage() {
           {subjects.map((subject) => <option key={subject._id} value={subject._id}>{subject.name}</option>)}
         </Select>
         <Input label="Exam date *" required type="date" min={shortDate(selectedExam?.startDate)} max={shortDate(selectedExam?.endDate)} value={scheduleForm.date} onChange={(event) => setScheduleForm((current) => ({ ...current, date: event.target.value }))} />
+        <CalendarDateWarning date={scheduleForm.date} classId={selectedExam?.classId?._id || selectedExam?.classId} purpose="The exam schedule" />
         <Input label="Start time" type="time" value={scheduleForm.startTime} onChange={(event) => setScheduleForm((current) => ({ ...current, startTime: event.target.value }))} />
         <Input label="End time" type="time" value={scheduleForm.endTime} onChange={(event) => setScheduleForm((current) => ({ ...current, endTime: event.target.value }))} />
         <Input label="Maximum marks *" required type="number" min="1" max="10000" value={scheduleForm.maxMarks} onChange={(event) => setScheduleForm((current) => ({ ...current, maxMarks: Number(event.target.value) }))} />

@@ -19,6 +19,7 @@ import Card from "../components/ui/Card";
 import { usePermission } from "../features/auth/permissions";
 import { notify } from "../utils/toast.jsx";
 import { downloadTimetablePdf } from "../utils/timetablePdf";
+import CalendarDateWarning from "../components/CalendarDateWarning";
 
 const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
 const DAY_LABELS = {
@@ -1097,6 +1098,12 @@ export default function TimetablePage() {
             setFreeTeachersError("");
             setSubstitutionForm((current) => ({ ...current, date: event.target.value, entryId: "", substituteTeacherId: "" }));
           }}
+        />
+        <CalendarDateWarning
+          date={substitutionForm.date}
+          classId={affectedEntries.find((entry) => entry._id === substitutionForm.entryId)?.classId?._id ||
+            affectedEntries.find((entry) => entry._id === substitutionForm.entryId)?.classId}
+          purpose="The timetable substitution"
         />
         <Select label="Absent teacher *" required value={absentTeacherId} onChange={(event) => {
           setAbsentTeacherId(event.target.value);

@@ -39,6 +39,10 @@ export default function AttendancePage() {
   const [selected, setSelected] = useState([]);
   const [loading, setLoading] = useState(false);
   const [studentsLoading, setStudentsLoading] = useState(false);
+  const [dayOff, setDayOff] = useState(null);
+  const [dayOffError, setDayOffError] = useState("");
+  const [availabilityLoading, setAvailabilityLoading] = useState(false);
+  const [overrideReason, setOverrideReason] = useState("");
 
   const fetchStudents = async (cid, sid, attendanceDate, isCurrent) => {
     if (!cid || !sid) {
@@ -97,6 +101,29 @@ export default function AttendancePage() {
     return () => { active = false; };
   }, [classId, subjectId, date]);
 
+  useEffect(() => {
+    let active = true;
+    setDayOff(null);
+    setDayOffError("");
+    setOverrideReason("");
+    if (!classId || !date) {
+      setAvailabilityLoading(false);
+      return undefined;
+    }
+    setAvailabilityLoading(true);
+    API.get("/events/availability", { params: { classId, date } })
+      .then((response) => {
+        if (active) setDayOff(response.data.data || null);
+      })
+      .catch((error) => {
+        if (active) setDayOffError(error.response?.data?.message || "Unable to check holiday availability.");
+      })
+      .finally(() => {
+        if (active) setAvailabilityLoading(false);
+      });
+    return () => { active = false; };
+  }, [classId, date]);
+
   const updateStatus = (index, value) => {
     const updated = [...records];
     updated[index].status = value;
@@ -121,7 +148,7 @@ export default function AttendancePage() {
     }
     try {
       await notify.promise(
-        API.post("/attendance", { classId, subjectId, date, records }),
+        API.post("/attendance", { classId, subjectId, date, records, overrideReason }),
         {
           loading: "Saving attendance...",
           success: (result) => result.data.notifications?.failed
@@ -150,6 +177,10 @@ export default function AttendancePage() {
     return !query || student.userId?.name?.toLowerCase().includes(query) || student.rollNumber?.toLowerCase().includes(query) || student.admissionNo?.toLowerCase().includes(query);
   });
   const attendanceChanged = JSON.stringify(records) !== JSON.stringify(savedRecords);
+  const canOverrideDayOff = ["Org Admin", "Admin", "Branch Admin", "Principal"].includes(user?.roleName) ||
+    (user?.role === "admin" && !user?.roleName);
+  const dayOffBlocked = Boolean(dayOff && (!canOverrideDayOff || !overrideReason.trim()));
+  const attendanceCanBeSaved = canSaveAttendance && !availabilityLoading && !dayOffError && !dayOffBlocked;
   return (
     <section className="min-h-full animate-fade-in space-y-6 p-4 sm:p-6 lg:p-8">
       <PageHeader
@@ -191,6 +222,27 @@ export default function AttendancePage() {
         <Card><EmptyState icon={<FaUsers />} title="Select a class to get started" description={availableClasses.length === 0 ? "No classes are assigned to your account. Ask your administrator to assign a teaching subject or class-teacher role." : "Your assigned classes and subjects will appear in the register above."} /></Card>
       ) : (
         <>
+          {dayOffError && <Card><p role="alert" className="p-4 text-sm text-danger">{dayOffError}</p></Card>}
+          {dayOff && (
+            <Card className="border-amber-300 bg-amber-50 p-4 dark:border-amber-800 dark:bg-amber-950/30">
+              <p className="font-semibold text-amber-950 dark:text-amber-100">
+                {dayOff.isHoliday ? "Holiday" : "Weekly off"}: {dayOff.title}
+              </p>
+              <p className="mt-1 text-sm text-amber-900 dark:text-amber-200">
+                {canOverrideDayOff ? "Attendance is blocked unless an administrator records an override reason." : "Attendance cannot be marked on this date."}
+              </p>
+              {canOverrideDayOff && (
+                <Input
+                  label="Override reason"
+                  value={overrideReason}
+                  maxLength={500}
+                  required
+                  onChange={(event) => setOverrideReason(event.target.value)}
+                  className="mt-3"
+                />
+              )}
+            </Card>
+          )}
           <div className="grid gap-4 sm:grid-cols-3">
             {[
               { label: "Students in class", value: students.length, icon: <FaUsers />, tone: "bg-primary-50 text-primary-600 dark:bg-primary-950 dark:text-primary-300" },
@@ -207,7 +259,7 @@ export default function AttendancePage() {
           <Card className="overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 p-4 dark:border-slate-800">
               <div className="flex flex-wrap gap-2">
-                {canSaveAttendance && (
+                {attendanceCanBeSaved && (
                   <>
                     <Button variant="outline" size="sm" disabled={loading || studentsLoading || !selected.length} onClick={() => markSelected("present")}><FaCheck /> Mark present</Button>
                     <Button variant="danger" size="sm" disabled={loading || studentsLoading || !selected.length} onClick={() => markSelected("absent")}>Mark absent</Button>
@@ -226,18 +278,18 @@ export default function AttendancePage() {
               <Table className="min-w-[620px]">
                 <TableHead>
                   <TableRow>
-                    <TableCell header><input type="checkbox" disabled={!canSaveAttendance || loading || studentsLoading} checked={selected.length === students.length && students.length > 0} onChange={toggleSelectAll} aria-label="Select all students" /></TableCell>
+                    <TableCell header><input type="checkbox" disabled={!attendanceCanBeSaved || loading || studentsLoading} checked={selected.length === students.length && students.length > 0} onChange={toggleSelectAll} aria-label="Select all students" /></TableCell>
                     <TableCell header>Roll no.</TableCell><TableCell header>Student</TableCell><TableCell header className="text-right">Status</TableCell>
                   </TableRow>
                 </TableHead>
                 <TableBody>
                   {filteredStudents.map(({ student, index }) => (
                     <TableRow key={student._id}>
-                      <TableCell><input type="checkbox" disabled={!canSaveAttendance || loading || studentsLoading} checked={selected.includes(student._id)} onChange={() => toggleSelect(student._id)} aria-label={`Select ${student.userId?.name || "student"}`} /></TableCell>
+                      <TableCell><input type="checkbox" disabled={!attendanceCanBeSaved || loading || studentsLoading} checked={selected.includes(student._id)} onChange={() => toggleSelect(student._id)} aria-label={`Select ${student.userId?.name || "student"}`} /></TableCell>
                       <TableCell>{student.rollNumber || "—"}</TableCell>
                       <TableCell><p className="font-semibold text-slate-900 dark:text-white">{student.userId?.name || "Student"}</p>{student.admissionNo && <p className="mt-0.5 text-xs text-slate-500">ID {student.admissionNo}</p>}</TableCell>
                       <TableCell className="text-right">
-                        <Select name={`status-${student._id}`} aria-label={`Attendance status for ${student.userId?.name || "student"}`} value={records[index]?.status || "present"} disabled={!canSaveAttendance || loading || studentsLoading} onChange={(event) => updateStatus(index, event.target.value)} className="ml-auto w-32">
+                        <Select name={`status-${student._id}`} aria-label={`Attendance status for ${student.userId?.name || "student"}`} value={records[index]?.status || "present"} disabled={!attendanceCanBeSaved || loading || studentsLoading} onChange={(event) => updateStatus(index, event.target.value)} className="ml-auto w-32">
                           <option value="present">Present</option><option value="absent">Absent</option>
                         </Select>
                       </TableCell>
@@ -251,7 +303,7 @@ export default function AttendancePage() {
 
             <footer className="sticky bottom-0 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 bg-white/95 px-4 py-3 backdrop-blur dark:border-slate-800 dark:bg-slate-900/95">
               <p className="text-sm text-slate-500">{attendanceChanged ? "You have unsaved attendance changes." : "All changes are saved."}</p>
-              {canSaveAttendance && <Button disabled={loading || studentsLoading || !students.length || !attendanceChanged} loading={loading} onClick={handleSubmit}><FaCheck /> {loading ? "Saving register..." : "Save attendance"}</Button>}
+              {canSaveAttendance && <Button disabled={loading || studentsLoading || availabilityLoading || !students.length || !attendanceChanged || dayOffBlocked || Boolean(dayOffError)} loading={loading} onClick={handleSubmit}><FaCheck /> {loading ? "Saving register..." : "Save attendance"}</Button>}
             </footer>
           </Card>
         </>

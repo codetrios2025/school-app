@@ -48,7 +48,8 @@ test("system roles use valid permissions and Accountant only manages fees", () =
   );
   assert.ok(accountant.permissions.length > 0);
   assert.ok(accountant.permissions.every(({ module, action }) =>
-    module === "fees" || (module === "academic_year" && action === "view"),
+    module === "fees" || (module === "events" && action === "view") ||
+      (module === "academic_year" && action === "view"),
   ));
 });
 
@@ -250,4 +251,26 @@ test("direct API guards enforce legacy-role restrictions for sensitive actions",
   });
   assert.equal(accountantCannotSubmitAsParent.statusCode, 403);
   assert.equal(accountantCannotSubmitAsParent.nextCalled, false);
+});
+
+test("teachers and portal roles can view events but cannot manage them", () => {
+  for (const roleName of ["Teacher", "Student", "Parent"]) {
+    const role = SYSTEM_ROLE_DEFINITIONS.find((item) => item.name === roleName);
+    const user = {
+      userType: "tenant",
+      role: SYSTEM_ROLE_TO_LEGACY_ROLE[roleName],
+      permissions: role.permissions,
+    };
+    assert.equal(runAuthorization(authorize("events", "view"), user).nextCalled, true);
+    assert.equal(runAuthorization(authorize("events", "create"), user).statusCode, 403);
+  }
+});
+
+test("event module availability is enforced independently of event permissions", () => {
+  const result = runAuthorization(requireModule("events"), {
+    userType: "tenant",
+    moduleAvailability: { events: false },
+  });
+  assert.equal(result.statusCode, 403);
+  assert.equal(result.body.code, "MODULE_NOT_INCLUDED");
 });

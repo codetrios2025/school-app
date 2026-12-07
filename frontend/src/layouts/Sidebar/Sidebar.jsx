@@ -172,6 +172,7 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseM
         { name: "Results", path: "/portal/results", icon: <FiAward />, module: "portal", action: "view" },
         { name: "Fees", path: "/portal/fees", icon: <FiDollarSign />, module: "portal", action: "view" },
         { name: "Notifications", path: "/portal/notifications", icon: <FiInbox />, module: "portal", action: "view" },
+        { name: "Events & Holidays", path: "/portal/events", icon: <FiCalendar />, module: "events", action: "view" },
         { name: "Profile", path: "/portal/profile", icon: <FiUser />, module: "profile", action: "view" },
       ],
     },
@@ -187,6 +188,7 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseM
         { name: "Classes", path: "/classes", icon: <FiBookOpen />, module: "classes", action: "view" },
         { name: "Subjects", path: "/subjects", icon: <FiFileText />, module: "subjects", action: "view" },
         { name: "Exams", path: "/exams", icon: <FiAward />, module: "exams", action: "view" },
+        { name: "Events & Holidays", path: "/events", icon: <FiCalendar />, module: "events", action: "view", roles: ["admin", "teacher"] },
         { name: "Timetable", path: "/timetable", icon: <FiClock />, module: "timetable", action: "view" },
         { name: "Assignments", path: "/assignments", icon: <FiCalendar />, module: "assignments", action: "view", roles: ["admin", "teacher"] },
         { name: "Attendance", path: "/attendance", icon: <FiCalendar />, module: "attendance", action: "view", roles: ["admin", "teacher"] },
@@ -212,6 +214,7 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseM
       title: "Communication",
       items: [
         { name: "Notification", path: "/notification", icon: <FiSend />, module: "notifications", action: "create", roles: ["admin", "teacher"] },
+        { name: "Communication", path: "/communication", icon: <FiSend />, module: "communication", action: "view", roles: ["admin", "teacher"] },
         { name: "Notification Inbox", path: "/notification-inbox", icon: <FiInbox />, module: "notifications_inbox", action: "view" },
         { name: "Notification History", path: "/notification-history", icon: <FiFileText />, module: "notifications", action: "view", roles: ["admin", "teacher"] },
       ],

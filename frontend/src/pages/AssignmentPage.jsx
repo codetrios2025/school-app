@@ -15,6 +15,7 @@ import ViewDialog from "../components/UI/ViewDialog";
 import { DateCell, PersonCell, StatusBadge } from "../components/UI/tableTemplates";
 import { notify } from "../utils/toast.jsx";
 import { usePermission } from "../features/auth/permissions";
+import CalendarDateWarning from "../components/CalendarDateWarning";
 
 const EMPTY_FORM = {
   title: "",
@@ -420,6 +421,7 @@ export default function AssignmentPage() {
           value={form.dueDate}
           onChange={(event) => setField("dueDate", event.target.value)}
         />
+        <CalendarDateWarning date={form.dueDate} classId={form.classId} purpose="The assignment due date" />
         <Select
           label="Class *"
           required

@@ -10,14 +10,20 @@ const { ensurePlatformAdmin } = require("../seeds/platformAdminBootstrap");
 
 const fakeCollection = () => {
   const records = new Map();
-  const keyFor = (identity) => identity.key || identity.role || identity.name;
+  const keyFor = (identity) => identity._id || identity.key || identity.role || identity.name;
   return {
     records,
+    find: (filter) => ({
+      select() { return this; },
+      lean: async () => [...records.values()].filter((record) =>
+        !filter.name?.$in || filter.name.$in.includes(record.name))
+        .map((record) => ({ ...record })),
+    }),
     updateOne: async (identity, update, options = {}) => {
       const key = keyFor(identity);
       const existing = records.get(key);
       if (!existing && options.upsert) {
-        records.set(key, { ...identity, ...(update.$setOnInsert || {}) });
+        records.set(key, { ...identity, _id: key, ...(update.$setOnInsert || {}) });
         return { upsertedCount: 1 };
       }
       if (existing && update.$set) Object.assign(existing, update.$set);
@@ -38,6 +44,7 @@ test("platform seed is idempotent and preserves existing Super Admin edits", asy
     Model,
     updateOne: Model.updateOne,
     findOne: Model.findOne,
+    find: Model.find,
   }));
   const stores = new Map();
   for (const Model of models) {
@@ -45,18 +52,28 @@ test("platform seed is idempotent and preserves existing Super Admin edits", asy
     stores.set(Model.modelName, fake.records);
     Model.updateOne = fake.updateOne;
     Model.findOne = fake.findOne;
+    Model.find = fake.find;
   }
   t.after(() => {
-    for (const { Model, updateOne, findOne } of originals) {
+    for (const { Model, updateOne, findOne, find } of originals) {
       Model.updateOne = updateOne;
       Model.findOne = findOne;
+      Model.find = find;
     }
   });
 
   const first = await seedPlatform();
   const dashboard = stores.get("ModuleCatalog").get("dashboard");
+  const communication = stores.get("ModuleCatalog").get("communication");
+  const events = stores.get("ModuleCatalog").get("events");
+  const teacherRole = stores.get("Role").get("Teacher");
   dashboard.name = "My dashboard label";
   dashboard.defaultEnabled = false;
+  communication.status = "coming_soon";
+  communication.comingSoon = true;
+  events.status = "coming_soon";
+  events.comingSoon = true;
+  teacherRole.permissions = teacherRole.permissions.filter((permission) => permission.module !== "communication");
   const second = await seedPlatform();
 
   assert.equal(first.modules.created, moduleDefinitions.length);
@@ -66,14 +83,14 @@ test("platform seed is idempotent and preserves existing Super Admin edits", asy
     [
       "dashboard", "classes", "subjects", "students", "teachers", "assignments",
       "attendance", "attendance_reports", "fees", "notifications", "settings",
-      "roles", "academic_year", "exams", "timetable", "portal",
+      "roles", "academic_year", "exams", "timetable", "portal", "communication", "events",
     ],
   );
   assert.deepEqual(
     moduleDefinitions.filter(({ status }) => status === "coming_soon").map(({ key }) => key),
     [
-      "communication", "admissions", "certificates", "staff_payroll", "library",
-      "transport", "events", "backup_export",
+      "admissions", "certificates", "staff_payroll", "library",
+      "transport", "backup_export",
     ],
   );
   assert.equal(second.modules.created, 0);
@@ -82,7 +99,14 @@ test("platform seed is idempotent and preserves existing Super Admin edits", asy
   assert.equal(stores.get("ModuleCatalog").size, moduleDefinitions.length);
   assert.equal(dashboard.name, "My dashboard label");
   assert.equal(dashboard.defaultEnabled, false);
-  assert.equal(stores.get("ModuleCatalog").get("communication").status, "coming_soon");
+  assert.equal(stores.get("ModuleCatalog").get("communication").status, "enabled");
+  assert.equal(communication.comingSoon, false);
+  assert.equal(stores.get("ModuleCatalog").get("events").status, "enabled");
+  assert.equal(events.comingSoon, false);
+  assert.equal(teacherRole.permissions.some((permission) =>
+    permission.module === "communication" && permission.action === "create"), true);
+  assert.equal(teacherRole.permissions.some((permission) =>
+    permission.module === "events" && permission.action === "view"), true);
   assert.equal(stores.get("ModuleCatalog").get("backup_export").status, "coming_soon");
   assert.equal(stores.get("ModuleCatalog").get("timetable").status, "enabled");
   assert.equal(stores.get("PlatformRole").size, 3);

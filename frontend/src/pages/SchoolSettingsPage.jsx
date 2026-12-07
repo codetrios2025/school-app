@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { FaCamera, FaMapMarkerAlt, FaSave, FaSchool } from "react-icons/fa";
+import { FiCalendar } from "react-icons/fi";
 import { FiMail } from "react-icons/fi";
 import API from "../services/api";
 import Card from "../components/UI/Card";
@@ -24,7 +25,9 @@ const initialForm = {
   postalCode: "",
   mapUrl: "",
   whatsappNotificationsEnabled: false,
+  weeklyOffs: { weekdays: [], nthWeekdays: [] },
 };
+const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 const fields = [
   ["schoolName", "School name", true],
@@ -67,6 +70,8 @@ export default function SchoolSettingsPage() {
               field,
               field === "whatsappNotificationsEnabled"
                 ? Boolean(settings[field])
+                : field === "weeklyOffs"
+                  ? settings.weeklyOffs || initialForm.weeklyOffs
                 : settings[field] || "",
             ]),
           ),
@@ -127,7 +132,10 @@ export default function SchoolSettingsPage() {
     setSaving(true);
     try {
       const payload = new FormData();
-      Object.entries(form).forEach(([key, value]) => payload.append(key, String(value)));
+      Object.entries(form).forEach(([key, value]) => payload.append(
+        key,
+        key === "weeklyOffs" ? JSON.stringify(value) : String(value),
+      ));
       if (logoFile) payload.append("logo", logoFile);
       const response = await notify.promise(
         API.put("/school-settings", payload),
@@ -144,6 +152,8 @@ export default function SchoolSettingsPage() {
             key,
             key === "whatsappNotificationsEnabled"
               ? Boolean(response.data.data[key])
+              : key === "weeklyOffs"
+                ? response.data.data.weeklyOffs || initialForm.weeklyOffs
               : response.data.data[key] || "",
           ]),
         ),
@@ -240,6 +250,112 @@ export default function SchoolSettingsPage() {
                 );
               })}
             </div>
+          </div>
+        </Card>
+
+        <Card className="p-5 sm:p-6">
+          <div className="mb-5 flex items-center gap-3">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary-50 text-primary-600 dark:bg-primary-950 dark:text-primary-300"><FiCalendar aria-hidden="true" /></span>
+            <div>
+              <h2 className="font-bold text-slate-950 dark:text-white">Weekly off days</h2>
+              <p className="text-sm text-slate-500">Attendance is blocked on configured off days unless an administrator records an override reason.</p>
+            </div>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {weekdays.map((day, weekday) => (
+              <label key={day} className="flex items-center gap-2 text-sm text-[var(--color-text)]">
+                <input
+                  type="checkbox"
+                  checked={form.weeklyOffs.weekdays.includes(weekday)}
+                  disabled={!canEditSettings}
+                  onChange={(event) => setForm((current) => ({
+                    ...current,
+                    weeklyOffs: {
+                      ...current.weeklyOffs,
+                      weekdays: event.target.checked
+                        ? [...current.weeklyOffs.weekdays, weekday]
+                        : current.weeklyOffs.weekdays.filter((item) => item !== weekday),
+                    },
+                  }))}
+                />
+                Every {day}
+              </label>
+            ))}
+          </div>
+          <div className="mt-5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold text-[var(--color-text)]">Nth weekday off</h3>
+                <p className="mt-1 text-xs text-muted">For example, the 2nd and 4th Saturday.</p>
+              </div>
+              {canEditSettings && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setForm((current) => ({
+                    ...current,
+                    weeklyOffs: {
+                      ...current.weeklyOffs,
+                      nthWeekdays: [...current.weeklyOffs.nthWeekdays, { weekday: 6, occurrence: 2 }],
+                    },
+                  }))}
+                >
+                  Add nth weekday
+                </Button>
+              )}
+            </div>
+            {form.weeklyOffs.nthWeekdays.map((item, index) => (
+              <div key={`${item.weekday}-${item.occurrence}-${index}`} className="grid gap-3 sm:grid-cols-[1fr_1fr_auto]">
+                <select
+                  aria-label={`Off weekday ${index + 1}`}
+                  value={item.weekday}
+                  disabled={!canEditSettings}
+                  onChange={(event) => setForm((current) => ({
+                    ...current,
+                    weeklyOffs: {
+                      ...current.weeklyOffs,
+                      nthWeekdays: current.weeklyOffs.nthWeekdays.map((entry, entryIndex) =>
+                        entryIndex === index ? { ...entry, weekday: Number(event.target.value) } : entry),
+                    },
+                  }))}
+                  className="premium-form-control rounded-[var(--radius-control)] border px-3 py-2 text-sm"
+                >
+                  {weekdays.map((day, weekday) => <option key={day} value={weekday}>{day}</option>)}
+                </select>
+                <select
+                  aria-label={`Off weekday occurrence ${index + 1}`}
+                  value={item.occurrence}
+                  disabled={!canEditSettings}
+                  onChange={(event) => setForm((current) => ({
+                    ...current,
+                    weeklyOffs: {
+                      ...current.weeklyOffs,
+                      nthWeekdays: current.weeklyOffs.nthWeekdays.map((entry, entryIndex) =>
+                        entryIndex === index ? { ...entry, occurrence: Number(event.target.value) } : entry),
+                    },
+                  }))}
+                  className="premium-form-control rounded-[var(--radius-control)] border px-3 py-2 text-sm"
+                >
+                  {[1, 2, 3, 4, 5].map((occurrence) => <option key={occurrence} value={occurrence}>{occurrence}th</option>)}
+                </select>
+                {canEditSettings && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    aria-label={`Remove off weekday ${index + 1}`}
+                    onClick={() => setForm((current) => ({
+                      ...current,
+                      weeklyOffs: {
+                        ...current.weeklyOffs,
+                        nthWeekdays: current.weeklyOffs.nthWeekdays.filter((_entry, entryIndex) => entryIndex !== index),
+                      },
+                    }))}
+                  >
+                    Remove
+                  </Button>
+                )}
+              </div>
+            ))}
           </div>
         </Card>
 

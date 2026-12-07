@@ -10,6 +10,7 @@ const SupportTicket = require("../models/SupportTicket");
 const PlanChangeRequest = require("../models/PlanChangeRequest");
 const SchoolSettings = require("../models/SchoolSettings");
 const { withTenantContext } = require("../plugins/tenantScope");
+const { getQuotaSnapshot } = require("../services/communication");
 
 exports.getMine = async (req, res) => {
   const organizationId = req.user?.organizationId;
@@ -33,7 +34,7 @@ exports.getMine = async (req, res) => {
       message: "No subscription is configured for this organization. Contact the platform team for help.",
     });
   }
-  const [branches, students, teachers, storageRows, invoices, planChangeRequest] = await Promise.all([
+  const [branches, students, teachers, storageRows, invoices, planChangeRequest, communicationUsage] = await Promise.all([
     Branch.countDocuments({ organizationId, status: "active" }),
     withTenantContext(
       { organizationId, branchId: null, organizationWide: true },
@@ -86,6 +87,7 @@ exports.getMine = async (req, res) => {
       .sort({ createdAt: -1 })
       .populate("requestedPlanId", "name price billingCycle")
       .lean(),
+    getQuotaSnapshot({ organizationId }),
   ]);
   const settings = await PlatformSystemSettings.findOne({ key: "platform" })
     .select("paymentBankDetails paymentUpiId paymentContact")
@@ -104,6 +106,7 @@ exports.getMine = async (req, res) => {
       planId: subscription.planId || null,
       status: displayStatus,
       usage: { branches, students, teachers, storageBytes, storageGb },
+      communicationUsage,
       limits: {
         ...(subscription.planId?.limits || {}),
         branches: subscription.planId?.isUnlimited

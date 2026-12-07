@@ -21,6 +21,7 @@ import PageHeader from "../components/UI/PageHeader";
 import Can from "../components/Can";
 import UpcomingExamsCard from "../components/UpcomingExamsCard";
 import TodayScheduleCard from "../components/TodayScheduleCard";
+import UpcomingEventsCard from "../components/UpcomingEventsCard";
 
 const dateLabel = (date) =>
   new Date(`${date}T00:00:00`).toLocaleDateString(undefined, {
@@ -126,6 +127,7 @@ export default function TeacherDashboard() {
       </div>
 
       <UpcomingExamsCard />
+      <UpcomingEventsCard />
       <TodayScheduleCard />
 
       <Card className="overflow-hidden">

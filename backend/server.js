@@ -110,6 +110,8 @@ app.use("/api/teachers", require("./routes/teacherRoutes"));
 app.use("/api/attendance", require("./routes/attendanceRoutes"));
 app.use("/api/reports", require("./routes/reportRoutes"));
 app.use("/api/notifications", require("./routes/notificationRoutes"));
+app.use("/api/communication", require("./routes/communicationRoutes"));
+app.use("/api/events", require("./routes/calendarEventRoutes"));
 app.use("/api/parent", require("./routes/parentRoutes"));
 app.use("/api/fees", require("./routes/feeRoutes"));
 app.use("/api/dashboard", require("./routes/dashboardRoutes"));
@@ -138,6 +140,26 @@ const startServer = async () => {
   console.log("Platform seed summary:", JSON.stringify(seedSummary));
   const admin = await ensurePlatformAdmin();
   console.log(`Super Admin bootstrap: ${admin.created ? "created" : "skipped"}.`);
+  const { processDeliveryQueue, runDailyCommunicationAlerts } = require("./services/communication");
+  const communicationWorker = setInterval(async () => {
+    try {
+      await processDeliveryQueue({ io, limit: 50 });
+    } catch (error) {
+      console.error("Communication worker failed:", error.message);
+    }
+  }, 60 * 1000);
+  communicationWorker.unref();
+  const dailyCommunicationWorker = setInterval(async () => {
+    try {
+      await runDailyCommunicationAlerts();
+    } catch (error) {
+      console.error("Daily communication alerts failed:", error.message);
+    }
+  }, 60 * 60 * 1000);
+  dailyCommunicationWorker.unref();
+  runDailyCommunicationAlerts().catch((error) => {
+    console.error("Initial daily communication alerts failed:", error.message);
+  });
   server.listen(PORT, () => {
     console.log(`🚀 Server running on port ${PORT}`);
   });

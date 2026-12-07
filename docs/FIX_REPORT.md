@@ -133,3 +133,65 @@ Validation for this workflow: backend unit suite `128/128` passed; API E2E passe
 | Org Admin could not create or suspend organization branches | The Branches page gated “Add Branch” on `usePermission("branch", "create")`, a singular legacy module check that is false while permissions are loading, instead of the Org Admin role; creation also enforced only the base plan limit and had no audited subscription override. | Show create/edit controls to Org Admin independent of permission-loading state; show active branch usage and limit state with a My Subscription link; enforce the effective branch limit in tenant and platform APIs; add a Super Admin-managed `extraBranches` subscription override with an audit entry; expose suspended status in the Org Admin edit form. | `TenantAdminPage.test.jsx`: `shows Add Branch to Org Admin while permissions are unresolved` (observed failing before the fix), `disables branch creation at the plan limit and links to My Subscription`, and `lets Org Admin edit and suspend an existing branch`; `PlatformSection.test.jsx`: `allows Super Admin to set extra branches for one subscription`; `platformBilling.test.js`: `platform extra branch overrides are saved and audited`; `npm run test:e2e`: Org Admin branch creation below limit, 400 at 3/3, override to 4, extra branch creation, and Branch Admin create/edit 403 checks. |
 
 Validation for branch management: frontend suite `38/38` passed; backend suite `129/129` passed; API E2E passed; production build and changed-file ESLint passed.
+
+## Communication module
+
+| Item | Root cause | Fix | Regression test |
+|---|---|---|---|
+| Communication was unavailable as a tenant module and had no tenant-safe announcement delivery workflow | The module was still marked `coming_soon`; there were no scoped announcement, delivery, preference, provider, or alert records and no shared audience/queue service. | Enabled and seeded the plan-controlled module and role permissions; added tenant-scoped models/APIs, teacher-scope checks, encrypted provider settings, mock-by-default adapters, a DB queue with scheduling/retries/deduplication, channel opt-outs, monthly SMS/WhatsApp quota enforcement, delivery logs, and the shared-component Communication page. | `communication.test.js`: `scheduled announcements retain their scheduled quota date and tenant`, `automatic alerts respect email opt-out and enqueue each recipient only once`, `communication quota blocks SMS above the organization's monthly plan limit`, `teachers cannot preview or message a class outside their teaching scope`, `communication announcement queries are explicitly restricted to the active tenant branch`, `delivery retries stop after three retries and retain unavailable-provider information`, plus mock-provider and encryption tests; `CommunicationPage.test.jsx`: organization tabs/quota and teacher provider-tab visibility. |
+| Communication route prevented the API server from starting | The route called `.single()` on an exported upload middleware that already wraps Multer's `.single()` handler. | Mount the upload middleware directly in the announcement route. | `npm run test:e2e`: starts the API server and completes the tenant workflow and isolation assertions. |
+| Subscription and invoice unit tests timed out after quota usage was added to My Subscription | Existing controller tests did not stub the new delivery-log quota count, so they attempted to query MongoDB without a test connection. | Stub and restore `DeliveryLog.countDocuments` in both affected controller tests. | `academicYearAndSubscription.test.js`: `My Subscription tolerates a subscription with no plan or status`; `platformBilling.test.js`: `organization admins can see their invoices and payment instructions`. |
+| Org Admin Communication GETs failed for tenants with no defaults | MongoDB reproduced `MongoServerError: An existing index has the same name as the requested index ... existing index ... unique: true` during `CommunicationSettings.init()`: the global tenant plugin registered `{ organizationId, branchId }` again as non-unique after the model declared it unique. The lazy-upsert stack also showed `Plan executor error during update :: caused by :: cannot infer query fields to set, path 'branchId' is matched twice` because the ensure helper combined an explicit tenant filter with an AsyncLocalStorage tenant filter. | Skip the plugin's generic compound index when the schema already declares the same key pattern; run default upserts with explicit tenant filters only. Added idempotent `ensureCommunicationDefaults`, called on organization creation, plan/organization enablement, and both GET handlers; migration covers existing organizations and branches. Defaults turn on only Student absent, and exact legacy generated defaults are migrated without overwriting customized settings. The GET handlers log the stack and return operation-specific errors; the UI has empty states and functional retry. | `communicationDefaults.test.js`: `communication tenant models register only one compound tenant index`, `fresh and newly enabled tenants get idempotent defaults through both GET handlers`; `platformBilling.test.js`: onboarding and `enabling Communication for a plan or organization seeds every existing branch`; `CommunicationPage.test.jsx`: `shows helpful empty states and retries a failed initial load`. A MongoDB 8.2.6 smoke run returned templates `200/3`, alerts `200/8` with only `student_absent` enabled, and isolated records for a second organization. |
+
+### Communication verify checklist
+
+- [x] Communication routes start with authentication, module availability, and action authorization.
+- [x] Admin UI exposes Announcements, Compose, Templates, Delivery Log, Alert Settings, and Provider Settings; teachers do not see shared provider controls.
+- [x] Recipient resolution, opt-outs, scheduled enqueue, delivery deduplication/retries, teacher scope, and tenant scoping have focused tests.
+- [x] SMS/WhatsApp monthly quota enforcement and informational mock-provider behavior have focused tests.
+- [x] API E2E starts the application and completes existing tenant workflows and cross-organization isolation checks.
+- [x] Frontend tests and production build pass; changed frontend files pass targeted ESLint.
+- [x] `npm run migrate:communication-defaults` is available for provisioning existing organizations and branches.
+
+Current validation: backend unit suite `141/141` passed; API E2E passed; frontend suite `41/41` passed; production build, changed-file ESLint, and `git diff --check` passed. The repository-wide frontend lint still reports pre-existing legacy-file findings documented above.
+
+### Communication upsert collision follow-up
+
+**Reproduced root cause:** Under the authenticated request's `AsyncLocalStorage` tenant context, `ensureCommunicationDefaults` passed `{ organizationId, branchId, ... }` to an upsert while the tenant query plugin appended the same organization and branch predicates. MongoDB then failed to infer the upsert document:
+
+```text
+MongoServerError: Plan executor error during update :: caused by ::
+cannot infer query fields to set, path 'branchId' is matched twice
+at CommunicationTemplate.updateOne (services/communication.js)
+```
+
+The same condition existed in alert, provider, and parent-preference upserts. Provider settings had an additional context-lifetime bug: returning a lazy Mongoose query from `withTenantContext(null, () => query)` caused it to execute after the outer tenant context was restored, reproducing `Plan executor error during findAndModify ... path 'branchId' is matched twice`.
+
+The defaults service now performs explicit-tenant upserts inside an awaited tenant-context-free callback, with each tenant field exactly once in the filter and again in `$setOnInsert`. Alert settings use one record per key with a unique `(organizationId, branchId, key)` index; duplicate-key races are ignored only for E11000. Alert, provider, and parent-preference writes use the same explicit-scope pattern. Existing array-based alert settings are migrated into keyed records and removed only after all defaults exist. The existing migration remains re-runnable across organizations and branches. When default initialization fails, templates and alerts GETs log the real stack and return HTTP 200 with an empty list and retry guidance; errors after successful initialization remain explicit.
+
+| Verification | Result |
+|---|---|
+| MongoMemoryServer integration under an active tenant context; concurrent calls, repeat calls, two branches, two organizations, and controller upserts for alerts/provider settings/preferences | `communicationDefaults.test.js` |
+| Initialization failure is logged and both defaults GET endpoints return `200` with empty data | `communicationDefaults.test.js` |
+| Automatic alert defaults, opt-outs, deduplication, and onboarding/module enablement | `communication.test.js`, `platformBilling.test.js` |
+
+Follow-up validation: backend `npm test` passed `142/142`; `npm run test:e2e` passed; the targeted frontend Communication page test passed `3/3`.
+
+## Events & Holiday calendar
+
+The Events catalog entry was still marked `coming_soon`, and the management and portal routes referenced an `EventsPage` that did not exist. The implementation now enables the module and its plan/role permission entry, adds tenant- and academic-year-scoped calendar storage and API routes, and provides a shared-component calendar page with month/week/list views, audience/type/class filters, holiday creation, event editing/cancellation/deletion, and CSV preview/import.
+
+Teacher and portal calendar reads are audience- and class-scoped; teacher/portal create and edit access remains denied by role permissions and backend guards. Portal class options are restricted to the linked students' enrolled classes. Dashboard cards load upcoming events for management, teacher, and parent/student dashboards. Event creation also creates recipient-specific bell notifications; the optional external holiday notice uses the existing `holiday_notice` Communication setting and is disabled by default.
+
+Weekly-off settings are branch-scoped in School Settings. Attendance checks holidays and weekly offs on both the page and API; only administrators can override, and a reason is required and recorded. Class and student attendance reports omit non-working dates. Assignment, exam schedule, fee due-date, and timetable substitution forms show a warning when a selected date is a holiday or weekly off; fee due dates remain allowed.
+
+### Verification
+
+| Area | Coverage |
+|---|---|
+| Calendar API storage and tenant isolation | `backend/tests/calendarEvents.test.js` checks branch and organization boundaries, branch-wide events, weekly-offs, holidays, teacher attendance blocking, and administrator override reasons. |
+| Plan/module and role permissions | `backend/tests/platformSeed.test.js` and `backend/tests/rolePermissions.test.js` check enabled Events catalog status, teacher/portal read-only grants, module-off denial, and Accountant read-only access. |
+| Calendar UI | `frontend/src/pages/EventsPage.test.jsx` checks event display, holiday form, CSV preview, invalid dates, import request, and teacher read-only controls. |
+| Date warnings and Communication handoff | `frontend/src/components/CalendarDateWarning.test.jsx` checks holiday warning lookup and copy; event notices navigate to Communication Compose with event details and audience prefilled. |
+
+Focused tests passed: backend calendar/seed/permission tests `19/19`; frontend calendar, date-warning, and Communication tests `7/7`. Final validation passed: backend suite `148/148`, frontend suite `45/45`, API E2E, production build, touched-file ESLint, and `git diff --check`. The build still reports the repository's existing stale Browserslist database and large-chunk warnings.

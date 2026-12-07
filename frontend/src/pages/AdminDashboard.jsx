@@ -22,6 +22,7 @@ import PageHeader from "../components/UI/PageHeader";
 import StatCard from "../components/UI/StatCard";
 import Can from "../components/Can";
 import UpcomingExamsCard from "../components/UpcomingExamsCard";
+import UpcomingCalendarEventsCard from "../components/UpcomingEventsCard";
 
 const dateLabel = new Intl.DateTimeFormat(undefined, {
   weekday: "long",
@@ -130,6 +131,7 @@ export default function AdminDashboard() {
           </div>
 
           <UpcomingExamsCard />
+          <UpcomingCalendarEventsCard />
 
           <div className="mt-6 grid gap-6 xl:grid-cols-[1.35fr_1fr]">
             <Card className="overflow-hidden">

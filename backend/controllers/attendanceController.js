@@ -9,6 +9,8 @@ const { getTeacherScope } = require("../services/teacherScope");
 const { getPortalChildren } = require("../services/portalAccess");
 const { sendEmail } = require("../utils/sendEmail");
 const { sendWhatsApp } = require("../utils/sendWhatsApp");
+const { getStudentRecipients, queueAutomaticAlert } = require("../services/communication");
+const { getDayOff, getDaysOff } = require("../services/calendarEvents");
 
 const isValidId = (id) => mongoose.Types.ObjectId.isValid(id);
 const isValidDate = (date) => /^\d{4}-\d{2}-\d{2}$/.test(date);
@@ -226,10 +228,44 @@ exports.markAttendance = async (req, res) => {
         message: "Attendance date must fall within the selected academic year",
       });
     }
-    const [schoolClass, subject, permitted] = await Promise.all([
+    const permitted = await ensureTeacherAssignment(req.user, classId, req.academicYear?._id);
+    if (!permitted) {
+      return res.status(403).json({
+        success: false,
+        message: "You are not assigned to this class and subject",
+      });
+    }
+    const dayOff = await getDayOff({
+      organizationId: req.user.organizationId,
+      branchId: req.user.branchId || null,
+      academicYearId: req.academicYear?._id,
+      date,
+      classId,
+      includeEvents: req.user.moduleAvailability?.events === true,
+    });
+    const overrideReason = String(req.body.overrideReason || "").trim();
+    const canOverrideDayOff = ["Org Admin", "Admin", "Branch Admin", "Principal"].includes(req.user.roleName) ||
+      (req.user.role === "admin" && !req.user.roleName);
+    if (dayOff && !canOverrideDayOff) {
+      return res.status(409).json({
+        success: false,
+        code: "SCHOOL_DAY_OFF",
+        message: `${dayOff.isHoliday ? "Holiday" : "Weekly off"}: ${dayOff.title}. Attendance cannot be marked.`,
+      });
+    }
+    if (dayOff && !overrideReason) {
+      return res.status(400).json({
+        success: false,
+        code: "OVERRIDE_REASON_REQUIRED",
+        message: `Enter a reason to override ${dayOff.isHoliday ? "the holiday" : "the weekly off"}.`,
+      });
+    }
+    if (dayOff && overrideReason.length > 500) {
+      return res.status(400).json({ success: false, message: "Override reason must be 500 characters or fewer" });
+    }
+    const [schoolClass, subject] = await Promise.all([
       Class.findById(classId),
       Subject.findById(subjectId),
-      ensureTeacherAssignment(req.user, classId, req.academicYear?._id),
     ]);
     if (!schoolClass) {
       return res.status(404).json({ success: false, message: "Class not found" });
@@ -237,13 +273,6 @@ exports.markAttendance = async (req, res) => {
     if (!subject) {
       return res.status(404).json({ success: false, message: "Subject not found" });
     }
-    if (!permitted) {
-      return res.status(403).json({
-        success: false,
-        message: "You are not assigned to this class and subject",
-      });
-    }
-
     const studentIds = records.map((record) => String(record.studentId || ""));
     if (
       studentIds.some((id) => !isValidId(id)) ||
@@ -310,6 +339,8 @@ exports.markAttendance = async (req, res) => {
           schoolId: req.user.branchId || req.user.schoolId || null,
           teacherId: req.user.id,
           records,
+          holidayOverrideReason: dayOff ? overrideReason : "",
+          holidayOverrideBy: dayOff ? req.user.id : null,
         },
       },
       { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true },
@@ -330,6 +361,25 @@ exports.markAttendance = async (req, res) => {
         failed: newlyAbsent.length,
         attempted: 0,
       };
+    }
+    if (newlyAbsent.length) {
+      try {
+        const absentStudents = students.filter((student) => newlyAbsent.includes(String(student._id)));
+        const recipients = await getStudentRecipients(absentStudents, req.user.branchId);
+        await queueAutomaticAlert({
+          organizationId: req.user.organizationId,
+          branchId: req.user.branchId,
+          academicYearId: req.academicYear?._id,
+          key: "student_absent",
+          alertKey: `student-absent:${classId}:${date}`,
+          recipients,
+          title: "Student marked absent",
+          variables: { date },
+          io: req.app.get("io"),
+        });
+      } catch (error) {
+        console.error("Unable to queue in-app absence alerts:", error.message);
+      }
     }
     return res.status(existing ? 200 : 201).json({
       success: true,
@@ -594,6 +644,16 @@ exports.getClassReport = async (req, res) => {
         .sort({ rollNumber: 1 })
         .lean(),
     ]);
+    const daysOff = await getDaysOff({
+      organizationId: req.user.organizationId,
+      branchId: req.user.branchId || null,
+      academicYearId: req.academicYear?._id,
+      fromDate: startDate,
+      toDate: endDate,
+      classId,
+      includeEvents: req.user.moduleAvailability?.events === true,
+    });
+    const workingAttendanceRecords = attendanceRecords.filter((attendance) => !daysOff.has(attendance.date));
 
     const studentSummary = new Map(
       roster.filter((item) => item.studentId).map(({ studentId: student, rollNumber }) => [
@@ -609,7 +669,7 @@ exports.getClassReport = async (req, res) => {
         },
       ]),
     );
-    attendanceRecords.forEach((attendance) => {
+    workingAttendanceRecords.forEach((attendance) => {
       attendance.records.forEach((record) => {
         const student = record.studentId;
         const studentId = student?._id?.toString();
@@ -631,7 +691,7 @@ exports.getClassReport = async (req, res) => {
       });
     });
 
-    const report = attendanceRecords
+    const report = workingAttendanceRecords
       .map((attendance) => ({
         ...attendance.toObject(),
         records: attendance.records
@@ -644,7 +704,7 @@ exports.getClassReport = async (req, res) => {
       .filter((attendance) => attendance.records.length > 0);
 
     const totals = {
-      sessions: attendanceRecords.filter((attendance) => attendance.records.length)
+      sessions: workingAttendanceRecords.filter((attendance) => attendance.records.length)
         .length,
       total: 0,
       present: 0,

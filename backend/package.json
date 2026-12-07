@@ -20,7 +20,8 @@
     "migrate:organization-years": "node migrations/migrateAcademicYearsToOrganizations.js",
     "migrate:class-subjects": "node migrations/migrateClassSubjects.js",
     "migrate:saas": "node migrations/migrateSaasTenancy.js",
-    "migrate:portal-branch-access": "node migrations/migratePortalBranchAccess.js"
+    "migrate:portal-branch-access": "node migrations/migratePortalBranchAccess.js",
+    "migrate:communication-defaults": "node migrations/migrateCommunicationDefaults.js"
   },
   "keywords": [],
   "author": "",

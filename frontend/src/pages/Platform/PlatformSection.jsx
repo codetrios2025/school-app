@@ -101,6 +101,10 @@ const sections = {
       trialDays: Number(values.trialDays || 0),
       includedModules: values.includedModules || [],
       isUnlimited: Boolean(values.isUnlimited),
+      quotas: {
+        monthlySms: Number(values.monthlySmsLimit || 1000),
+        monthlyWhatsapp: Number(values.monthlyWhatsappLimit || 1000),
+      },
       limits: {
         branches: Number(values.branchLimit || 1),
         students: Number(values.studentLimit || 500),
@@ -170,6 +174,13 @@ const sections = {
     columns: [
       { header: "Plan distribution", body: (row) => JSON.stringify(row.planDistribution || {}) },
       { header: "Organization usage", body: (row) => `${row.usage?.length || 0} organizations` },
+      { header: "SMS / WhatsApp this month", body: (row) => {
+        const total = (row.usage || []).reduce((counts, item) => ({
+          sms: counts.sms + (item.communication?.sms || 0),
+          whatsapp: counts.whatsapp + (item.communication?.whatsapp || 0),
+        }), { sms: 0, whatsapp: 0 });
+        return `${total.sms} / ${total.whatsapp}`;
+      } },
       { header: "Expiring subscriptions", body: (row) => String(row.expiringSubscriptions?.length || 0) },
     ],
   },
@@ -524,6 +535,8 @@ export default function PlatformSection({ section }) {
       studentLimit: row.limits?.students ?? 500,
       teacherLimit: row.limits?.teachers ?? 50,
       storageLimit: row.limits?.storageGb ?? 5,
+      monthlySmsLimit: row.quotas?.monthlySms ?? 1000,
+      monthlyWhatsappLimit: row.quotas?.monthlyWhatsapp ?? 1000,
       isUnlimited: Boolean(row.isUnlimited),
       isActive: row.isActive !== false,
       includedModules: row.includedModules || [],
@@ -932,6 +945,8 @@ export default function PlatformSection({ section }) {
         : section === "plans"
       ? {
         includedModules: catalogModules.filter((module) => module.defaultEnabled && !module.comingSoon).map((module) => module.key),
+        monthlySmsLimit: 1000,
+        monthlyWhatsappLimit: 1000,
       }
       : section === "settings"
         ? rows[0] || {}
@@ -1490,6 +1505,12 @@ export default function PlatformSection({ section }) {
               <Input label="Student limit *" name="studentLimit" type="number" required min="1" value={form.studentLimit || "500"} onChange={(event) => setForm((current) => ({ ...current, studentLimit: event.target.value }))} />
               <Input label="Teacher limit *" name="teacherLimit" type="number" required min="1" value={form.teacherLimit || "50"} onChange={(event) => setForm((current) => ({ ...current, teacherLimit: event.target.value }))} />
               <Input label="Storage (GB) *" name="storageLimit" type="number" required min="1" value={form.storageLimit || "5"} onChange={(event) => setForm((current) => ({ ...current, storageLimit: event.target.value }))} />
+            </>
+          )}
+          {section === "plans" && (
+            <>
+              <Input label="Monthly SMS quota" name="monthlySmsLimit" type="number" min="0" value={form.monthlySmsLimit ?? 1000} onChange={(event) => setForm((current) => ({ ...current, monthlySmsLimit: event.target.value }))} />
+              <Input label="Monthly WhatsApp quota" name="monthlyWhatsappLimit" type="number" min="0" value={form.monthlyWhatsappLimit ?? 1000} onChange={(event) => setForm((current) => ({ ...current, monthlyWhatsappLimit: event.target.value }))} />
             </>
           )}
           {section === "settings" && (
