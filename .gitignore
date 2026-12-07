@@ -5,4 +5,4 @@ dist/
 build/
 logs/
 *.log
-backend/storage/students/
+backend/storage/students/test-data/SMTP.txt
