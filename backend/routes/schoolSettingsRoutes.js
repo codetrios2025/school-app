@@ -4,6 +4,7 @@ const {
   getSchoolLogo,
   getSchoolBranding,
   getSchoolSettings,
+  getSchoolSettingsImage,
   sendTestEmail,
   updateSchoolSettings,
 } = require("../controllers/schoolSettingsController");
@@ -22,5 +23,6 @@ router.put(
 );
 router.post("/test-email", protect, authorize("school_settings", "edit"), sendTestEmail);
 router.get("/logo", protect, authorize("school_settings", "view"), getSchoolLogo);
+router.get("/:asset", protect, authorize("school_settings", "view"), getSchoolSettingsImage);
 
 module.exports = router;

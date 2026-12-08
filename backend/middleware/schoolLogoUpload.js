@@ -30,7 +30,7 @@ const upload = multer({
       callback(null, `${crypto.randomUUID()}${extension}`);
     },
   }),
-  limits: { fileSize: 2 * 1024 * 1024, files: 1 },
+  limits: { fileSize: 2 * 1024 * 1024, files: 3 },
   fileFilter: (_req, file, callback) => {
     const extension = path.extname(file.originalname).toLowerCase();
     if (allowedTypes[extension] !== file.mimetype) {
@@ -41,9 +41,13 @@ const upload = multer({
 });
 
 module.exports = (req, res, next) => {
-  upload.single("logo")(req, res, (error) => {
+  upload.fields([
+    { name: "logo", maxCount: 1 },
+    { name: "signature", maxCount: 1 },
+    { name: "seal", maxCount: 1 },
+  ])(req, res, (error) => {
     if (error) {
-      removeUploadedFile(req.file);
+      removeUploadedFiles(req);
       return res.status(400).json({
         success: false,
         message:
@@ -52,9 +56,15 @@ module.exports = (req, res, next) => {
             : error.message,
       });
     }
+    req.file = req.files?.logo?.[0];
     next();
   });
 };
 
 module.exports.removeUploadedFile = removeUploadedFile;
+module.exports.removeUploadedFiles = removeUploadedFiles;
 module.exports.uploadDirectory = uploadDirectory;
+
+function removeUploadedFiles(req) {
+  Object.values(req.files || {}).flat().forEach(removeUploadedFile);
+}

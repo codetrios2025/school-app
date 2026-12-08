@@ -27,7 +27,8 @@ const moduleDefinitions = [
   ["audit_log", "Audit Log", "Review organization and branch activity history.", "Administration", "enabled"],
   ["backup_export", "Backup & Data Export", "Export school data and manage tenant backups.", "Administration", "enabled"],
   ["admissions", "Admissions", "Manage the admissions workflow.", "People", "enabled"],
-  ["certificates", "Certificates", "Generate school certificates.", "On hold", "coming_soon"],
+  ["certificates", "Certificates", "Request, approve, and issue school certificates.", "People", "enabled"],
+  ["id_cards", "ID Cards", "Design and issue student, teacher, and staff ID cards.", "People", "enabled"],
   ["staff_payroll", "Staff Payroll", "Manage staff payroll.", "On hold", "coming_soon"],
   ["library", "Library", "Manage library resources and lending.", "On hold", "coming_soon"],
   ["transport", "Transport", "Manage school transport.", "On hold", "coming_soon"],
@@ -60,6 +61,7 @@ const SCHOOL_TEMPLATE_NAMES = new Set([
   "Org Admin",
   "Branch Admin",
   "Admission Officer",
+  "Clerk",
   "Principal",
   "Teacher",
   "Accountant",
@@ -102,7 +104,7 @@ const seedModuleCatalog = async () => {
   for (const definition of moduleDefinitions) {
     const existing = await ModuleCatalog.findOne({ key: definition.key }).lean();
     const defaults = { ...definition };
-    if (["communication", "events", "audit_log", "backup_export", "admissions"].includes(definition.key) && existing) {
+    if (["communication", "events", "audit_log", "backup_export", "admissions", "certificates", "id_cards"].includes(definition.key) && existing) {
       await ModuleCatalog.updateOne(
         { key: definition.key },
         { $set: { status: "enabled", defaultEnabled: true, comingSoon: false } },

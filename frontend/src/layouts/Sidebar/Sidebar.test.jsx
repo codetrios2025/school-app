@@ -133,6 +133,36 @@ describe("tenant sidebar branding", () => {
     expect(API.get).toHaveBeenCalledWith("/school-settings/branding");
   });
 
+  it("shows Certificates and ID Cards in the parent and student portal navigation", async () => {
+    API.get.mockResolvedValue({
+      data: { data: { identityName: "Parent School", schoolName: "Parent School", logoUrl: null } },
+    });
+    for (const [role, roleName] of [["parent", "Parent"], ["student", "Student"]]) {
+      useSelector.mockImplementation((selector) => selector({
+        auth: {
+          user: {
+            id: role,
+            role,
+            roleName,
+            moduleAvailability: { certificates: true, id_cards: true },
+          },
+          permissions: [
+            { module: "portal", action: "view" },
+            { module: "certificates", action: "view" },
+            { module: "certificates", action: "create" },
+            { module: "id_cards", action: "view" },
+          ],
+          permissionsStatus: "succeeded",
+        },
+      }));
+      const view = render(<MemoryRouter><Sidebar /></MemoryRouter>);
+      expect(await screen.findByRole("link", { name: "Certificates" })).toBeTruthy();
+      expect(screen.getByRole("link", { name: "ID Cards" })).toBeTruthy();
+      view.unmount();
+    }
+    expect(API.get).toHaveBeenCalledWith("/portal/identity");
+  });
+
   it("shows and refreshes the pending plan-request count on the platform Subscriptions menu", async () => {
     let count = 3;
     useSelector.mockImplementation((selector) => selector({

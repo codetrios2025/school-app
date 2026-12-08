@@ -13,6 +13,7 @@ import {
   FiBookOpen,
   FiBriefcase,
   FiCalendar,
+  FiCreditCard,
   FiClock,
   FiChevronLeft,
   FiDollarSign,
@@ -202,6 +203,8 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseM
         { name: "Results", path: "/portal/results", icon: <FiAward />, module: "portal", action: "view" },
         { name: "Fees", path: "/portal/fees", icon: <FiDollarSign />, module: "portal", action: "view" },
         { name: "Notifications", path: "/portal/notifications", icon: <FiInbox />, module: "portal", action: "view" },
+        { name: "Certificates", path: "/portal/certificates", icon: <FiAward />, module: "certificates", action: "view", roles: ["student", "parent"] },
+        { name: "ID Cards", path: "/portal/id-cards", icon: <FiCreditCard />, module: "id_cards", action: "view", roles: ["student", "parent"] },
         { name: "Events & Holidays", path: "/portal/events", icon: <FiCalendar />, module: "events", action: "view" },
         { name: "Profile", path: "/portal/profile", icon: <FiUser />, module: "profile", action: "view" },
       ],
@@ -234,7 +237,9 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseM
       items: [
         { name: "Students", path: "/students", icon: <FiUsers />, module: "students", action: "view", roles: ["admin", "teacher"] },
         { name: "Teachers", path: "/teachers", icon: <FiUser />, module: "teachers", action: "view", roles: ["admin"] },
-      { name: "Admissions", path: "/admissions", icon: <FiUserPlus />, module: "admissions", action: "view", roles: ["admin"], badgeCount: visibleAdmissionsFollowUpCount, badgeLabel: "follow-ups due" },
+        { name: "Admissions", path: "/admissions", icon: <FiUserPlus />, module: "admissions", action: "view", roles: ["admin"], badgeCount: visibleAdmissionsFollowUpCount, badgeLabel: "follow-ups due" },
+        { name: "Certificates", path: "/certificates", icon: <FiAward />, module: "certificates", action: "view" },
+        { name: "ID Cards", path: "/id-cards", icon: <FiCreditCard />, module: "id_cards", action: "view" },
       ],
     },
     {

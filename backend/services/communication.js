@@ -25,6 +25,7 @@ const EXTERNAL_CHANNELS = ["email", "sms", "whatsapp"];
 const CHANNELS = ["inApp", ...EXTERNAL_CHANNELS];
 const notificationCategoryForAlert = (key = "") => {
   if (key.startsWith("fee_")) return "fees";
+  if (key.startsWith("certificate_")) return "certificates";
   if (key.startsWith("exam_") || key === "results_published") return "exam";
   if (key.startsWith("classwork_")) return "assignment";
   if (key === "student_absent") return "attendance";
@@ -49,6 +50,9 @@ const ALERT_DEFAULTS = {
   admission_rejected: { enabled: false, channels: ["email"], body: "The application for {studentName} was not accepted by {schoolName}." },
   admission_admitted: { enabled: false, channels: ["email"], body: "{studentName} has been admitted to {schoolName}." },
   admission_followup_due: { enabled: true, channels: ["inApp"], body: "Follow-up is due for {studentName}." },
+  certificate_request_received: { enabled: true, channels: ["inApp"], body: "We received your {certificateType} request." },
+  certificate_ready: { enabled: true, channels: ["inApp"], body: "Your {certificateType} is ready to download." },
+  certificate_request_rejected: { enabled: true, channels: ["inApp"], body: "Your {certificateType} request was not approved. {remarks}" },
 };
 
 const idOf = (value) => String(value?._id || value || "");

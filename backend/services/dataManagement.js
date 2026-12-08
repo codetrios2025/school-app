@@ -10,6 +10,11 @@ const Subscription = require("../models/Subscription");
 const Plan = require("../models/Plan");
 const { writeAuditEntry } = require("./auditService");
 const { createZip, readZip } = require("../utils/zipArchive");
+require("../models/CertificateRequest");
+require("../models/CertificateTemplate");
+require("../models/CertificateNumberSeries");
+require("../models/IDCardRecord");
+require("../models/IDCardTemplate");
 
 const STORAGE_ROOT = path.resolve(
   process.env.PRIVATE_STORAGE_DIR || path.join(__dirname, "..", "private-storage"),
@@ -31,6 +36,15 @@ const EXPORTS = {
   admissions_enquiries: [{ model: "Enquiry", name: "enquiries" }],
   admissions_applications: [{ model: "AdmissionApplication", name: "applications" }],
   admissions_followups: [{ model: "AdmissionFollowUp", name: "follow_ups" }],
+  certificates: [
+    { model: "CertificateRequest", name: "certificate_requests" },
+    { model: "CertificateTemplate", name: "certificate_templates" },
+    { model: "CertificateNumberSeries", name: "certificate_number_series" },
+  ],
+  id_cards: [
+    { model: "IDCardRecord", name: "id_card_records" },
+    { model: "IDCardTemplate", name: "id_card_templates" },
+  ],
 };
 const BACKUP_MODELS = [
   "AcademicYear", "AdmissionApplication", "AdmissionFollowUp", "AdmissionParent",
@@ -40,6 +54,8 @@ const BACKUP_MODELS = [
   "CommunicationAlertSetting", "CommunicationProviderSettings", "CommunicationSettings",
   "CommunicationTemplate", "DeliveryLog", "Exam", "ExamResult", "ExamSchedule",
   "ExamType", "Fee", "FeeConcession", "GradingScheme", "Mark", "Notification",
+  "CertificateNumberSeries", "CertificateRequest", "CertificateTemplate",
+  "IDCardRecord", "IDCardTemplate",
   "ParentPreference", "ParentStudentLink", "PeriodTemplate", "PlanChangeRequest",
   "PromotionHistory", "PromotionRun", "Role", "SchoolSettings", "Student",
   "StudentEnrollment", "Subject", "Substitution", "SupportTicket",

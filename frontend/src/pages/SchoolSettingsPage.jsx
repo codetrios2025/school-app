@@ -23,6 +23,10 @@ const initialForm = {
   state: "",
   country: "",
   postalCode: "",
+  affiliationNumber: "",
+  principalName: "",
+  primaryColor: "#1F4F99",
+  accentColor: "#D8A33A",
   mapUrl: "",
   whatsappNotificationsEnabled: false,
   weeklyOffs: { weekdays: [], nthWeekdays: [] },
@@ -48,16 +52,24 @@ export default function SchoolSettingsPage() {
   const [logoFile, setLogoFile] = useState(null);
   const [logoPreview, setLogoPreview] = useState("");
   const [hasLogo, setHasLogo] = useState(false);
+  const [signatureFile, setSignatureFile] = useState(null);
+  const [sealFile, setSealFile] = useState(null);
+  const [signaturePreview, setSignaturePreview] = useState("");
+  const [sealPreview, setSealPreview] = useState("");
+  const [hasSignature, setHasSignature] = useState(false);
+  const [hasSeal, setHasSeal] = useState(false);
   const [whatsappConfigured, setWhatsappConfigured] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [testingEmail, setTestingEmail] = useState(false);
   const [emailTestMessage, setEmailTestMessage] = useState("");
   const previewRef = useRef("");
+  const imagePreviewRefs = useRef({});
 
   useEffect(() => {
     let active = true;
     let loadedLogoUrl = "";
+    const loadedImageUrls = {};
     const loadSettings = async () => {
       try {
         const response = await API.get("/school-settings");
@@ -77,6 +89,8 @@ export default function SchoolSettingsPage() {
           ),
         });
         setHasLogo(Boolean(settings.logoUrl));
+        setHasSignature(Boolean(settings.signatureUrl));
+        setHasSeal(Boolean(settings.sealUrl));
         setWhatsappConfigured(Boolean(settings.whatsappConfigured));
         if (settings.logoUrl) {
           try {
@@ -90,6 +104,22 @@ export default function SchoolSettingsPage() {
             if (active) notify.error(error.response?.data?.message || "Unable to load the school logo");
           }
         }
+        for (const [asset, url, setter] of [
+          ["signature", settings.signatureUrl, setSignaturePreview],
+          ["seal", settings.sealUrl, setSealPreview],
+        ]) {
+          if (!url) continue;
+          try {
+            const imageResponse = await API.get(url, { responseType: "blob" });
+            loadedImageUrls[asset] = URL.createObjectURL(imageResponse.data);
+            if (active) {
+              imagePreviewRefs.current[asset] = loadedImageUrls[asset];
+              setter(loadedImageUrls[asset]);
+            }
+          } catch (error) {
+            if (active) notify.error(error.response?.data?.message || `Unable to load school ${asset}`);
+          }
+        }
       } catch (error) {
         if (active) notify.error(error.response?.data?.message || "Unable to load school settings");
       } finally {
@@ -100,12 +130,14 @@ export default function SchoolSettingsPage() {
     return () => {
       active = false;
       if (loadedLogoUrl) URL.revokeObjectURL(loadedLogoUrl);
+      Object.values(loadedImageUrls).forEach((url) => URL.revokeObjectURL(url));
     };
   }, []);
 
   useEffect(
     () => () => {
       if (previewRef.current) URL.revokeObjectURL(previewRef.current);
+      Object.values(imagePreviewRefs.current).forEach((url) => URL.revokeObjectURL(url));
     },
     [],
   );
@@ -125,6 +157,26 @@ export default function SchoolSettingsPage() {
     setLogoFile(file);
   };
 
+  const selectBrandingImage = (asset, event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 2 * 1024 * 1024) {
+      notify.error(`Choose a JPG, PNG, or WebP ${asset} image up to 2 MB`);
+      return;
+    }
+    if (imagePreviewRefs.current[asset]) URL.revokeObjectURL(imagePreviewRefs.current[asset]);
+    const preview = URL.createObjectURL(file);
+    imagePreviewRefs.current[asset] = preview;
+    if (asset === "signature") {
+      setSignaturePreview(preview);
+      setSignatureFile(file);
+    } else {
+      setSealPreview(preview);
+      setSealFile(file);
+    }
+  };
+
   const saveSettings = async (event) => {
     event.preventDefault();
     if (!canEditSettings) return;
@@ -137,6 +189,8 @@ export default function SchoolSettingsPage() {
         key === "weeklyOffs" ? JSON.stringify(value) : String(value),
       ));
       if (logoFile) payload.append("logo", logoFile);
+      if (signatureFile) payload.append("signature", signatureFile);
+      if (sealFile) payload.append("seal", sealFile);
       const response = await notify.promise(
         API.put("/school-settings", payload),
         {
@@ -159,8 +213,12 @@ export default function SchoolSettingsPage() {
         ),
       }));
       setHasLogo(Boolean(response.data.data.logoUrl));
+      setHasSignature(Boolean(response.data.data.signatureUrl));
+      setHasSeal(Boolean(response.data.data.sealUrl));
       setWhatsappConfigured(Boolean(response.data.data.whatsappConfigured));
       setLogoFile(null);
+      setSignatureFile(null);
+      setSealFile(null);
       window.dispatchEvent(new CustomEvent("school-branding-updated", {
         detail: response.data.data,
       }));
@@ -250,6 +308,60 @@ export default function SchoolSettingsPage() {
                 );
               })}
             </div>
+          </div>
+        </Card>
+
+        <Card className="p-5 sm:p-6">
+          <div className="mb-5">
+            <h2 className="font-bold text-[var(--color-text)]">Certificate and ID card branding</h2>
+            <p className="text-sm text-muted">These branch settings appear on certificates and ID cards.</p>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Input
+              label="Affiliation number"
+              maxLength={100}
+              disabled={!canEditSettings}
+              value={form.affiliationNumber}
+              onChange={(event) => setForm((current) => ({ ...current, affiliationNumber: event.target.value }))}
+            />
+            <Input
+              label="Principal name"
+              maxLength={100}
+              disabled={!canEditSettings}
+              value={form.principalName}
+              onChange={(event) => setForm((current) => ({ ...current, principalName: event.target.value }))}
+            />
+            <Input
+              label="Primary card color"
+              type="color"
+              disabled={!canEditSettings}
+              value={form.primaryColor}
+              onChange={(event) => setForm((current) => ({ ...current, primaryColor: event.target.value }))}
+            />
+            <Input
+              label="Accent card color"
+              type="color"
+              disabled={!canEditSettings}
+              value={form.accentColor}
+              onChange={(event) => setForm((current) => ({ ...current, accentColor: event.target.value }))}
+            />
+            {[
+              ["signature", "Principal signature", signaturePreview, hasSignature],
+              ["seal", "School seal", sealPreview, hasSeal],
+            ].map(([asset, label, preview, configured]) => (
+              <label key={asset} className="premium-file-dropzone flex cursor-pointer items-center gap-3 p-3">
+                <span className="flex h-16 w-24 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-[var(--color-app-bg)]">
+                  {preview
+                    ? <img src={preview} alt={`${label} preview`} className="max-h-full max-w-full object-contain" />
+                    : <FaSchool className="text-2xl text-[var(--color-muted)]" />}
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-sm font-medium text-[var(--color-text)]">{configured ? `Change ${label.toLowerCase()}` : `Upload ${label.toLowerCase()}`}</span>
+                  <span className="text-xs text-muted">JPG, PNG, WebP · Max 2 MB</span>
+                </span>
+                <input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={(event) => selectBrandingImage(asset, event)} disabled={!canEditSettings} />
+              </label>
+            ))}
           </div>
         </Card>
 

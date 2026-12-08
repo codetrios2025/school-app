@@ -27,6 +27,7 @@ const studentEnrollmentSchema = new mongoose.Schema(
       default: "enrolled",
       required: true,
     },
+    endedAt: Date,
     origin: {
       type: String,
       enum: ["admission", "promotion", "migration_backfill"],

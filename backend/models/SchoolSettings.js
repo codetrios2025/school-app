@@ -1,5 +1,15 @@
 const mongoose = require("mongoose");
 
+const brandingFileSchema = new mongoose.Schema(
+  {
+    originalName: { type: String, trim: true, maxlength: 255 },
+    filename: { type: String, trim: true, maxlength: 100 },
+    mimeType: { type: String, enum: ["image/jpeg", "image/png", "image/webp"] },
+    size: { type: Number, min: 1, max: 2097152 },
+  },
+  { _id: false },
+);
+
 const schoolSettingsSchema = new mongoose.Schema(
   {
     key: {
@@ -21,6 +31,10 @@ const schoolSettingsSchema = new mongoose.Schema(
     state: { type: String, trim: true, maxlength: 100 },
     country: { type: String, trim: true, maxlength: 100 },
     postalCode: { type: String, trim: true, maxlength: 20 },
+    affiliationNumber: { type: String, trim: true, maxlength: 100, default: "" },
+    principalName: { type: String, trim: true, maxlength: 100, default: "" },
+    primaryColor: { type: String, trim: true, match: /^#[0-9A-Fa-f]{6}$/, default: "#1F4F99" },
+    accentColor: { type: String, trim: true, match: /^#[0-9A-Fa-f]{6}$/, default: "#D8A33A" },
     mapUrl: { type: String, trim: true, maxlength: 1000 },
     whatsappNotificationsEnabled: { type: Boolean, default: false },
     weeklyOffs: {
@@ -30,15 +44,9 @@ const schoolSettingsSchema = new mongoose.Schema(
         occurrence: { type: Number, min: 1, max: 5, required: true },
       }],
     },
-    logo: {
-      originalName: { type: String, trim: true, maxlength: 255 },
-      filename: { type: String, trim: true, maxlength: 100 },
-      mimeType: {
-        type: String,
-        enum: ["image/jpeg", "image/png", "image/webp"],
-      },
-      size: { type: Number, min: 1, max: 2097152 },
-    },
+    logo: { type: brandingFileSchema, default: () => ({}) },
+    signature: { type: brandingFileSchema, default: () => ({}) },
+    seal: { type: brandingFileSchema, default: () => ({}) },
   },
   { timestamps: true },
 );

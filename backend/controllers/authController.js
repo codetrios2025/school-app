@@ -117,6 +117,14 @@ exports.login = async (req, res) => {
         message: "Login is disabled for this account. Contact your school administrator.",
       });
     }
+    if (user.portalAccessUntil && user.portalAccessUntil <= new Date()) {
+      user.loginEnabled = false;
+      await user.save();
+      return res.status(403).json({
+        success: false,
+        message: "Portal access has ended. Contact your school administrator.",
+      });
+    }
 
     let organizationId = user.organizationId;
     if (!organizationId) {

@@ -29,6 +29,8 @@ const MODULES = [
   "results",
   "events",
   "admissions",
+  "certificates",
+  "id_cards",
   "notifications",
   "communication",
   "audit_log",
@@ -76,6 +78,8 @@ const leadershipModules = [
   "results",
   "events",
   "admissions",
+  "certificates",
+  "id_cards",
   "notifications",
   "notifications_inbox",
   "communication",
@@ -155,6 +159,19 @@ const SYSTEM_ROLE_DEFINITIONS = [
     }),
   },
   {
+    name: "Clerk",
+    description: "Manage routine certificate and ID card requests for the assigned branch.",
+    permissions: permissionsFor({
+      dashboard: ["view"],
+      students: ["view"],
+      classes: ["view"],
+      certificates: ["view", "create", "edit"],
+      id_cards: ["view", "create", "edit"],
+      notifications_inbox: ["view", "edit"],
+      profile: ["view"],
+    }),
+  },
+  {
     name: "Accountant",
     description: "Fee management and read-only academic calendar and academic year access.",
     permissions: permissionsFor({
@@ -169,6 +186,8 @@ const SYSTEM_ROLE_DEFINITIONS = [
     permissions: permissionsFor({
       dashboard: ["view"],
       portal: ["view"],
+      certificates: ["view", "create"],
+      id_cards: ["view"],
       profile: ["view"],
       notifications_inbox: ["view"],
       events: ["view"],
@@ -181,6 +200,8 @@ const SYSTEM_ROLE_DEFINITIONS = [
     permissions: permissionsFor({
       dashboard: ["view"],
       portal: ["view"],
+      certificates: ["view", "create"],
+      id_cards: ["view"],
       profile: ["view"],
       notifications_inbox: ["view"],
       events: ["view"],
@@ -207,6 +228,7 @@ const SYSTEM_ROLE_TO_LEGACY_ROLE = {
   Student: "student",
   Parent: "parent",
   "Admission Officer": "admin",
+  Clerk: "admin",
 };
 
 const SYSTEM_ROLE_BY_NAME = new Map(

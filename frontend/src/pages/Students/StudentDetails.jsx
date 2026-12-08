@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { saveAs } from "file-saver";
 import { FaDownload, FaEdit, FaUserCircle } from "react-icons/fa";
+import { FiCreditCard } from "react-icons/fi";
 import API from "../../services/api";
 import { notify } from "../../utils/toast.jsx";
 import Card from "../../components/ui/Card";
@@ -109,7 +110,7 @@ export default function StudentDetails() {
         title="Student details"
         subtitle="Personal, enrollment, and contact information."
         breadcrumbs={[{ label: "Dashboard", to: "/dashboard" }, { label: "Students", to: "/students" }, student.userId?.name || "Profile"]}
-        actions={<Can module="students" action="edit"><Link to={`/students/${student._id}/edit`}><Button><FaEdit /> Edit student</Button></Link></Can>}
+        actions={<div className="flex flex-wrap gap-2"><Can module="id_cards" action="create"><Link to={`/id-cards?memberType=student&member=${student._id}`}><Button variant="outline"><FiCreditCard /> Issue ID card</Button></Link></Can><Can module="students" action="edit"><Link to={`/students/${student._id}/edit`}><Button><FaEdit /> Edit student</Button></Link></Can></div>}
       />
 
       <Tabs

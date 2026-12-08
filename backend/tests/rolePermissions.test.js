@@ -34,7 +34,7 @@ const runAuthorization = (middleware, user) => {
 };
 
 test("system roles use valid permissions and Accountant only manages fees", () => {
-  assert.equal(SYSTEM_ROLE_DEFINITIONS.length, 10);
+  assert.equal(SYSTEM_ROLE_DEFINITIONS.length, 11);
   assert.ok(SYSTEM_ROLE_DEFINITIONS.some((role) => role.name === "Branch Admin"));
   for (const role of SYSTEM_ROLE_DEFINITIONS) {
     for (const permission of role.permissions) {
@@ -55,8 +55,11 @@ test("system roles use valid permissions and Accountant only manages fees", () =
   const branchAdmin = SYSTEM_ROLE_DEFINITIONS.find((role) => role.name === "Branch Admin");
   const principal = SYSTEM_ROLE_DEFINITIONS.find((role) => role.name === "Principal");
   const admissionOfficer = SYSTEM_ROLE_DEFINITIONS.find((role) => role.name === "Admission Officer");
+  const clerk = SYSTEM_ROLE_DEFINITIONS.find((role) => role.name === "Clerk");
   const teacher = SYSTEM_ROLE_DEFINITIONS.find((role) => role.name === "Teacher");
   assert.ok(admissionOfficer.permissions.some(({ module, action }) => module === "admissions" && action === "create"));
+  assert.ok(clerk.permissions.some(({ module, action }) => module === "certificates" && action === "create"));
+  assert.ok(clerk.permissions.some(({ module, action }) => module === "id_cards" && action === "create"));
   assert.equal(teacher.permissions.some(({ module }) => module === "admissions"), false);
   for (const role of [orgAdmin, branchAdmin]) {
     assert.ok(role.permissions.some(({ module, action }) => module === "audit_log" && action === "view"));
@@ -82,6 +85,20 @@ test("Super Admin receives every current permission, including portal and roles"
   assert.ok(granted.has("portal:view"));
   assert.ok(granted.has("roles:view"));
   assert.equal(permissions.length, FULL_ACCESS_PERMISSIONS.length);
+});
+
+test("existing student and parent roles retain portal certificates and ID card access", () => {
+  for (const roleName of ["Student", "Parent"]) {
+    const permissions = permissionsForRole(
+      roleName,
+      { permissions: [{ module: "portal", action: "view" }] },
+      null,
+    );
+    const granted = new Set(permissions.map(({ module, action }) => `${module}:${action}`));
+    assert.ok(granted.has("certificates:view"));
+    assert.ok(granted.has("certificates:create"));
+    assert.ok(granted.has("id_cards:view"));
+  }
 });
 
 test("API authorization matches every default role permission", () => {

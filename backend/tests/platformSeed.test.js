@@ -66,6 +66,7 @@ test("platform seed is idempotent and preserves existing Super Admin edits", asy
   const dashboard = stores.get("ModuleCatalog").get("dashboard");
   const communication = stores.get("ModuleCatalog").get("communication");
   const events = stores.get("ModuleCatalog").get("events");
+  const certificates = stores.get("ModuleCatalog").get("certificates");
   const teacherRole = stores.get("Role").get("Teacher");
   dashboard.name = "My dashboard label";
   dashboard.defaultEnabled = false;
@@ -73,6 +74,8 @@ test("platform seed is idempotent and preserves existing Super Admin edits", asy
   communication.comingSoon = true;
   events.status = "coming_soon";
   events.comingSoon = true;
+  certificates.status = "coming_soon";
+  certificates.comingSoon = true;
   teacherRole.permissions = teacherRole.permissions.filter((permission) => permission.module !== "communication");
   const second = await seedPlatform();
 
@@ -84,13 +87,13 @@ test("platform seed is idempotent and preserves existing Super Admin edits", asy
       "dashboard", "classes", "subjects", "students", "teachers", "assignments",
       "attendance", "attendance_reports", "fees", "notifications", "settings",
       "roles", "academic_year", "exams", "timetable", "portal", "communication",
-      "audit_log", "backup_export", "admissions", "events",
+      "audit_log", "backup_export", "admissions", "certificates", "id_cards", "events",
     ],
   );
   assert.deepEqual(
     moduleDefinitions.filter(({ status }) => status === "coming_soon").map(({ key }) => key),
     [
-      "certificates", "staff_payroll", "library",
+      "staff_payroll", "library",
       "transport",
     ],
   );
@@ -104,6 +107,8 @@ test("platform seed is idempotent and preserves existing Super Admin edits", asy
   assert.equal(communication.comingSoon, false);
   assert.equal(stores.get("ModuleCatalog").get("events").status, "enabled");
   assert.equal(events.comingSoon, false);
+  assert.equal(stores.get("ModuleCatalog").get("certificates").status, "enabled");
+  assert.equal(certificates.comingSoon, false);
   assert.equal(teacherRole.permissions.some((permission) =>
     permission.module === "communication" && permission.action === "create"), true);
   assert.equal(teacherRole.permissions.some((permission) =>
@@ -114,7 +119,7 @@ test("platform seed is idempotent and preserves existing Super Admin edits", asy
   assert.equal(stores.get("ModuleCatalog").get("timetable").status, "enabled");
   assert.equal(stores.get("PlatformRole").size, 3);
   assert.equal(stores.get("PlatformSystemSettings").size, 1);
-  assert.equal(stores.get("Role").size, 8);
+  assert.equal(stores.get("Role").size, 9);
   assert.equal(stores.get("PlatformSystemSettings").get("platform").defaultTrialDays, 14);
   assert.equal(stores.get("PlatformRole").get("super_admin").permissions[0], "*");
 });

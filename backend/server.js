@@ -119,6 +119,8 @@ app.use("/api/dashboard", require("./routes/dashboardRoutes"));
 app.use("/api/school-settings", require("./routes/schoolSettingsRoutes"));
 app.use("/api/data-management", require("./routes/dataManagementRoutes"));
 app.use("/api/admissions", require("./routes/admissionsRoutes"));
+app.use("/api/certificates", require("./routes/certificateRoutes"));
+app.use("/api/id-cards", require("./routes/idCardRoutes"));
 
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error);
@@ -186,6 +188,7 @@ const startServer = async () => {
   }, 60 * 60 * 1000);
   scheduledBackupWorker.unref();
   const { runFollowUpReminders } = require("./services/admissions");
+  const { applyDueTransferCertificateLeaves } = require("./services/certificates");
   const admissionsFollowUpWorker = setInterval(async () => {
     try {
       await runFollowUpReminders({ io });
@@ -194,11 +197,22 @@ const startServer = async () => {
     }
   }, 5 * 60 * 1000);
   admissionsFollowUpWorker.unref();
+  const certificateLeaveWorker = setInterval(async () => {
+    try {
+      await applyDueTransferCertificateLeaves();
+    } catch (error) {
+      console.error("Certificate leaving-date worker failed:", error.message);
+    }
+  }, 5 * 60 * 1000);
+  certificateLeaveWorker.unref();
   runDailyCommunicationAlerts().catch((error) => {
     console.error("Initial daily communication alerts failed:", error.message);
   });
   runFollowUpReminders({ io }).catch((error) => {
     console.error("Initial admissions follow-up worker failed:", error.message);
+  });
+  applyDueTransferCertificateLeaves().catch((error) => {
+    console.error("Initial certificate leaving-date worker failed:", error.message);
   });
   server.listen(PORT, () => {
     console.log(`🚀 Server running on port ${PORT}`);

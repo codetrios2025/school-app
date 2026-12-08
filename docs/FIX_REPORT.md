@@ -268,3 +268,35 @@ npm run build
 ```
 
 The focused backend admissions, communication, export, seed, and permissions tests passed (45/45). The full frontend suite passed (50/50); targeted frontend lint and production build passed. Existing build output still warns about stale Browserslist data and a large JavaScript chunk. Mongoose also reports a deprecation warning for existing `findOneAndUpdate()` calls using the `new` option.
+
+## Certificates & ID Cards
+
+Enabled the `certificates` and `id_cards` modules with route-level module and action authorization, Org Admin/Branch Admin permissions, and a Clerk system role. Existing Student and Parent role records now retain the portal certificate and ID-card permissions. Added tenant-scoped certificate templates, requests, number series, issue register/report APIs, portal requests/downloads, private PDFs, public rate-limited QR verification, and audit/Communication integrations. Transfer Certificate issue checks fee dues, requires a reason for Branch Admin overrides, ends the active enrollment, disables portal access at the leaving date, and supports Org Admin reversal with a reason and audit record.
+
+Added branch-branded CR80 ID cards for students and staff, Org Admin template editing, single-card actions on Student and Teacher details, missing-photo reports, square photo cropping and validation, reissue/status workflows, optional student replacement invoices through Fees, authenticated branch-scoped QR scans, and duplex/front/back A4 PDF sheets with 10 cards and crop marks per sheet. The student/parent portal includes a scoped ID-card list and private download; students see their own card, and parents see only linked children. Reissue and fee creation run in one transaction. Card output reads school identity, logo, colors, signature, and seal from the active branch's School Settings. Certificate and ID-card datasets are included in export and backup.
+
+### Certificates & ID Cards verification checklist
+
+- [x] New modules and Clerk permissions are available in the role/module configuration; routes enforce both module availability and action permissions.
+- [x] Certificate templates validate variables; concurrent number allocation is unique and gap-free.
+- [x] TC fee dues block issue, Branch Admin override requires a reason, issue updates student/enrollment/portal state, and Org Admin reversal restores the saved state.
+- [x] Certificate PDFs include rendered student and branch-school values; public QR verification is rate-limited, exposes only the allow-listed fields, and reflects cancellation.
+- [x] Parent certificate requests are scoped to linked children; teachers without module permission receive 403.
+- [x] Student and parent portal navigation displays Certificates and ID Cards when enabled; ID-card list/download access is restricted to the student's own record or linked children.
+- [x] ID-card records are tenant/branch/year scoped; staff selection is restricted to active users of the branch.
+- [x] ID-card output supports A4 duplex/front/back modes, ten cards per sheet, crop marks, branch branding, and missing-photo initials; configured student replacement fees create Fees invoices.
+- [x] Certificate and ID-card exports/backups and audit/Communication hooks are registered.
+- [x] Targeted frontend lint and production build pass.
+
+### Certificates & ID Cards focused validation
+
+```powershell
+# backend (from backend/)
+node --test --test-concurrency=1 tests/certificates.test.js tests/idCards.test.js tests/rolePermissions.test.js tests/platformSeed.test.js tests/communicationDefaults.test.js tests/communication.test.js tests/dataManagement.test.js tests/schoolBranding.test.js
+
+# frontend (from frontend/)
+npx eslint src/pages/CertificatesPage.jsx src/pages/CertificateVerificationPage.jsx src/pages/IDCardsPage.jsx src/pages/IDCardScanPage.jsx src/pages/Students/StudentDetails.jsx src/pages/Teachers/TeacherDetails.jsx src/pages/DataManagementPage.jsx src/Routing/AppRoute.jsx src/layouts/Sidebar/Sidebar.jsx
+npm run build
+```
+
+Serial execution is recommended for the backend selectors because several test files start in-memory MongoDB instances and can exceed their startup timeout when launched concurrently. The focused backend selectors passed (66/66), the frontend suite passed (59/59), targeted frontend ESLint and the production build passed. The build still reports stale Browserslist data and a large-chunk warning.

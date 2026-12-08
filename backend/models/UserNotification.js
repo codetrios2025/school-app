@@ -20,6 +20,8 @@ const userNotificationSchema = new mongoose.Schema(
         "support",
         "plan_request",
         "admissions",
+        "certificates",
+        "id_cards",
         "system",
       ],
       required: true,

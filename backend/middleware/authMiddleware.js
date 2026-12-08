@@ -34,10 +34,21 @@ const LEGACY_MODULE_ALIASES = {
   profile: ["portal"],
 };
 
-const permissionsForRole = (roleName, role, fallbackRole) =>
-  roleName === "Super Admin"
-    ? FULL_ACCESS_PERMISSIONS
-    : role?.permissions || fallbackRole?.permissions || [];
+const permissionsForRole = (roleName, role, fallbackRole) => {
+  if (roleName === "Super Admin") return FULL_ACCESS_PERMISSIONS;
+  const permissions = role?.permissions || fallbackRole?.permissions || [];
+  if (!["Student", "Parent"].includes(roleName)) return permissions;
+  const granted = new Set(permissions.map(({ module, action }) => `${module}:${action}`));
+  const portalPermissions = [
+    { module: "certificates", action: "view" },
+    { module: "certificates", action: "create" },
+    { module: "id_cards", action: "view" },
+  ];
+  return [
+    ...permissions,
+    ...portalPermissions.filter(({ module, action }) => !granted.has(`${module}:${action}`)),
+  ];
+};
 
 exports.permissionsForRole = permissionsForRole;
 
@@ -222,13 +233,18 @@ const authenticate = async (req, res, next, expectedUserType) => {
     req.authBranchId = decoded.branchId || null;
 
     const user = await User.findById(decoded.id)
-      .select("role roleId schoolId organizationId branchId branchIds defaultBranchId status loginEnabled mustChangePassword name email");
+      .select("role roleId schoolId organizationId branchId branchIds defaultBranchId status loginEnabled portalAccessUntil mustChangePassword name email");
     if (!user) return res.status(401).json({ message: "Account not found" });
     if (user.status !== "active") {
       return res.status(403).json({ message: "This account is inactive" });
     }
     if (user.loginEnabled === false) {
       return res.status(403).json({ message: "Login is disabled for this account" });
+    }
+    if (user.portalAccessUntil && user.portalAccessUntil <= new Date()) {
+      user.loginEnabled = false;
+      await user.save();
+      return res.status(403).json({ message: "Portal access has ended" });
     }
     const platformSettings = await PlatformSystemSettings.findOne({ key: "platform" }).lean();
     if (platformSettings?.maintenanceMode) {

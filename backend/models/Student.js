@@ -90,6 +90,7 @@ const studentSchema = new mongoose.Schema(
       enum: ["active", "inactive"],
       default: "active",
     },
+    leavingDate: Date,
   },
   { timestamps: true },
 );

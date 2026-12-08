@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { FaEdit, FaUserCircle } from "react-icons/fa";
+import { FiCreditCard } from "react-icons/fi";
 import API from "../../services/api";
 import TeacherFormModal from "../../components/TeacherFormModal";
 import Card from "../../components/UI/Card";
@@ -124,7 +125,7 @@ export default function TeacherDetails() {
         title="Teacher details"
         subtitle="Professional, employment, and account information."
         breadcrumbs={[{ label: "Dashboard", to: "/dashboard" }, { label: "Teachers", to: "/teachers" }, teacher.name]}
-        actions={<Can module="teachers" action="edit"><Button onClick={() => setEditOpen(true)}><FaEdit /> Edit teacher</Button></Can>}
+        actions={<div className="flex flex-wrap gap-2"><Can module="id_cards" action="create"><Link to={`/id-cards?memberType=staff&member=${teacher._id}`}><Button variant="outline"><FiCreditCard /> Issue ID card</Button></Link></Can><Can module="teachers" action="edit"><Button onClick={() => setEditOpen(true)}><FaEdit /> Edit teacher</Button></Can></div>}
       />
 
       <Card className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:p-6">

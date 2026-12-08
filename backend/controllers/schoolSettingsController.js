@@ -22,6 +22,10 @@ const editableFields = [
   "country",
   "postalCode",
   "mapUrl",
+  "affiliationNumber",
+  "principalName",
+  "primaryColor",
+  "accentColor",
 ];
 const normalizeWeeklyOffs = (value) => {
   let weeklyOffs = value;
@@ -64,7 +68,7 @@ const removeStoredLogo = (filename) => {
 
 const serializeSettings = (settings) => {
   const data = settings?.toObject ? settings.toObject() : settings || {};
-  if (data.logo) {
+  if (data.logo?.filename) {
     data.logo = {
       originalName: data.logo.originalName,
       mimeType: data.logo.mimeType,
@@ -74,6 +78,19 @@ const serializeSettings = (settings) => {
   } else {
     data.logo = null;
     data.logoUrl = null;
+  }
+  for (const asset of ["signature", "seal"]) {
+    if (data[asset]?.filename) {
+      data[`${asset}Url`] = `/school-settings/${asset}`;
+      data[asset] = {
+        originalName: data[asset].originalName,
+        mimeType: data[asset].mimeType,
+        size: data[asset].size,
+      };
+    } else {
+      data[asset] = null;
+      data[`${asset}Url`] = null;
+    }
   }
   data.whatsappConfigured = Boolean(
     process.env.TWILIO_ACCOUNT_SID &&
@@ -128,12 +145,50 @@ exports.getSchoolBranding = async (req, res) => {
   }
 };
 
+exports.getSchoolSettingsImage = async (req, res) => {
+  const asset = req.params.asset;
+  if (!["signature", "seal"].includes(asset)) {
+    return res.status(404).json({ success: false, message: "School image not found" });
+  }
+  try {
+    const settings = await SchoolSettings.findOne({ key: "school" })
+      .select(`${asset}.filename ${asset}.mimeType`)
+      .lean();
+    const file = settings?.[asset];
+    if (!file?.filename || path.basename(file.filename) !== file.filename) {
+      return res.status(404).json({ success: false, message: "School image has not been configured" });
+    }
+    return res.sendFile(path.join(uploadDirectory, file.filename), {
+      headers: {
+        "Content-Type": file.mimeType || "application/octet-stream",
+        "Cache-Control": "private, no-store",
+      },
+    }, (error) => {
+      if (error && !res.headersSent) {
+        return res.status(error.code === "ENOENT" ? 404 : 500).json({
+          success: false,
+          message: error.code === "ENOENT" ? "School image file is unavailable" : "Unable to load school image",
+        });
+      }
+      return undefined;
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: error.message });
+  }
+};
+
 exports.updateSchoolSettings = async (req, res) => {
-  let logoSaved = false;
+  let filesSaved = false;
+  const uploadedFiles = {
+    logo: req.files?.logo?.[0],
+    signature: req.files?.signature?.[0],
+    seal: req.files?.seal?.[0],
+  };
+  const cleanupUploads = () => Object.values(uploadedFiles).forEach(removeUploadedFile);
   try {
     const schoolName = String(req.body.schoolName || "").trim();
     if (!schoolName || schoolName.length > 100) {
-      removeUploadedFile(req.file);
+      cleanupUploads();
       return res.status(400).json({
         success: false,
         message: "School name is required and must be 100 characters or fewer",
@@ -141,7 +196,7 @@ exports.updateSchoolSettings = async (req, res) => {
     }
     const schoolNameError = validateEntityName(schoolName, "School name");
     if (schoolNameError) {
-      removeUploadedFile(req.file);
+      cleanupUploads();
       return res.status(400).json({ success: false, message: schoolNameError });
     }
 
@@ -156,7 +211,7 @@ exports.updateSchoolSettings = async (req, res) => {
       validatePhone(updates.phone || "", "School phone", true),
     ].find(Boolean);
     if (fieldError) {
-      removeUploadedFile(req.file);
+      cleanupUploads();
       return res.status(400).json({
         success: false,
         message: fieldError,
@@ -173,16 +228,22 @@ exports.updateSchoolSettings = async (req, res) => {
           throw new Error("Invalid URL protocol");
         }
       } catch {
-        removeUploadedFile(req.file);
+        cleanupUploads();
         return res.status(400).json({
           success: false,
           message: `Enter a valid HTTP or HTTPS ${label} URL`,
         });
       }
     }
+    for (const field of ["primaryColor", "accentColor"]) {
+      if (updates[field] && !/^#[0-9A-Fa-f]{6}$/.test(updates[field])) {
+        cleanupUploads();
+        return res.status(400).json({ success: false, message: `Enter a valid ${field === "primaryColor" ? "primary" : "accent"} color in hex format.` });
+      }
+    }
     if (req.body.whatsappNotificationsEnabled !== undefined) {
       if (!["true", "false"].includes(req.body.whatsappNotificationsEnabled)) {
-        removeUploadedFile(req.file);
+        cleanupUploads();
         return res.status(400).json({
           success: false,
           message: "WhatsApp setting must be true or false",
@@ -198,7 +259,7 @@ exports.updateSchoolSettings = async (req, res) => {
           process.env.TWILIO_WHATSAPP_NUMBER
         )
       ) {
-        removeUploadedFile(req.file);
+        cleanupUploads();
         return res.status(400).json({
           success: false,
           message: "Configure Twilio credentials before enabling WhatsApp notifications",
@@ -208,7 +269,7 @@ exports.updateSchoolSettings = async (req, res) => {
     if (req.body.weeklyOffs !== undefined) {
       const weeklyOffs = normalizeWeeklyOffs(req.body.weeklyOffs);
       if (!weeklyOffs) {
-        removeUploadedFile(req.file);
+        cleanupUploads();
         return res.status(400).json({
           success: false,
           message: "Weekly off settings contain an invalid weekday or occurrence",
@@ -218,23 +279,30 @@ exports.updateSchoolSettings = async (req, res) => {
     }
 
     const current = await SchoolSettings.findOne({ key: "school" });
-    const previousLogo = current?.logo?.filename;
-    if (req.file) {
-      updates.logo = {
-        originalName: path.basename(req.file.originalname.replace(/\\/g, "/")).slice(0, 255),
-        filename: req.file.filename,
-        mimeType: req.file.mimetype,
-        size: req.file.size,
-      };
+    const previousFiles = {};
+    for (const asset of ["logo", "signature", "seal"]) {
+      const file = uploadedFiles[asset];
+      previousFiles[asset] = current?.[asset]?.filename;
+      if (file) {
+        updates[asset] = {
+          originalName: path.basename(file.originalname.replace(/\\/g, "/")).slice(0, 255),
+          filename: file.filename,
+          mimeType: file.mimetype,
+          size: file.size,
+        };
+      }
     }
     const settings = await SchoolSettings.findOneAndUpdate(
       { key: "school" },
       { $set: updates },
       { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true },
     );
-    logoSaved = Boolean(req.file);
-    if (req.file && previousLogo !== req.file.filename) {
-      removeStoredLogo(previousLogo);
+    filesSaved = true;
+    for (const asset of ["logo", "signature", "seal"]) {
+      const file = uploadedFiles[asset];
+      if (file && previousFiles[asset] !== file.filename) {
+        removeStoredLogo(previousFiles[asset]);
+      }
     }
     const branding = await resolveSchoolBranding(req.user);
     return res.json({
@@ -247,7 +315,7 @@ exports.updateSchoolSettings = async (req, res) => {
       },
     });
   } catch (error) {
-    if (!logoSaved) removeUploadedFile(req.file);
+    if (!filesSaved) cleanupUploads();
     return res.status(500).json({ success: false, message: error.message });
   }
 };

@@ -49,6 +49,10 @@ import EventsPage from "../pages/EventsPage";
 import DataManagementPage from "../pages/DataManagementPage";
 import AdmissionsPage from "../pages/AdmissionsPage";
 import PublicAdmissionsForm from "../pages/PublicAdmissionsForm";
+import CertificatesPage from "../pages/CertificatesPage";
+import IDCardsPage from "../pages/IDCardsPage";
+import CertificateVerificationPage from "../pages/CertificateVerificationPage";
+import IDCardScanPage from "../pages/IDCardScanPage";
 
 export default function AppRoutes() {
   const dispatch = useDispatch();
@@ -64,6 +68,7 @@ export default function AppRoutes() {
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />
       <Route path="/apply/:schoolSlug" element={<PublicAdmissionsForm />} />
+      <Route path="/verify/:token" element={<CertificateVerificationPage />} />
       <Route
         path="/choose-branch"
         element={<PrivateRoute><ChooseBranchPage /></PrivateRoute>}
@@ -98,16 +103,18 @@ export default function AppRoutes() {
           ["results", "Results"],
           ["fees", "Fees"],
           ["notifications", "Notifications"],
+          ["certificates", "Certificates"],
+          ["id-cards", "ID Cards"],
           ["profile", "Profile"],
         ].map(([page, label]) => (
           <Route
             key={page}
             path={`/portal/${page}`}
-            element={
-              <PermissionRoute module="portal" action="view" roles={["student", "parent"]}>
-                <PortalPage page={page} title={label} />
-              </PermissionRoute>
-            }
+            element={page === "certificates"
+              ? <PermissionRoute module="certificates" action="view" roles={["student", "parent"]}><CertificatesPage portal /></PermissionRoute>
+              : page === "id-cards"
+                ? <PermissionRoute module="id_cards" action="view" roles={["student", "parent"]}><IDCardsPage portal /></PermissionRoute>
+                : <PermissionRoute module="portal" action="view" roles={["student", "parent"]}><PortalPage page={page} title={label} /></PermissionRoute>}
           />
         ))}
       </Route>
@@ -233,6 +240,30 @@ export default function AppRoutes() {
           element={
             <PermissionRoute module="admissions" action="view" roles={["admin"]}>
               <AdmissionsPage />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/certificates"
+          element={
+            <PermissionRoute module="certificates" action="view">
+              <CertificatesPage />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/id-cards"
+          element={
+            <PermissionRoute module="id_cards" action="view" roles={["admin", "teacher"]}>
+              <IDCardsPage />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/id-cards/scan"
+          element={
+            <PermissionRoute module="id_cards" action="view" roles={["admin", "teacher"]}>
+              <IDCardScanPage />
             </PermissionRoute>
           }
         />

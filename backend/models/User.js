@@ -61,6 +61,7 @@ const userSchema = new mongoose.Schema(
       default: "active",
     },
     loginEnabled: { type: Boolean, default: true },
+    portalAccessUntil: { type: Date, default: null },
     mustChangePassword: { type: Boolean, default: false, required: true },
     teacherProfile: {
       employeeId: { type: String, trim: true, uppercase: true, maxlength: 30 },
