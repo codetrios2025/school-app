@@ -10,6 +10,8 @@ import Badge from "../../components/ui/Badge";
 import EmptyState from "../../components/ui/EmptyState";
 import { Skeleton } from "../../components/ui/Skeleton";
 import PageHeader from "../../components/UI/PageHeader";
+import Tabs from "../../components/UI/Tabs";
+import RecordAuditHistory from "../../components/RecordAuditHistory";
 import Can from "../../components/Can";
 
 const formatValue = (value) => value || "—";
@@ -38,6 +40,7 @@ export default function StudentDetails() {
   const [student, setStudent] = useState(null);
   const [photoUrl, setPhotoUrl] = useState("");
   const [loading, setLoading] = useState(true);
+  const [detailTab, setDetailTab] = useState("details");
 
   useEffect(() => {
     let active = true;
@@ -109,6 +112,18 @@ export default function StudentDetails() {
         actions={<Can module="students" action="edit"><Link to={`/students/${student._id}/edit`}><Button><FaEdit /> Edit student</Button></Link></Can>}
       />
 
+      <Tabs
+        value={detailTab}
+        onChange={setDetailTab}
+        tabs={[
+          { value: "details", label: "Details" },
+          { value: "history", label: "History" },
+        ]}
+      />
+      {detailTab === "history" ? (
+        <RecordAuditHistory entityType="Student" entityId={student._id} />
+      ) : (
+      <>
       <Card className="flex flex-col gap-4 p-4 sm:flex-row sm:items-center sm:p-6">
         <span className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-[var(--color-app-bg)] text-5xl text-muted">
           {photoUrl ? <img src={photoUrl} alt={`${student.userId?.name || "Student"} profile`} className="h-full w-full object-cover" /> : <FaUserCircle />}
@@ -156,6 +171,8 @@ export default function StudentDetails() {
           </ul>
         )}
       </Card>
+      </>
+      )}
     </section>
   );
 }

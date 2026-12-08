@@ -12,6 +12,8 @@ const PlatformRole = require("../models/PlatformRole");
 const SupportTicket = require("../models/SupportTicket");
 const ModuleCatalog = require("../models/ModuleCatalog");
 const PlatformAuditLog = require("../models/PlatformAuditLog");
+const AuditEntry = require("../models/AuditEntry");
+const DataOperationJob = require("../models/DataOperationJob");
 const PlatformSystemSettings = require("../models/PlatformSystemSettings");
 const SchoolSettings = require("../models/SchoolSettings");
 const Notification = require("../models/Notification");
@@ -1729,10 +1731,91 @@ exports.upsertModule = async (req, res) => {
 };
 
 exports.listAuditLogs = async (req, res) => {
-  const filter = {};
-  if (req.query.organizationId) filter.organizationId = req.query.organizationId;
-  if (req.query.action) filter.action = req.query.action;
-  return respond(res, await PlatformAuditLog.find(filter).sort({ createdAt: -1 }).limit(500).lean());
+  const platformFilter = {};
+  const schoolFilter = {};
+  if (req.query.organizationId) {
+    platformFilter.organizationId = req.query.organizationId;
+    schoolFilter.organizationId = req.query.organizationId;
+  }
+  if (req.query.action) {
+    platformFilter.action = req.query.action;
+    schoolFilter.action = req.query.action;
+  }
+  const [platformEntries, schoolEntries] = await Promise.all([
+    PlatformAuditLog.find(platformFilter).sort({ createdAt: -1 }).limit(500).lean(),
+    AuditEntry.find(schoolFilter).sort({ createdAt: -1 }).limit(500).lean(),
+  ]);
+  const normalizedSchoolEntries = schoolEntries.map((entry) => ({
+    _id: entry._id,
+    actorId: entry.actorId,
+    actorName: entry.actorName,
+    actorEmail: "",
+    actorRole: entry.actorRole,
+    action: entry.action,
+    targetType: entry.entityType,
+    targetId: entry.entityId,
+    organizationId: entry.organizationId,
+    ip: entry.ipAddress,
+    createdAt: entry.createdAt,
+    scope: "school",
+    details: {
+      summary: entry.summary,
+      module: entry.module,
+      before: entry.before,
+      after: entry.after,
+      branchId: entry.branchId,
+      userAgent: entry.userAgent,
+    },
+  }));
+  return respond(res, [...platformEntries, ...normalizedSchoolEntries]
+    .sort((left, right) => new Date(right.createdAt) - new Date(left.createdAt))
+    .slice(0, 500));
+};
+
+exports.listPlatformBackups = async (req, res) => {
+  const organizations = await Organization.find({ deletedAt: null }).select("_id name slug").sort({ name: 1 }).lean();
+  const jobs = await DataOperationJob.find({ kind: "backup" })
+    .sort({ createdAt: -1 })
+    .select("organizationId branchId status fileSize checksum createdAt completedAt fileName")
+    .limit(2000)
+    .lean();
+  const latest = new Map();
+  for (const job of jobs) {
+    const key = String(job.organizationId);
+    if (!latest.has(key)) latest.set(key, job);
+  }
+  return respond(res, organizations.map((organization) => {
+    const backup = latest.get(String(organization._id));
+    return {
+      _id: organization._id,
+      organizationId: organization._id,
+      organizationName: organization.name,
+      slug: organization.slug,
+      lastBackupAt: backup?.completedAt || backup?.createdAt || null,
+      status: backup?.status || "never",
+      fileSize: backup?.fileSize || 0,
+      checksum: backup?.checksum || "",
+      backupJobId: backup?._id || null,
+    };
+  }));
+};
+
+exports.triggerPlatformBackup = async (req, res) => {
+  const organizationId = req.body?.organizationId;
+  if (!mongoose.Types.ObjectId.isValid(organizationId)) {
+    return res.status(400).json({ success: false, message: "Choose a valid organization" });
+  }
+  const organization = await Organization.findOne({ _id: organizationId, deletedAt: null }).select("_id").lean();
+  if (!organization) return res.status(404).json({ success: false, message: "Organization was not found" });
+  const job = await DataOperationJob.create({
+    organizationId,
+    branchId: null,
+    requestedByPlatform: req.user.id,
+    kind: "backup",
+    format: "zip",
+  });
+  await writeAudit(req, "organization.backup.queued", "DataOperationJob", job._id, organizationId);
+  return respond(res, job, 202);
 };
 
 exports.getSystemSettings = async (_req, res) => {

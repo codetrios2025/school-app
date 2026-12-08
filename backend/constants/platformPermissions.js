@@ -12,6 +12,7 @@ const PLATFORM_MENU_ITEMS = [
   { key: "modules", label: "Module / Feature Control" },
   { key: "reports", label: "Platform Reports" },
   { key: "audit_logs", label: "Audit Logs" },
+  { key: "backups", label: "Backups" },
   { key: "settings", label: "System Settings" },
 ];
 

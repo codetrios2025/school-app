@@ -1,6 +1,8 @@
 const express = require("express");
+const { query } = require("express-validator");
 const controller = require("../controllers/platformController");
 const { protectPlatform, requirePlatformPermission } = require("../middleware/authMiddleware");
+const validate = require("../middleware/validate");
 
 const router = express.Router();
 router.use(protectPlatform);
@@ -52,7 +54,16 @@ router.post("/tickets/:id/replies", requirePlatformPermission("support:edit"), c
 router.get("/modules", requirePlatformPermission("modules:view"), controller.listModules);
 router.post("/modules/sync", requirePlatformPermission("modules:edit"), controller.syncModules);
 router.patch("/modules/:key", requirePlatformPermission("modules:edit"), controller.upsertModule);
-router.get("/audit-logs", requirePlatformPermission("audit_logs:view"), controller.listAuditLogs);
+router.get(
+  "/audit-logs",
+  requirePlatformPermission("audit_logs:view"),
+  query("organizationId").optional().isMongoId(),
+  query("action").optional().isString().trim().isLength({ max: 80 }),
+  validate,
+  controller.listAuditLogs,
+);
+router.get("/backups", requirePlatformPermission("backups:view"), controller.listPlatformBackups);
+router.post("/backups", requirePlatformPermission("backups:create"), controller.triggerPlatformBackup);
 router.get("/settings", requirePlatformPermission("settings:view"), controller.getSystemSettings);
 router.patch("/settings", requirePlatformPermission("settings:edit"), controller.updateSystemSettings);
 

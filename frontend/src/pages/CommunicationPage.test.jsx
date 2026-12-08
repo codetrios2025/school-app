@@ -51,6 +51,23 @@ describe("Communication page", () => {
     expect(screen.queryByRole("tab", { name: "Provider Settings" })).toBeNull();
   });
 
+  it("uses the human-readable staff enquiry alert name", async () => {
+    API.get.mockImplementation((path) => Promise.resolve({
+      data: {
+        data: path.endsWith("/quota")
+          ? { sms: { used: 0, limit: 50 }, whatsapp: { used: 0, limit: 30 } }
+          : path.endsWith("/alerts")
+            ? [{ key: "admission_enquiry_received_staff", enabled: true, channels: ["inApp"], body: "A new enquiry arrived." }]
+            : [],
+      },
+    }));
+    render(<MemoryRouter><CommunicationPage /></MemoryRouter>);
+    await screen.findByRole("heading", { name: "Communication" });
+    fireEvent.click(screen.getByRole("tab", { name: "Alert Settings" }));
+
+    expect(await screen.findByRole("heading", { name: "New enquiry received (staff)" })).toBeTruthy();
+  });
+
   it("shows helpful empty states and retries a failed initial load", async () => {
     API.get.mockRejectedValueOnce({
       response: { data: { message: "Unable to load message templates. Please retry." } },

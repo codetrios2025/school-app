@@ -40,6 +40,15 @@ const ALERT_DEFAULTS = {
   classwork_posted: { enabled: false, channels: ["inApp", "email"], body: "New classwork has been posted for {className}." },
   classwork_due_tomorrow: { enabled: false, channels: ["inApp", "email"], body: "Classwork for {className} is due tomorrow." },
   holiday_notice: { enabled: false, channels: ["inApp", "email"], body: "{schoolName} notice: {date}." },
+  admission_enquiry_received_staff: { enabled: true, channels: ["inApp"], body: "A new admissions enquiry has been received." },
+  admission_enquiry_received: { enabled: false, channels: ["email"], body: "Hello, we received the enquiry for {studentName}. We will contact you soon." },
+  admission_visit_scheduled: { enabled: false, channels: ["email"], body: "A visit has been scheduled for {studentName} at {schoolName}." },
+  admission_documents_pending: { enabled: false, channels: ["email"], body: "Documents are pending for {studentName}'s application to {schoolName}." },
+  admission_approved: { enabled: false, channels: ["email"], body: "The application for {studentName} has been approved by {schoolName}." },
+  admission_waitlisted: { enabled: false, channels: ["email"], body: "The application for {studentName} has been waitlisted by {schoolName}." },
+  admission_rejected: { enabled: false, channels: ["email"], body: "The application for {studentName} was not accepted by {schoolName}." },
+  admission_admitted: { enabled: false, channels: ["email"], body: "{studentName} has been admitted to {schoolName}." },
+  admission_followup_due: { enabled: true, channels: ["inApp"], body: "Follow-up is due for {studentName}." },
 };
 
 const idOf = (value) => String(value?._id || value || "");

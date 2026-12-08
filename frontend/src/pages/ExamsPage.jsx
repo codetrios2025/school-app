@@ -24,6 +24,7 @@ import ExamMarksReadiness from "../components/ExamMarksReadiness";
 import { requestExamSchedule } from "../utils/examScheduleRequest";
 import { downloadReportCardsPdf } from "../utils/reportCardPdf";
 import CalendarDateWarning from "../components/CalendarDateWarning";
+import RecordAuditHistory from "../components/RecordAuditHistory";
 
 const emptyExam = () => ({ name: "", examTypeId: "", classId: "", startDate: "", endDate: "", status: "draft" });
 const emptySchedule = () => ({ subjectId: "", date: "", startTime: "", endTime: "", maxMarks: 100, passMarks: 33 });
@@ -86,6 +87,7 @@ export default function ExamsPage() {
   const canDelete = usePermission("exams", "delete");
   const canExportResults = usePermission("results", "export");
   const canViewResults = usePermission("results", "view");
+  const canViewAudit = usePermission("audit_log", "view");
   const readOnly = selectedYear?.status === "closed";
   const selfService = ["student", "parent"].includes(user?.role);
   const [activeTab, setActiveTab] = useState("exams");
@@ -288,8 +290,9 @@ export default function ExamsPage() {
     ...(canEdit ? [{ value: "marks", label: "Marks Entry" }] : []),
     ...(canViewResults ? [{ value: "results", label: "Results" }] : []),
     ...(canViewResults && !selfService ? [{ value: "reportCards", label: "Report Cards" }] : []),
+    ...(canViewAudit ? [{ value: "history", label: "History" }] : []),
     ...(canCreate ? [{ value: "settings", label: "Settings" }] : []),
-  ], [canCreate, canEdit, canViewResults, selfService]);
+  ], [canCreate, canEdit, canViewAudit, canViewResults, selfService]);
 
   const activeTabForRender = visibleTabs.some((tab) => tab.value === activeTab) ? activeTab : "exams";
 
@@ -791,6 +794,16 @@ export default function ExamsPage() {
           emptyTitle={selectedExam ? "No scheduled subjects" : "Select an exam"}
           emptyMessage={selectedExam ? "Add the subjects and dates for this exam." : "Choose an exam above to view or manage its schedule."}
         />
+      )}
+
+      {activeTabForRender === "history" && (
+        <div className="space-y-4">
+          <Select label="Exam" value={selectedExamId} onChange={(event) => selectExam(event.target.value)}>
+            <option value="">Select an exam</option>
+            {exams.map((exam) => <option key={exam._id} value={exam._id}>{exam.name} · {className(exam)}</option>)}
+          </Select>
+          {selectedExamId && <RecordAuditHistory entityType="Exam" entityId={selectedExamId} />}
+        </div>
       )}
 
       {activeTabForRender === "marks" && (

@@ -46,6 +46,9 @@ import BranchDetailPage from "../pages/BranchDetailPage";
 import UsersStaffPage from "../pages/UsersStaffPage";
 import CommunicationPage from "../pages/CommunicationPage";
 import EventsPage from "../pages/EventsPage";
+import DataManagementPage from "../pages/DataManagementPage";
+import AdmissionsPage from "../pages/AdmissionsPage";
+import PublicAdmissionsForm from "../pages/PublicAdmissionsForm";
 
 export default function AppRoutes() {
   const dispatch = useDispatch();
@@ -60,6 +63,7 @@ export default function AppRoutes() {
       <Route path="/" element={<Login />} />
       <Route path="/login" element={<Login />} />
       <Route path="/register" element={<Register />} />
+      <Route path="/apply/:schoolSlug" element={<PublicAdmissionsForm />} />
       <Route
         path="/choose-branch"
         element={<PrivateRoute><ChooseBranchPage /></PrivateRoute>}
@@ -76,7 +80,7 @@ export default function AppRoutes() {
         <Route path="dashboard" element={<PlatformDashboard />} />
         <Route path="notifications" element={<NotificationInbox platform />} />
         <Route path="organizations/:id" element={<OrganizationDetail />} />
-        {["organizations", "branches", "subscriptions", "plans", "invoices", "users", "tickets", "modules", "reports", "audit-logs"].map((section) => (
+        {["organizations", "branches", "subscriptions", "plans", "invoices", "users", "tickets", "modules", "reports", "audit-logs", "backups"].map((section) => (
           <Route key={section} path={section} element={<PlatformSection section={section} />} />
         ))}
         <Route path="settings" element={<PlatformSection section="settings" />} />
@@ -225,6 +229,14 @@ export default function AppRoutes() {
           }
         />
         <Route
+          path="/admissions"
+          element={
+            <PermissionRoute module="admissions" action="view" roles={["admin"]}>
+              <AdmissionsPage />
+            </PermissionRoute>
+          }
+        />
+        <Route
           path="/portal/events"
           element={
             <PermissionRoute module="events" action="view" roles={["student", "parent"]}>
@@ -261,6 +273,22 @@ export default function AppRoutes() {
           element={
             <PermissionRoute module="school_settings" action="view">
               <SchoolSettingsPage />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/audit-log"
+          element={
+            <PermissionRoute module="audit_log" action="view" roles={["admin"]}>
+              <DataManagementPage initialTab="audit" />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/data-management"
+          element={
+            <PermissionRoute module="backup_export" action="view" roles={["admin"]}>
+              <DataManagementPage initialTab="exports" />
             </PermissionRoute>
           }
         />

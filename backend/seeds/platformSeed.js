@@ -24,13 +24,14 @@ const moduleDefinitions = [
   ["timetable", "Timetable", "Manage class timetables.", "Academics", "enabled"],
   ["portal", "Parent & Student Portal", "Provide portal access to families.", "Portal", "enabled"],
   ["communication", "Communication", "Announcements, scheduled messages, and delivery management.", "Communication", "enabled"],
-  ["admissions", "Admissions", "Manage the admissions workflow.", "On hold", "coming_soon"],
+  ["audit_log", "Audit Log", "Review organization and branch activity history.", "Administration", "enabled"],
+  ["backup_export", "Backup & Data Export", "Export school data and manage tenant backups.", "Administration", "enabled"],
+  ["admissions", "Admissions", "Manage the admissions workflow.", "People", "enabled"],
   ["certificates", "Certificates", "Generate school certificates.", "On hold", "coming_soon"],
   ["staff_payroll", "Staff Payroll", "Manage staff payroll.", "On hold", "coming_soon"],
   ["library", "Library", "Manage library resources and lending.", "On hold", "coming_soon"],
   ["transport", "Transport", "Manage school transport.", "On hold", "coming_soon"],
   ["events", "Events & Holidays", "Manage school events and holidays.", "Academics", "enabled"],
-  ["backup_export", "Backup & Export", "Manage data backup and export.", "On hold", "coming_soon"],
 ].map(([key, name, description, group, status], order) => ({
   key,
   name,
@@ -58,6 +59,7 @@ const defaultSettings = {
 const SCHOOL_TEMPLATE_NAMES = new Set([
   "Org Admin",
   "Branch Admin",
+  "Admission Officer",
   "Principal",
   "Teacher",
   "Accountant",
@@ -100,7 +102,7 @@ const seedModuleCatalog = async () => {
   for (const definition of moduleDefinitions) {
     const existing = await ModuleCatalog.findOne({ key: definition.key }).lean();
     const defaults = { ...definition };
-    if (["communication", "events"].includes(definition.key) && existing) {
+    if (["communication", "events", "audit_log", "backup_export", "admissions"].includes(definition.key) && existing) {
       await ModuleCatalog.updateOne(
         { key: definition.key },
         { $set: { status: "enabled", defaultEnabled: true, comingSoon: false } },
@@ -157,7 +159,7 @@ const seedSchoolRoleTemplates = async () => {
     SYSTEM_ROLE_DEFINITIONS.map((definition) => [
       definition.name,
       definition.permissions.filter((permission) =>
-        ["communication", "events"].includes(permission.module)),
+        ["communication", "events", "audit_log", "backup_export", "admissions"].includes(permission.module)),
     ]),
   );
   const existingRoles = await Role.find({

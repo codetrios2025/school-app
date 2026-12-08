@@ -63,9 +63,10 @@ const classesForAudience = async (req) => {
   return null;
 };
 
-const eventVisibleToUser = (event, role, allowedClassIds) => {
+const eventVisibleToUser = (event, role, allowedClassIds, userId) => {
   if (["admin", "org admin", "branch admin", "principal", "super admin", "accountant"].includes(role)) return true;
   if (role === "teacher") {
+    if (event.staffOnly && !event.staffUserIds.some((id) => idOf(id) === String(userId))) return false;
     return event.audience === "all" ||
       event.audience === "teachers" ||
       (event.audience === "selected_classes" &&
@@ -95,7 +96,7 @@ const visibleEventsForRequest = async (req, {
   });
   const allowedClassIds = new Set(await classesForAudience(req) || []);
   return events
-    .filter((event) => eventVisibleToUser(event, normalizedRole(req.user), allowedClassIds))
+    .filter((event) => eventVisibleToUser(event, normalizedRole(req.user), allowedClassIds, req.user.id))
     .filter((event) => !type || event.type === type)
     .filter((event) => !classId || !event.classIds.length ||
       event.classIds.some((id) => String(id) === String(classId)));

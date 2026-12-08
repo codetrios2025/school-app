@@ -195,3 +195,76 @@ Weekly-off settings are branch-scoped in School Settings. Attendance checks holi
 | Date warnings and Communication handoff | `frontend/src/components/CalendarDateWarning.test.jsx` checks holiday warning lookup and copy; event notices navigate to Communication Compose with event details and audience prefilled. |
 
 Focused tests passed: backend calendar/seed/permission tests `19/19`; frontend calendar, date-warning, and Communication tests `7/7`. Final validation passed: backend suite `148/148`, frontend suite `45/45`, API E2E, production build, touched-file ESLint, and `git diff --check`. The build still reports the repository's existing stale Browserslist database and large-chunk warnings.
+
+## School Audit Log, Data Export, and Backup/Restore
+
+### Implementation
+
+- Enabled `audit_log` and `backup_export` in the module catalog, included them in seeded plan modules, granted the school administrator roles their scoped permissions, and added school navigation and routed pages. Management APIs require authentication, module availability, and action-level authorization.
+- Added append-only tenant audit entries and an automatic Mongoose change hook. Audit values are reduced to changed fields and secret-like keys are excluded. Login, logout, and known-user failed login events are recorded explicitly. Audit reads and record-history queries restrict Branch Admins to their active branch; exports are filtered and formula-safe CSV.
+- Added an audit retention setting and cleanup worker. The API rejects audit updates/deletes; replacement restore preserves existing audit entries and only inserts missing historical entries.
+- Added fixed dataset exports as background jobs (CSV and generated XLSX), with selected branch/year/class filters, dataset-level export permission checks, 100,000-row/50 MB limits, sensitive-field exclusion, private file storage, SHA-256 checksums, and a 24-hour download expiry.
+- Added tenant/branch-scoped ZIP backups with a manifest, counts, checksum, schedule, and plan-based retention. Restore previews counts and verifies the checksum, format version, and organization. Merge inserts only missing records. Replace queues a safety backup first; branch backups replace only their branch. Restore is Org Admin-only and requires typing the organization name.
+- Added history tabs for student, fee invoice, and exam records. Super Admin platform audit filtering accepts an organization, and the platform backup overview can show/trigger organization backups.
+- Added [README.md](../README.md) instructions for full-database `mongodump` / `mongorestore`, separate from tenant backups.
+
+### Regression coverage
+
+`backend/tests/dataManagement.test.js` covers automatic create/update/upsert/bulk-write auditing and secret masking, append-only enforcement (including replace restore), Branch Admin audit isolation, filtered/formula-safe CSV, XLSX generation, tenant-scoped export jobs, invalid and unsupported filters, private-download isolation and expiry, backup manifests, checksum validation, merge behavior, branch-only replace, safety-backup scope, default retention cleanup, and cross-organization restore rejection.
+
+`frontend/src/pages/DataManagementPage.test.jsx` covers audit detail rendering, manual filter application, export queue payload, and hiding restore/delete controls from Branch Admin. `frontend/src/pages/FeePage.test.jsx` covers access to an invoice History tab.
+
+### Verification
+
+Run from the repository root:
+
+```powershell
+Set-Location backend
+node --test tests/dataManagement.test.js tests/platformSeed.test.js tests/rolePermissions.test.js
+Set-Location ..\frontend
+npx vitest run --environment jsdom src/pages/DataManagementPage.test.jsx src/pages/FeePage.test.jsx
+npx eslint src/pages/DataManagementPage.jsx src/pages/ExamsPage.jsx src/pages/FeePage.jsx src/components/RecordAuditHistory.jsx src/pages/DataManagementPage.test.jsx src/pages/FeePage.test.jsx
+npm run build
+```
+
+Final verification passed:
+
+- Backend `npm test`: **170/170**.
+- Backend `npm run test:e2e`: all tenant workflow and isolation assertions passed.
+- Frontend `npx vitest run --environment jsdom`: **22 files, 50/50 tests**.
+- Production frontend build passed.
+- Targeted ESLint on all changed frontend implementation and test files passed.
+- `git diff --check` passed.
+
+The production build reports existing stale Browserslist data and a large-chunk warning; neither blocks the build.
+
+## Admissions & Enquiry module
+
+Added tenant-scoped admissions workflows for enquiries, applications, follow-ups, private documents, class/year seat capacity, settings, and reports. All records are scoped by organization, branch, and (where applicable) academic year. Admissions is registered as an enabled module; access still depends on the selected plan or an organization-level module override. Org Admin, Branch Admin, and Admission Officer receive admissions permissions; teachers do not.
+
+The public school enquiry form is CAPTCHA-protected and rate-limited. Staff can track stage history and follow-ups, import enquiry CSVs with a preview, manage applications, and admit approved applications. Admission creates the student, parent profile, and enrollment in a transaction, prevents duplicate admission on retry, validates seat capacity, and permits a Branch Admin capacity override only with a reason. Parent notification preferences are respected, and scheduled follow-up reminders notify the assigned staff member once. Uploaded application documents are stored outside the public web root and require authenticated tenant access.
+
+**Settings GET upsert collision:** `ensureSettings` returned a lazy Mongoose query from inside `withTenantContext(null, ...)`, so the query executed after the context had reverted to the request tenant. The tenant plugin then added organization and branch predicates already present in the upsert filter, causing MongoDB's duplicate `branchId` query-field error. The callback now awaits the query while the tenant context is cleared and uses `returnDocument: "after"`. A regression test deletes the branch/year settings record and exercises `GET /api/admissions/settings`.
+
+### Admissions verification checklist
+
+- [x] Public form resolves school/branch, validates CAPTCHA, creates a website enquiry, records initial stage history, and rate-limits repeated CAPTCHA requests.
+- [x] Direct API access is denied to teachers and when the organization disables the module.
+- [x] `GET /api/admissions/settings` creates missing settings without duplicate tenant predicates.
+- [x] Admission is transactional and idempotent; capacity is enforced and a reasoned Branch Admin override is audited.
+- [x] Follow-up reminders are idempotent, and parent email opt-out is respected.
+- [x] Application documents require staff authentication and cannot be fetched from another branch.
+- [x] Admissions UI and public form pass production build and targeted ESLint.
+
+### Admissions-focused validation
+
+```powershell
+# backend (from backend/)
+node --test tests/admissions.test.js tests/communicationDefaults.test.js tests/dataManagement.test.js tests/platformSeed.test.js tests/rolePermissions.test.js
+
+# frontend (from frontend/)
+npx eslint src/pages/AdmissionsPage.jsx src/pages/PublicAdmissionsForm.jsx src/Routing/AppRoute.jsx src/layouts/Sidebar/Sidebar.jsx src/pages/DataManagementPage.jsx
+npm run build
+```
+
+The focused backend admissions, communication, export, seed, and permissions tests passed (45/45). The full frontend suite passed (50/50); targeted frontend lint and production build passed. Existing build output still warns about stale Browserslist data and a large JavaScript chunk. Mongoose also reports a deprecation warning for existing `findOneAndUpdate()` calls using the `new` option.

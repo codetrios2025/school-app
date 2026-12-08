@@ -36,6 +36,11 @@ const studentSchema = new mongoose.Schema(
       trim: true,
       maxlength: 50,
     },
+    admissionApplicationId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "AdmissionApplication",
+      default: null,
+    },
     rollNumber: {
       type: String,
       required: true,
@@ -102,5 +107,13 @@ studentSchema.index(
   { unique: true },
 );
 studentSchema.index({ parentEmail: 1 });
+studentSchema.index(
+  { organizationId: 1, branchId: 1, admissionApplicationId: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { admissionApplicationId: { $type: "objectId" } },
+    name: "unique_student_per_admission_application",
+  },
+);
 
 module.exports = mongoose.model("Student", studentSchema);

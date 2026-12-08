@@ -310,7 +310,15 @@ const authenticate = async (req, res, next, expectedUserType) => {
     }
     if (allowBranchSelection) return next();
     return withTenantContext(
-      { organizationId: tenant.organizationId, branchId: tenant.branchId },
+      {
+        organizationId: tenant.organizationId,
+        branchId: tenant.branchId,
+        actorId: req.user.id,
+        actorName: req.user.name,
+        actorRole: req.user.roleName,
+        ipAddress: req.ip,
+        userAgent: req.get?.("user-agent") || "",
+      },
       () => next(),
     );
   } catch (error) {

@@ -26,6 +26,9 @@ const tabs = [
   { value: "providers", label: "Provider Settings" },
 ];
 const channels = ["email", "sms", "whatsapp"];
+const alertLabel = (key) => key === "admission_enquiry_received_staff"
+  ? "New enquiry received (staff)"
+  : key.replace(/_/g, " ");
 const initialForm = {
   title: "",
   body: "",
@@ -490,7 +493,7 @@ export default function CommunicationPage() {
           {tab === "alerts" && (
             alerts.length ? <Card className="divide-y divide-[var(--color-border)] p-4">
               {alerts.map((alert, index) => <section key={alert.key} className="flex flex-col gap-3 py-4 first:pt-0 md:flex-row md:items-center md:justify-between">
-                <div><h2 className="font-medium">{alert.key.replace(/_/g, " ")}</h2><Input label="Message template" value={alert.body} onChange={(event) => setAlerts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, body: event.target.value } : item))} /></div>
+                <div><h2 className="font-medium">{alertLabel(alert.key)}</h2><Input label="Message template" value={alert.body} onChange={(event) => setAlerts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, body: event.target.value } : item))} /></div>
                 <div className="flex flex-wrap items-center gap-3">
                   <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={alert.enabled} onChange={(event) => setAlerts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, enabled: event.target.checked } : item))} /> Enabled</label>
                   {channels.map((channel) => <label key={channel} className="flex items-center gap-1 text-xs capitalize"><input type="checkbox" checked={alert.channels.includes(channel)} onChange={(event) => setAlerts((current) => current.map((item, itemIndex) => itemIndex === index ? { ...item, channels: event.target.checked ? [...item.channels, channel] : item.channels.filter((value) => value !== channel) } : item))} />{channel}</label>)}

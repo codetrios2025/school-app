@@ -19,6 +19,8 @@ import { notify } from "../utils/toast.jsx";
 import { Table, TableHead, TableBody, TableRow, TableCell, TableSkeleton } from "../components/UI";
 import { usePermission } from "../features/auth/permissions";
 import CalendarDateWarning from "../components/CalendarDateWarning";
+import Tabs from "../components/UI/Tabs";
+import RecordAuditHistory from "../components/RecordAuditHistory";
 
 const methods = [
   { value: "cash", label: "Cash" },
@@ -38,6 +40,7 @@ export default function FeePage() {
   const selectedYear = useSelector((state) => state.academicYear.years.find((year) => year._id === selectedYearId));
   const canCreateFees = usePermission("fees", "create");
   const canEditFees = usePermission("fees", "edit");
+  const canViewAudit = usePermission("audit_log", "view");
   const canViewClasses = usePermission("classes", "view");
   const isAdmin = user?.role === "admin";
   const yearReadOnly = selectedYear?.status === "closed";
@@ -76,6 +79,8 @@ export default function FeePage() {
   const [reminderFeeId, setReminderFeeId] = useState("");
   const [sendingBulkReminders, setSendingBulkReminders] = useState(false);
   const [activeTab, setActiveTab] = useState("invoices");
+  const [detailFee, setDetailFee] = useState(null);
+  const [feeDetailTab, setFeeDetailTab] = useState("invoice");
   const [concessions, setConcessions] = useState([]);
   const [concessionsLoading, setConcessionsLoading] = useState(false);
   const [concessionDialogOpen, setConcessionDialogOpen] = useState(false);
@@ -530,12 +535,14 @@ export default function FeePage() {
             <TableBody>
               {fees.map((fee) => {
                 const student = fee.studentId;
+                const applicant = fee.applicationId;
+                const personName = student?.userId?.name || applicant?.childName || "Student";
                 const submissions = fee.paymentSubmissions || [];
                 const pendingSubmissions = submissions.filter((submission) => submission.status === "pending");
                 const pendingAmount = pendingSubmissions.reduce((sum, submission) => sum + Number(submission.amount || 0), 0);
                 return (
                   <TableRow key={fee._id}>
-                    <TableCell><p className="font-semibold text-slate-900 dark:text-white">{student?.userId?.name || "Student"}</p><p className="mt-0.5 text-xs text-slate-500">{student?.rollNumber || ""}{student?.classId ? ` · ${student.classId.className} - ${student.classId.section}` : ""}</p></TableCell>
+                    <TableCell><p className="font-semibold text-slate-900 dark:text-white">{personName}</p><p className="mt-0.5 text-xs text-slate-500">{student?.rollNumber || (applicant ? "Applicant" : "")}{student?.classId ? ` · ${student.classId.className} - ${student.classId.section}` : applicant?.classApplyingFor ? ` · ${applicant.classApplyingFor.className} - ${applicant.classApplyingFor.section}` : ""}</p></TableCell>
                     <TableCell><p className="font-medium">{fee.title}</p>{fee.description && <p className="mt-0.5 max-w-xs truncate text-xs text-slate-500">{fee.description}</p>}</TableCell>
                     <TableCell>{fee.academicYear}</TableCell>
                     <TableCell>{new Date(fee.dueDate).toLocaleDateString()}</TableCell>
@@ -551,10 +558,11 @@ export default function FeePage() {
                       <div className="flex flex-col items-end gap-1.5">
                         {canRecordPayments && pendingSubmissions.length > 0 && <Button size="sm" variant="outline" onClick={() => setExpandedFeeId(fee._id)}>Review {pendingSubmissions.length}</Button>}
                         {canRecordPayments && fee.balance > 0 && <Button size="sm" variant="outline" onClick={() => openPaymentForm(fee)}>Record payment</Button>}
-                        {canSendFeeReminders && fee.balance > 0 && <Button size="sm" variant="outline" disabled={reminderFeeId === fee._id} onClick={() => sendFeeReminder(fee)}><FaBell /> {reminderFeeId === fee._id ? "Sending..." : "Send reminder"}</Button>}
+                        {canSendFeeReminders && fee.studentId && fee.balance > 0 && <Button size="sm" variant="outline" disabled={reminderFeeId === fee._id} onClick={() => sendFeeReminder(fee)}><FaBell /> {reminderFeeId === fee._id ? "Sending..." : "Send reminder"}</Button>}
                         {canSubmitPayments && fee.balance > pendingAmount && <Button size="sm" variant="outline" onClick={() => openPaymentForm(fee)}>Submit payment</Button>}
                         {fee.balance <= 0 && <span className="text-xs text-slate-400">Settled</span>}
                         {canSubmitPayments && fee.balance > 0 && pendingAmount >= fee.balance && <span className="text-xs text-amber-700">Under review</span>}
+                        {canViewAudit && <Button size="sm" variant="outline" onClick={() => { setDetailFee(fee); setFeeDetailTab("invoice"); }}>Invoice details / history</Button>}
                       </div>
                     </TableCell>
                   </TableRow>
@@ -812,7 +820,7 @@ export default function FeePage() {
         visible={Boolean(expandedFee)}
         onHide={() => setExpandedFeeId(null)}
         title={expandedFee?.title || "Fee payment history"}
-        subtitle={expandedFee?.studentId?.userId?.name || "Payment details"}
+        subtitle={expandedFee?.studentId?.userId?.name || expandedFee?.applicationId?.childName || "Payment details"}
         size="lg"
         status={expandedFee && <Badge variant={expandedFee.status === "paid" ? "success" : expandedFee.status === "overdue" ? "danger" : "warning"}>{expandedFee.status}</Badge>}
       >
@@ -868,6 +876,41 @@ export default function FeePage() {
           </>
         )}
       </ViewDialog>
+
+      <FormDialog
+        visible={Boolean(detailFee)}
+        onHide={() => setDetailFee(null)}
+        title={detailFee?.title || "Invoice details"}
+        subtitle={detailFee?.studentId?.userId?.name || detailFee?.applicationId?.childName || "Fee invoice"}
+        onSubmit={() => true}
+        submitLabel="Close"
+        footer={({ close }) => <div className="flex justify-end"><SecondaryButton onClick={close}>Close</SecondaryButton></div>}
+        size="lg"
+      >
+        <div className="md:col-span-2">
+          <Tabs
+            value={feeDetailTab}
+            onChange={setFeeDetailTab}
+            tabs={[
+              { value: "invoice", label: "Invoice" },
+              { value: "history", label: "History" },
+            ]}
+          />
+        </div>
+        {feeDetailTab === "history" ? (
+          <div className="md:col-span-2"><RecordAuditHistory entityType="Fee" entityId={detailFee?._id} /></div>
+        ) : (
+          <div className="md:col-span-2 grid gap-3 text-sm sm:grid-cols-2">
+            <p><strong>{detailFee?.applicationId ? "Applicant" : "Student"}:</strong> {detailFee?.studentId?.userId?.name || detailFee?.applicationId?.childName || "—"}</p>
+            <p><strong>Class:</strong> {detailFee?.studentId?.classId?.className || "—"} {detailFee?.studentId?.classId?.section || ""}</p>
+            <p><strong>Academic year:</strong> {detailFee?.academicYear || "—"}</p>
+            <p><strong>Due date:</strong> {detailFee?.dueDate ? new Date(detailFee.dueDate).toLocaleDateString() : "—"}</p>
+            <p><strong>Amount:</strong> {detailFee ? money(detailFee.amount, detailFee.currency) : "—"}</p>
+            <p><strong>Status:</strong> {detailFee?.status || "—"}</p>
+            <p className="sm:col-span-2"><strong>Description:</strong> {detailFee?.description || "—"}</p>
+          </div>
+        )}
+      </FormDialog>
     </section>
   );
 }

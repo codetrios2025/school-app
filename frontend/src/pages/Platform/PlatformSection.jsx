@@ -110,6 +110,7 @@ const sections = {
         students: Number(values.studentLimit || 500),
         teachers: Number(values.teacherLimit || 50),
         storageGb: Number(values.storageLimit || 5),
+        backups: Number(values.backupLimit || 7),
       },
     }),
   },
@@ -166,7 +167,22 @@ const sections = {
   "audit-logs": {
     title: "Audit Logs",
     endpoint: "/platform/audit-logs",
-    columns: [["createdAt", "Time"], ["actorEmail", "Actor"], ["action", "Action"], ["targetType", "Target"], ["targetId", "Target ID"], ["ip", "IP address"]],
+    columns: [
+      ["createdAt", "Time"],
+      { field: "actorEmail", header: "Actor", body: (row) => row.actorName || row.actorEmail || "—" },
+      ["organizationId", "Organization"], ["scope", "Scope"], ["action", "Action"],
+      ["targetType", "Target"], ["targetId", "Target ID"], ["ip", "IP address"],
+    ],
+  },
+  backups: {
+    title: "Organization Backups",
+    endpoint: "/platform/backups",
+    addLabel: "Trigger backup",
+    fields: [["organizationId", "Organization ID"]],
+    columns: [
+      ["organizationName", "Organization"], ["slug", "Slug"], ["lastBackupAt", "Last backup"],
+      ["status", "Status"], ["fileSize", "Size (bytes)"], ["checksum", "SHA-256"],
+    ],
   },
   reports: {
     title: "Platform Reports",
@@ -246,6 +262,7 @@ export default function PlatformSection({ section }) {
   const [catalogModules, setCatalogModules] = useState([]);
   const [syncingModules, setSyncingModules] = useState(false);
   const [search, setSearch] = useState("");
+  const [auditOrganizationFilter, setAuditOrganizationFilter] = useState("");
   const [userTab, setUserTab] = useState("users");
   const [subscriptionTab, setSubscriptionTab] = useState("subscriptions");
   const [platformRoles, setPlatformRoles] = useState([]);
@@ -263,10 +280,14 @@ export default function PlatformSection({ section }) {
 
   const fetchRows = useCallback(async () => {
     if (!config) return;
-    const response = await API.get(config.endpoint);
+    const response = await API.get(config.endpoint, {
+      ...(section === "audit-logs" && auditOrganizationFilter
+        ? { params: { organizationId: auditOrganizationFilter } }
+        : {}),
+    });
     const payload = response.data.data;
     return Array.isArray(payload) ? payload : [payload];
-  }, [config]);
+  }, [auditOrganizationFilter, config, section]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -535,6 +556,7 @@ export default function PlatformSection({ section }) {
       studentLimit: row.limits?.students ?? 500,
       teacherLimit: row.limits?.teachers ?? 50,
       storageLimit: row.limits?.storageGb ?? 5,
+      backupLimit: row.limits?.backups ?? 7,
       monthlySmsLimit: row.quotas?.monthlySms ?? 1000,
       monthlyWhatsappLimit: row.quotas?.monthlyWhatsapp ?? 1000,
       isUnlimited: Boolean(row.isUnlimited),
@@ -982,6 +1004,7 @@ export default function PlatformSection({ section }) {
       ["studentLimit", "Student limit", "number"],
       ["teacherLimit", "Teacher limit", "number"],
       ["storageLimit", "Storage (GB)", "number"],
+      ["backupLimit", "Backup retention (files)", "number"],
     ],
     invoices: [["dueDate", "Due date", "date"], ["gstPercent", "GST percentage", "number"]],
     users: [
@@ -1192,12 +1215,23 @@ export default function PlatformSection({ section }) {
         searchValue={search}
         onSearchChange={setSearch}
         filters={
-          <SecondaryButton
-            disabled={!search}
-            onClick={() => setSearch("")}
-          >
-            Reset
-          </SecondaryButton>
+          <div className="flex items-center gap-2">
+            {section === "audit-logs" && (
+              <Input
+                label="Organization ID"
+                value={auditOrganizationFilter}
+                onChange={(event) => setAuditOrganizationFilter(event.target.value)}
+                placeholder="Filter school audit history"
+                className="min-w-52"
+              />
+            )}
+            <SecondaryButton
+              disabled={!search && !auditOrganizationFilter}
+              onClick={() => { setSearch(""); setAuditOrganizationFilter(""); }}
+            >
+              Reset
+            </SecondaryButton>
+          </div>
         }
         rowActions={section === "audit-logs" ? undefined : rowActions}
         globalFilterFields={columns.map((column) => column.filterField || column.field).filter(Boolean)}
@@ -1505,6 +1539,7 @@ export default function PlatformSection({ section }) {
               <Input label="Student limit *" name="studentLimit" type="number" required min="1" value={form.studentLimit || "500"} onChange={(event) => setForm((current) => ({ ...current, studentLimit: event.target.value }))} />
               <Input label="Teacher limit *" name="teacherLimit" type="number" required min="1" value={form.teacherLimit || "50"} onChange={(event) => setForm((current) => ({ ...current, teacherLimit: event.target.value }))} />
               <Input label="Storage (GB) *" name="storageLimit" type="number" required min="1" value={form.storageLimit || "5"} onChange={(event) => setForm((current) => ({ ...current, storageLimit: event.target.value }))} />
+              <Input label="Backup retention *" name="backupLimit" type="number" required min="1" value={form.backupLimit || "7"} onChange={(event) => setForm((current) => ({ ...current, backupLimit: event.target.value }))} />
             </>
           )}
           {section === "plans" && (

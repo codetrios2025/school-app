@@ -28,8 +28,11 @@ const MODULES = [
   "exams",
   "results",
   "events",
+  "admissions",
   "notifications",
   "communication",
+  "audit_log",
+  "backup_export",
   "settings",
   "roles",
   "organization",
@@ -55,6 +58,7 @@ const allSchoolModules = MODULES.filter((module) =>
   ![
     "roles", "organization", "branch", "subscription", "support",
     "my_subscription", "support_tickets", "branches",
+    "audit_log", "backup_export",
   ].includes(module),
 );
 const leadershipModules = [
@@ -71,6 +75,7 @@ const leadershipModules = [
   "exams",
   "results",
   "events",
+  "admissions",
   "notifications",
   "notifications_inbox",
   "communication",
@@ -99,7 +104,10 @@ const SYSTEM_ROLE_DEFINITIONS = [
   {
     name: "Branch Admin",
     description: "Full access to the assigned branch's school modules.",
-    permissions: fullAccess(allSchoolModules),
+    permissions: [
+      ...fullAccess(allSchoolModules),
+      ...fullAccess(["audit_log", "backup_export"]),
+    ],
   },
   {
     name: "Principal",
@@ -130,6 +138,19 @@ const SYSTEM_ROLE_DEFINITIONS = [
       notifications_inbox: ["view", "edit"],
       communication: ["view", "create", "edit"],
       academic_year: ["view"],
+      profile: ["view"],
+    }),
+  },
+  {
+    name: "Admission Officer",
+    description: "Manage enquiries, applications, and admissions for the assigned branch.",
+    permissions: permissionsFor({
+      dashboard: ["view"],
+      admissions: ["view", "create", "edit", "delete", "export"],
+      students: ["view"],
+      classes: ["view"],
+      events: ["view"],
+      notifications_inbox: ["view", "edit"],
       profile: ["view"],
     }),
   },
@@ -185,6 +206,7 @@ const SYSTEM_ROLE_TO_LEGACY_ROLE = {
   Accountant: "admin",
   Student: "student",
   Parent: "parent",
+  "Admission Officer": "admin",
 };
 
 const SYSTEM_ROLE_BY_NAME = new Map(

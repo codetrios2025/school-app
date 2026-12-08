@@ -8,6 +8,7 @@ import { notify } from "../../utils/toast.jsx";
 import IconButton from "../../components/UI/IconButton";
 import {
   FiActivity,
+  FiArchive,
   FiBarChart2,
   FiBookOpen,
   FiBriefcase,
@@ -27,11 +28,14 @@ import {
   FiSend,
   FiUser,
   FiUsers,
+  FiUserPlus,
   FiX,
 } from "react-icons/fi";
 import { useNavigate } from "react-router-dom";
 import styles from "../DashboardLayout.module.css";
 import { CORE_MODULES, hasPermission } from "../../features/auth/permissions";
+
+const EMPTY_PERMISSIONS = [];
 
 export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseMobile, platform = false }) {
   const location = useLocation();
@@ -42,7 +46,7 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseM
   );
   const role = user?.role;
   const roleName = user?.roleName;
-  const effectivePermissions = permissions || [];
+  const effectivePermissions = permissions || EMPTY_PERMISSIONS;
   const isPortalUser = ["parent", "student"].includes(user?.role);
   const [schoolName, setSchoolName] = useState("");
   const [branchName, setBranchName] = useState("");
@@ -51,6 +55,11 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseM
   const [platformName, setPlatformName] = useState("");
   const [platformLogo, setPlatformLogo] = useState(null);
   const [pendingPlanRequestCount, setPendingPlanRequestCount] = useState(0);
+  const [admissionsFollowUpCount, setAdmissionsFollowUpCount] = useState({ key: "", count: 0 });
+  const admissionsCountKey = [user?.id, user?.organizationId, user?.branchId].join(":");
+  const visibleAdmissionsFollowUpCount = admissionsFollowUpCount.key === admissionsCountKey
+    ? admissionsFollowUpCount.count
+    : 0;
 
   useEffect(() => {
     let active = true;
@@ -161,6 +170,27 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseM
     };
   }, [platform, role, user?.permissions]);
 
+  useEffect(() => {
+    if (platform || isPortalUser || permissionsStatus !== "succeeded" ||
+        !hasPermission(effectivePermissions, "admissions", "view", user?.moduleAvailability, roleName)) {
+      return undefined;
+    }
+    let active = true;
+    API.get("/admissions/overview")
+      .then((response) => {
+        if (active) {
+          setAdmissionsFollowUpCount({
+            key: admissionsCountKey,
+            count: Number(response.data.data?.followUpsDue) || 0,
+          });
+        }
+      })
+      .catch((error) => {
+        if (active) notify.error(error.response?.data?.message || "Unable to load admissions follow-ups");
+      });
+    return () => { active = false; };
+  }, [admissionsCountKey, effectivePermissions, isPortalUser, permissionsStatus, platform, roleName, user?.moduleAvailability]);
+
   const portalSections = [
     {
       title: "Portal",
@@ -204,6 +234,7 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseM
       items: [
         { name: "Students", path: "/students", icon: <FiUsers />, module: "students", action: "view", roles: ["admin", "teacher"] },
         { name: "Teachers", path: "/teachers", icon: <FiUser />, module: "teachers", action: "view", roles: ["admin"] },
+      { name: "Admissions", path: "/admissions", icon: <FiUserPlus />, module: "admissions", action: "view", roles: ["admin"], badgeCount: visibleAdmissionsFollowUpCount, badgeLabel: "follow-ups due" },
       ],
     },
     {
@@ -222,6 +253,8 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseM
     {
       title: "System",
       items: [
+        { name: "Audit Log", path: "/audit-log", icon: <FiActivity />, module: "audit_log", action: "view" },
+        { name: "Data Export & Backup", path: "/data-management", icon: <FiArchive />, module: "backup_export", action: "view" },
         { name: "School Settings", path: "/school-settings", icon: <FiSettings />, module: "school_settings", action: "view" },
         { name: "Roles & Permissions", path: "/roles", icon: <FiShield />, module: "roles", action: "view" },
         { name: "Users & Staff", path: "/users-staff", icon: <FiUsers />, module: "roles", action: "view" },
@@ -268,6 +301,7 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseM
         { name: "Module / Feature Control", path: "/platform/modules", icon: <FiGrid />, permission: "modules:view" },
         { name: "Platform Reports", path: "/platform/reports", icon: <FiBarChart2 />, permission: "reports:view" },
         { name: "Audit Logs", path: "/platform/audit-logs", icon: <FiFileText />, permission: "audit_logs:view" },
+        { name: "Backups", path: "/platform/backups", icon: <FiArchive />, permission: "backups:view" },
         { name: "System Settings", path: "/platform/settings", icon: <FiSettings />, permission: "settings:view" },
       ],
     },
@@ -358,7 +392,7 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseM
               {section.items.map((item) => {
                 const isActive = location.pathname === item.path ||
                   (["/students", "/teachers"].includes(item.path) && location.pathname.startsWith(`${item.path}/`));
-                const pendingLabel = `${item.badgeCount} pending plan requests`;
+                const pendingLabel = `${item.badgeCount} ${item.badgeLabel || "pending plan requests"}`;
                 return (
                   <li key={item.path}>
                     <Link

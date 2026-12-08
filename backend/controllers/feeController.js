@@ -1,5 +1,6 @@
 const Fee = require("../models/Fee");
 const Class = require("../models/Class");
+const AdmissionApplication = require("../models/AdmissionApplication");
 const Student = require("../models/Student");
 const User = require("../models/User");
 const Notification = require("../models/Notification");
@@ -106,7 +107,8 @@ const createFeeInvoiceNotifications = async (req, fees) => {
 };
 
 const createFeeReminderNotifications = async (req, fees) => {
-  const studentIds = [...new Set(fees.map((fee) => String(fee.studentId?._id || fee.studentId)))];
+  const studentFees = fees.filter((fee) => fee.studentId);
+  const studentIds = [...new Set(studentFees.map((fee) => String(fee.studentId?._id || fee.studentId)))];
   const [students, parentLinks] = await Promise.all([
     Student.find({ _id: { $in: studentIds } }).select("userId parentEmail").lean(),
     ParentStudentLink.find({ studentId: { $in: studentIds } })
@@ -130,9 +132,9 @@ const createFeeReminderNotifications = async (req, fees) => {
   });
   const parentIdsByEmail = new Map(emailParents.map((parent) => [parent.email.toLowerCase(), String(parent._id)]));
   const notifications = [];
-  let skipped = 0;
+  let skipped = fees.length - studentFees.length;
 
-  fees.forEach((fee) => {
+  studentFees.forEach((fee) => {
     const studentId = String(fee.studentId?._id || fee.studentId);
     const student = studentById.get(studentId);
     const recipients = new Set([
@@ -318,7 +320,14 @@ exports.getFees = async (req, res) => {
           $in: scopedStudentIds.filter((id) => classStudentIds.has(String(id))),
         };
       } else {
-        filter.studentId = { $in: classStudents };
+        const applicationIds = await AdmissionApplication.find({
+          classApplyingFor: req.query.classId,
+          ...(req.academicYear && { academicYearId: req.academicYear._id }),
+        }).distinct("_id");
+        filter.$or = [
+          { studentId: { $in: classStudents } },
+          { applicationId: { $in: applicationIds } },
+        ];
       }
     } else if (scopedStudentIds) {
       filter.studentId = { $in: scopedStudentIds };
@@ -352,6 +361,11 @@ exports.getFees = async (req, res) => {
           { path: "userId", select: "name email" },
           { path: "classId", select: "className section" },
         ],
+      })
+      .populate({
+        path: "applicationId",
+        select: "childName classApplyingFor",
+        populate: { path: "classApplyingFor", select: "className section" },
       })
       .populate("payments.receivedBy", "name")
       .populate("paymentSubmissions.submittedBy", "name role")

@@ -7,3 +7,4 @@ logs/
 *.log
 backend/storage/students/test-data/SMTP.txt
 test-data/SMTP.txt
+backend/private-storage/

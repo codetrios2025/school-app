@@ -78,14 +78,25 @@ test("bulkWrite tenant middleware scopes operations using Mongoose 9 arguments",
   const organizationId = objectId();
   const branchId = objectId();
   const originalBulkWrite = Assignment.collection.bulkWrite;
+  const originalFind = Assignment.find;
+  const originalFindOne = Assignment.findOne;
   let writtenOperations;
   Assignment.collection.bulkWrite = async (operations) => {
     writtenOperations = operations;
     return { acknowledged: true, insertedCount: 1 };
   };
-  t.after(() => { Assignment.collection.bulkWrite = originalBulkWrite; });
+  Assignment.find = () => ({
+    limit() { return this; },
+    lean: async () => [],
+  });
+  Assignment.findOne = () => ({ lean: async () => null });
+  t.after(() => {
+    Assignment.collection.bulkWrite = originalBulkWrite;
+    Assignment.find = originalFind;
+    Assignment.findOne = originalFindOne;
+  });
 
-  await withTenantContext({ organizationId, branchId }, () => Assignment.bulkWrite([{
+  await withTenantContext({ organizationId, branchId }, async () => await Assignment.bulkWrite([{
     insertOne: {
       document: {
         teacherId: objectId(),

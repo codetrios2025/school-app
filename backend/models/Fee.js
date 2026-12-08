@@ -69,8 +69,18 @@ const feeSchema = new mongoose.Schema(
     studentId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Student",
-      required: true,
+      default: null,
       index: true,
+    },
+    applicationId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "AdmissionApplication",
+      default: null,
+      index: true,
+    },
+    admissionFeeOptionId: {
+      type: mongoose.Schema.Types.ObjectId,
+      default: null,
     },
     title: {
       type: String,
@@ -128,5 +138,15 @@ const feeSchema = new mongoose.Schema(
 );
 
 feeSchema.index({ studentId: 1, academicYear: 1, createdAt: -1 });
+feeSchema.index(
+  { organizationId: 1, branchId: 1, applicationId: 1, admissionFeeOptionId: 1 },
+  { unique: true, partialFilterExpression: { applicationId: { $type: "objectId" }, admissionFeeOptionId: { $type: "objectId" } } },
+);
+
+feeSchema.pre("validate", function validateFeeOwner() {
+  if (Boolean(this.studentId) === Boolean(this.applicationId)) {
+    this.invalidate("studentId", "A fee must be linked to exactly one student or application.");
+  }
+});
 
 module.exports = mongoose.model("Fee", feeSchema);

@@ -8,6 +8,7 @@ const {
   SYSTEM_ROLE_TO_LEGACY_ROLE,
 } = require("../constants/rolePermissions");
 const { roleKeyForName } = require("../utils/roleKey");
+const { seedSystemRoles } = require("../seeds/roleSeed");
 
 const roleScope = (user) => ({
   organizationId: user.organizationId || null,
@@ -35,6 +36,7 @@ const rolePayload = (role) => ({
 
 exports.listRoles = async (req, res) => {
   try {
+    await seedSystemRoles(req.user.organizationId || null);
     const roles = await Role.find(roleScope(req.user))
       .sort({ isSystem: -1, name: 1 })
       .lean();

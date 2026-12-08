@@ -13,6 +13,7 @@ const PlatformSystemSettings = require("../models/PlatformSystemSettings");
 const TokenBlacklist = require("../models/TokenBlacklist");
 const { getAccessibleBranches, getDefaultBranch } = require("../services/branchAccess");
 const { validateEmail, validateName } = require("../utils/contactValidation");
+const { writeAuditEntry } = require("../services/auditService");
 
 exports.register = async (req, res) => {
   try {
@@ -82,6 +83,23 @@ exports.login = async (req, res) => {
       .select("+password")
       .populate("roleId", "name");
     if (!user || !(await user.comparePassword(password))) {
+      if (user?.organizationId) {
+        await writeAuditEntry({
+          organizationId: user.organizationId,
+          branchId: user.branchId || user.schoolId,
+          actorId: user._id,
+          actorName: user.name,
+          actorRole: user.roleId?.name || user.role,
+          ipAddress: req.ip,
+          userAgent: req.get?.("user-agent") || "",
+        }, {
+          action: "failed_login",
+          module: "users",
+          entityType: "User",
+          entityId: user._id,
+          summary: "Failed login attempt",
+        });
+      }
       return res.status(401).json({
         success: false,
         message: "Invalid credentials",
@@ -170,6 +188,22 @@ exports.login = async (req, res) => {
       process.env.JWT_SECRET,
       { expiresIn: "1d" },
     );
+
+    await writeAuditEntry({
+      organizationId,
+      branchId: activeBranch?._id || user.branchId,
+      actorId: user._id,
+      actorName: user.name,
+      actorRole: roleName,
+      ipAddress: req.ip,
+      userAgent: req.get?.("user-agent") || "",
+    }, {
+      action: "login",
+      module: "users",
+      entityType: "User",
+      entityId: user._id,
+      summary: "Successful login",
+    });
 
     res.json({
       success: true,
@@ -420,5 +454,22 @@ exports.getMe = (req, res) => res.json({
 exports.logout = async (req, res) => {
   const token = req.headers.authorization?.split(" ")[1];
   if (token) await TokenBlacklist.create({ token });
+  if (req.user?.organizationId) {
+    await writeAuditEntry({
+      organizationId: req.user.organizationId,
+      branchId: req.user.branchId,
+      actorId: req.user.id,
+      actorName: req.user.name,
+      actorRole: req.user.roleName,
+      ipAddress: req.ip,
+      userAgent: req.get?.("user-agent") || "",
+    }, {
+      action: "logout",
+      module: "users",
+      entityType: "User",
+      entityId: req.user.id,
+      summary: "Logged out",
+    });
+  }
   return res.json({ success: true, message: "Logged out successfully." });
 };

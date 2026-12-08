@@ -34,7 +34,7 @@ const runAuthorization = (middleware, user) => {
 };
 
 test("system roles use valid permissions and Accountant only manages fees", () => {
-  assert.equal(SYSTEM_ROLE_DEFINITIONS.length, 9);
+  assert.equal(SYSTEM_ROLE_DEFINITIONS.length, 10);
   assert.ok(SYSTEM_ROLE_DEFINITIONS.some((role) => role.name === "Branch Admin"));
   for (const role of SYSTEM_ROLE_DEFINITIONS) {
     for (const permission of role.permissions) {
@@ -51,6 +51,18 @@ test("system roles use valid permissions and Accountant only manages fees", () =
     module === "fees" || (module === "events" && action === "view") ||
       (module === "academic_year" && action === "view"),
   ));
+  const orgAdmin = SYSTEM_ROLE_DEFINITIONS.find((role) => role.name === "Org Admin");
+  const branchAdmin = SYSTEM_ROLE_DEFINITIONS.find((role) => role.name === "Branch Admin");
+  const principal = SYSTEM_ROLE_DEFINITIONS.find((role) => role.name === "Principal");
+  const admissionOfficer = SYSTEM_ROLE_DEFINITIONS.find((role) => role.name === "Admission Officer");
+  const teacher = SYSTEM_ROLE_DEFINITIONS.find((role) => role.name === "Teacher");
+  assert.ok(admissionOfficer.permissions.some(({ module, action }) => module === "admissions" && action === "create"));
+  assert.equal(teacher.permissions.some(({ module }) => module === "admissions"), false);
+  for (const role of [orgAdmin, branchAdmin]) {
+    assert.ok(role.permissions.some(({ module, action }) => module === "audit_log" && action === "view"));
+    assert.ok(role.permissions.some(({ module, action }) => module === "backup_export" && action === "create"));
+  }
+  assert.equal(principal.permissions.some(({ module }) => ["audit_log", "backup_export"].includes(module)), false);
 });
 
 test("Super Admin receives every current permission, including portal and roles", () => {

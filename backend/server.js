@@ -22,7 +22,8 @@ app.use(helmet());
 app.use((req, res, next) => {
   const isImportRequest =
     req.method === "POST" &&
-    ["/api/students/import", "/api/teachers/import", "/api/fees/import"].includes(req.path);
+    ["/api/students/import", "/api/teachers/import", "/api/fees/import",
+      "/api/admissions/enquiries/import", "/api/admissions/enquiries/import/preview"].includes(req.path);
   (isImportRequest ? importJsonParser : defaultJsonParser)(req, res, next);
 });
 app.use(hpp());
@@ -116,6 +117,8 @@ app.use("/api/parent", require("./routes/parentRoutes"));
 app.use("/api/fees", require("./routes/feeRoutes"));
 app.use("/api/dashboard", require("./routes/dashboardRoutes"));
 app.use("/api/school-settings", require("./routes/schoolSettingsRoutes"));
+app.use("/api/data-management", require("./routes/dataManagementRoutes"));
+app.use("/api/admissions", require("./routes/admissionsRoutes"));
 
 app.use((error, req, res, next) => {
   if (res.headersSent) return next(error);
@@ -157,8 +160,45 @@ const startServer = async () => {
     }
   }, 60 * 60 * 1000);
   dailyCommunicationWorker.unref();
+  const { processDataJobs, cleanupDataFiles, runScheduledBackups } = require("./services/dataManagement");
+  const dataJobWorker = setInterval(async () => {
+    try {
+      await processDataJobs(3);
+    } catch (error) {
+      console.error("Data management worker failed:", error.message);
+    }
+  }, 15 * 1000);
+  dataJobWorker.unref();
+  const dataCleanupWorker = setInterval(async () => {
+    try {
+      await cleanupDataFiles();
+    } catch (error) {
+      console.error("Data retention cleanup failed:", error.message);
+    }
+  }, 24 * 60 * 60 * 1000);
+  dataCleanupWorker.unref();
+  const scheduledBackupWorker = setInterval(async () => {
+    try {
+      await runScheduledBackups();
+    } catch (error) {
+      console.error("Scheduled backup worker failed:", error.message);
+    }
+  }, 60 * 60 * 1000);
+  scheduledBackupWorker.unref();
+  const { runFollowUpReminders } = require("./services/admissions");
+  const admissionsFollowUpWorker = setInterval(async () => {
+    try {
+      await runFollowUpReminders({ io });
+    } catch (error) {
+      console.error("Admissions follow-up worker failed:", error.message);
+    }
+  }, 5 * 60 * 1000);
+  admissionsFollowUpWorker.unref();
   runDailyCommunicationAlerts().catch((error) => {
     console.error("Initial daily communication alerts failed:", error.message);
+  });
+  runFollowUpReminders({ io }).catch((error) => {
+    console.error("Initial admissions follow-up worker failed:", error.message);
   });
   server.listen(PORT, () => {
     console.log(`🚀 Server running on port ${PORT}`);

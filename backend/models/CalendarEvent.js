@@ -38,6 +38,8 @@ const calendarEventSchema = new mongoose.Schema(
       default: "all",
     },
     classIds: [{ type: mongoose.Schema.Types.ObjectId, ref: "Class" }],
+    staffOnly: { type: Boolean, default: false },
+    staffUserIds: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
     color: { type: String, trim: true, match: /^#[0-9a-fA-F]{6}$/, default: "#2563eb" },
     isHoliday: { type: Boolean, default: false },
     location: { type: String, trim: true, maxlength: 200, default: "" },

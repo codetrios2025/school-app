@@ -6,6 +6,7 @@ const planLimitsSchema = new mongoose.Schema(
     students: { type: Number, min: 1, default: 500 },
     teachers: { type: Number, min: 1, default: 50 },
     storageGb: { type: Number, min: 1, default: 5 },
+    backups: { type: Number, min: 1, default: 7 },
   },
   { _id: false },
 );

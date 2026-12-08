@@ -113,9 +113,10 @@ test("defaults upsert safely under tenant context and remain unique across branc
     ensureCommunicationDefaults(organizationId, branchId));
   const [first, concurrent] = await Promise.all([scopedEnsure(), scopedEnsure()]);
   assert.equal(first.templates.length, 3);
-  assert.equal(first.alerts.length, 8);
+  assert.equal(first.alerts.length, 17);
+  assert.deepEqual(first.alerts.find(({ key }) => key === "admission_enquiry_received_staff").channels, ["inApp"]);
   assert.equal(concurrent.alerts.find(({ key }) => key === "student_absent").enabled, true);
-  assert.equal(concurrent.alerts.filter(({ enabled }) => enabled).length, 1);
+  assert.equal(concurrent.alerts.filter(({ enabled }) => enabled).length, 3);
 
   await ensureCommunicationDefaults(organizationId, branchId);
   await ensureCommunicationDefaultsForOrganization(organizationId);
@@ -131,20 +132,20 @@ test("defaults upsert safely under tenant context and remain unique across branc
     assert.equal(tenantTemplates.length, 3, JSON.stringify(tenantTemplates.map(({ name, channel, branchId }) => ({
       name, channel, branchId,
     }))));
-    assert.equal(await CommunicationAlertSetting.countDocuments(tenantFilter(identity)), 8);
+    assert.equal(await CommunicationAlertSetting.countDocuments(tenantFilter(identity)), 17);
     assert.equal(
       await CommunicationAlertSetting.countDocuments({
         ...tenantFilter(identity),
         enabled: true,
       }),
-      1,
+      3,
     );
   }
 
   assert.equal(await CommunicationTemplate.countDocuments({ organizationId }), 6);
-  assert.equal(await CommunicationAlertSetting.countDocuments({ organizationId }), 16);
+  assert.equal(await CommunicationAlertSetting.countDocuments({ organizationId }), 34);
   assert.equal(await CommunicationTemplate.countDocuments({ organizationId: otherOrganizationId }), 3);
-  assert.equal(await CommunicationAlertSetting.countDocuments({ organizationId: otherOrganizationId }), 8);
+  assert.equal(await CommunicationAlertSetting.countDocuments({ organizationId: otherOrganizationId }), 17);
 
   const getRequest = (tenant) => ({ user: tenant });
   const templateResponse = response();
@@ -156,7 +157,7 @@ test("defaults upsert safely under tenant context and remain unique across branc
   assert.equal(templateResponse.statusCode, 200);
   assert.equal(templateResponse.body.data.length, 3);
   assert.equal(alertResponse.statusCode, 200);
-  assert.equal(alertResponse.body.data.length, 8);
+  assert.equal(alertResponse.body.data.length, 17);
 
   const adminUser = { organizationId, branchId, roleName: "Org Admin" };
   const updateResponse = response();
