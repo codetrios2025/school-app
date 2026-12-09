@@ -22,6 +22,8 @@ const userNotificationSchema = new mongoose.Schema(
         "admissions",
         "certificates",
         "id_cards",
+        "leave",
+        "staff_attendance",
         "system",
       ],
       required: true,

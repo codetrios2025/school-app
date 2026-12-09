@@ -269,7 +269,7 @@ test("organization onboarding creates trial and active subscriptions with finite
   });
   assert.equal(createdSubscriptions.length, 2);
   assert.equal(createdCommunicationTemplates.length, 6);
-  assert.equal(createdCommunicationAlerts.length, 16);
+  assert.equal(createdCommunicationAlerts.length, 46);
   assert.ok(createdSubscriptions[0].startDate.getTime() >= now.getTime());
   assert.equal(createdAcademicYears.length, 2);
   assert.deepEqual(
@@ -281,7 +281,7 @@ test("organization onboarding creates trial and active subscriptions with finite
   );
   assert.ok(createdAcademicYears.every((year) =>
     year.isCurrent && year.status === "active" && year.organizationId === organizationId));
-  for (const roleName of ["Org Admin", "Branch Admin", "Principal", "Teacher", "Accountant", "Student", "Parent"]) {
+  for (const roleName of ["Org Admin", "Branch Admin", "HR Manager", "Staff", "Principal", "Teacher", "Accountant", "Student", "Parent"]) {
     assert.ok(seededRoleNames.includes(roleName), `Missing seeded organization role: ${roleName}`);
   }
 });
@@ -596,7 +596,7 @@ test("enabling Communication for a plan or organization seeds every existing bra
     String(filter.organizationId) === planOrganizationId && String(filter.branchId) === branchId));
   assert.ok(seededTemplates.slice(3).every((filter) =>
     String(filter.organizationId) === overrideOrganizationId && String(filter.branchId) === branchId));
-  assert.equal(seededAlerts.length, 16);
+  assert.equal(seededAlerts.length, 46);
 });
 
 test("organization admins can see their invoices and payment instructions", async () => {

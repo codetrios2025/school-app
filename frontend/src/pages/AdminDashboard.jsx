@@ -23,6 +23,7 @@ import StatCard from "../components/UI/StatCard";
 import Can from "../components/Can";
 import UpcomingExamsCard from "../components/UpcomingExamsCard";
 import UpcomingCalendarEventsCard from "../components/UpcomingEventsCard";
+import { usePermission } from "../features/auth/permissions";
 
 const dateLabel = new Intl.DateTimeFormat(undefined, {
   weekday: "long",
@@ -42,6 +43,36 @@ const formatMoney = (amount, currency) => {
     return `${currency} ${(amount || 0).toLocaleString()}`;
   }
 };
+
+function StaffHRSummaryCards() {
+  const canViewAttendance = usePermission("staff_attendance", "view");
+  const canViewLeave = usePermission("leave", "view");
+  const [summary, setSummary] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!canViewAttendance || !canViewLeave) {
+      return undefined;
+    }
+    let active = true;
+    API.get("/staff-hr/summary")
+      .then((response) => { if (active) setSummary(response.data.data); })
+      .catch((error) => {
+        if (active) notify.error(error.response?.data?.message || "Unable to load staff HR summary");
+      })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [canViewAttendance, canViewLeave]);
+
+  if (!canViewAttendance || !canViewLeave) return null;
+  return (
+    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+      <StatCard label="Staff present today" value={summary?.presentToday ?? 0} loading={loading} icon={<FaUsers />} />
+      <StatCard label="On leave today" value={summary?.onLeaveToday ?? 0} loading={loading} icon={<FaCalendarCheck />} />
+      <StatCard label="Pending leave requests" value={summary?.pendingLeaveRequests ?? 0} loading={loading} icon={<FaClipboardList />} />
+    </div>
+  );
+}
 
 export default function AdminDashboard() {
   const user = useSelector((state) => state.auth.user);
@@ -130,6 +161,7 @@ export default function AdminDashboard() {
             ))}
           </div>
 
+          <StaffHRSummaryCards />
           <UpcomingExamsCard />
           <UpcomingCalendarEventsCard />
 

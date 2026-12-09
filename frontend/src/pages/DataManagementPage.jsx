@@ -21,6 +21,7 @@ const DATASETS = [
   ["students", "Students"],
   ["parents", "Parents"],
   ["teachers", "Teachers"],
+  ["staff_hr", "Staff attendance and leave"],
   ["classes", "Classes"],
   ["attendance", "Attendance"],
   ["fees", "Fees and payments"],
@@ -34,7 +35,7 @@ const DATASETS = [
   ["id_cards", "ID cards"],
 ];
 const ACTIONS = ["create", "update", "delete", "login", "logout", "failed_login", "export", "restore", "publish", "role_change", "password_reset", "impersonation"];
-const MODULES = ["students", "teachers", "roles", "fees", "attendance", "exams", "academic_year", "school_settings", "branches", "assignments", "communication", "events", "admissions", "certificates", "id_cards", "support_tickets", "my_subscription", "audit_log", "backup_export", "users"];
+const MODULES = ["students", "teachers", "staff", "staff_attendance", "leave", "roles", "fees", "attendance", "exams", "academic_year", "school_settings", "branches", "assignments", "communication", "events", "admissions", "certificates", "id_cards", "support_tickets", "my_subscription", "audit_log", "backup_export", "users"];
 const readData = (response) => response?.data?.data || [];
 const errorMessage = (error, fallback) => error?.response?.data?.message || fallback;
 const downloadBlob = (blob, name) => {

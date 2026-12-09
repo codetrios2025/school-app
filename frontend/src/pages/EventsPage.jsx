@@ -16,6 +16,7 @@ import {
   StatusBadge,
   Tabs,
 } from "../components/UI";
+import MonthCalendarGrid from "../components/MonthCalendarGrid";
 import { notify } from "../utils/toast.jsx";
 
 const eventTypes = ["holiday", "exam", "event", "meeting", "ptm", "sports", "other"];
@@ -277,15 +278,6 @@ export default function EventsPage({ readOnly = false }) {
   const visibleEvents = events.filter((event) =>
     (!typeFilter || event.type === typeFilter) &&
     (!classFilter || !event.classIds?.length || event.classIds.some((id) => String(id._id || id) === classFilter)));
-  const cells = useMemo(() => {
-    if (view !== "month") return [];
-    const first = startOfWeek(new Date(anchor.getFullYear(), anchor.getMonth(), 1));
-    return Array.from({ length: 42 }, (_, index) => {
-      const date = new Date(first);
-      date.setDate(first.getDate() + index);
-      return dateText(date);
-    });
-  }, [anchor, view]);
   const weekDays = useMemo(() => {
     const start = startOfWeek(anchor);
     return Array.from({ length: 7 }, (_, index) => {
@@ -411,6 +403,31 @@ export default function EventsPage({ readOnly = false }) {
             </div>
           )) : <EmptyState icon={<FiCalendar />} title="No events in this period" description="Try another month or add an event." />}
         </Card>
+      ) : view === "month" ? (
+        <Card className="p-2 sm:p-4">
+          <MonthCalendarGrid
+            month={anchor}
+            getDayClassName={(date, meta) => {
+              const isWeeklyOff = weeklyOffs.weekdays.includes(meta.weekday) || weeklyOffs.nthWeekdays.some((item) =>
+                item.weekday === meta.weekday && item.occurrence === Math.floor((parseDate(date).getDate() - 1) / 7) + 1);
+              return isWeeklyOff ? "bg-amber-50/60 dark:bg-amber-950/10" : "";
+            }}
+            renderDayLabel={(date, meta) => {
+              const isWeeklyOff = weeklyOffs.weekdays.includes(meta.weekday) || weeklyOffs.nthWeekdays.some((item) =>
+                item.weekday === meta.weekday && item.occurrence === Math.floor((parseDate(date).getDate() - 1) / 7) + 1);
+              return isWeeklyOff ? <span className="text-[10px] text-muted">Off</span> : null;
+            }}
+            renderDay={(date) => {
+              const dayEvents = visibleEvents.filter((event) => eventIncludesDate(event, date));
+              return (
+                <div className="space-y-1">
+                  {dayEvents.slice(0, 3).map((event) => renderEvent(event, true))}
+                  {dayEvents.length > 3 && <p className="px-1 text-[10px] text-muted">+{dayEvents.length - 3} more</p>}
+                </div>
+              );
+            }}
+          />
+        </Card>
       ) : (
         <Card className="overflow-x-auto p-2 sm:p-4">
           <div className="min-w-[760px]">
@@ -418,21 +435,20 @@ export default function EventsPage({ readOnly = false }) {
               {["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"].map((day) => <div key={day} className="px-2 py-3 text-center text-xs font-semibold text-muted">{day}</div>)}
             </div>
             <div className="grid grid-cols-7">
-              {(view === "month" ? cells : weekDays).map((date) => {
+              {weekDays.map((date) => {
                 const dayEvents = visibleEvents.filter((event) => eventIncludesDate(event, date));
-                const isCurrentMonth = date.slice(0, 7) === dateText(anchor).slice(0, 7);
                 const weekday = parseDate(date).getDay();
                 const isWeeklyOff = weeklyOffs.weekdays.includes(weekday) || weeklyOffs.nthWeekdays.some((item) =>
                   item.weekday === weekday && item.occurrence === Math.floor((parseDate(date).getDate() - 1) / 7) + 1);
                 return (
-                  <div key={date} className={`min-h-28 border-b border-r border-[var(--color-border)] p-1.5 ${!isCurrentMonth && view === "month" ? "bg-[var(--color-app-bg)]/60 text-muted" : ""} ${isWeeklyOff ? "bg-amber-50/60 dark:bg-amber-950/10" : ""}`}>
+                  <div key={date} className={`min-h-28 border-b border-r border-[var(--color-border)] p-1.5 ${isWeeklyOff ? "bg-amber-50/60 dark:bg-amber-950/10" : ""}`}>
                     <div className="mb-1 flex items-center justify-between">
                       <time className="text-xs font-medium" dateTime={date}>{Number(date.slice(-2))}</time>
                       {isWeeklyOff && <span className="text-[10px] text-muted">Off</span>}
                     </div>
                     <div className="space-y-1">
-                      {dayEvents.slice(0, view === "month" ? 3 : 8).map((event) => renderEvent(event, view === "month"))}
-                      {dayEvents.length > (view === "month" ? 3 : 8) && <p className="px-1 text-[10px] text-muted">+{dayEvents.length - (view === "month" ? 3 : 8)} more</p>}
+                      {dayEvents.slice(0, 8).map((event) => renderEvent(event))}
+                      {dayEvents.length > 8 && <p className="px-1 text-[10px] text-muted">+{dayEvents.length - 8} more</p>}
                     </div>
                   </div>
                 );

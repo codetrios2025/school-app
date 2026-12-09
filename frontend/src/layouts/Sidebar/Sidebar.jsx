@@ -237,6 +237,10 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseM
       items: [
         { name: "Students", path: "/students", icon: <FiUsers />, module: "students", action: "view", roles: ["admin", "teacher"] },
         { name: "Teachers", path: "/teachers", icon: <FiUser />, module: "teachers", action: "view", roles: ["admin"] },
+        { name: "Staff", path: "/staff", icon: <FiBriefcase />, module: "staff", action: "view", roles: ["admin"] },
+        { name: "Staff Attendance", path: "/staff-attendance", icon: <FiCalendar />, module: "staff_attendance", action: "view", roles: ["admin"] },
+        { name: "Leave", path: "/leave", icon: <FiCalendar />, module: "leave", action: "view", roles: ["admin"] },
+        { name: "My HR", path: "/my-hr", icon: <FiBriefcase />, module: "leave", action: "view", roles: ["teacher", "staff"] },
         { name: "Admissions", path: "/admissions", icon: <FiUserPlus />, module: "admissions", action: "view", roles: ["admin"], badgeCount: visibleAdmissionsFollowUpCount, badgeLabel: "follow-ups due" },
         { name: "Certificates", path: "/certificates", icon: <FiAward />, module: "certificates", action: "view" },
         { name: "ID Cards", path: "/id-cards", icon: <FiCreditCard />, module: "id_cards", action: "view" },

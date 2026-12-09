@@ -53,6 +53,10 @@ import CertificatesPage from "../pages/CertificatesPage";
 import IDCardsPage from "../pages/IDCardsPage";
 import CertificateVerificationPage from "../pages/CertificateVerificationPage";
 import IDCardScanPage from "../pages/IDCardScanPage";
+import StaffPage from "../pages/StaffPage";
+import StaffAttendancePage from "../pages/StaffAttendancePage";
+import LeavePage from "../pages/LeavePage";
+import MyHRPage from "../pages/MyHRPage";
 
 export default function AppRoutes() {
   const dispatch = useDispatch();
@@ -215,6 +219,38 @@ export default function AppRoutes() {
             }
           />
         </Route>
+        <Route
+          path="/staff"
+          element={
+            <PermissionRoute module="staff" action="view" roles={["admin"]}>
+              <StaffPage />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/staff-attendance"
+          element={
+            <PermissionRoute module="staff_attendance" action="view" roles={["admin"]}>
+              <StaffAttendancePage />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/leave"
+          element={
+            <PermissionRoute module="leave" action="view" roles={["admin"]}>
+              <LeavePage />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/my-hr"
+          element={
+            <PermissionRoute module="leave" action="view" roles={["teacher", "staff"]}>
+              <MyHRPage />
+            </PermissionRoute>
+          }
+        />
         <Route
           path="/notification"
           element={

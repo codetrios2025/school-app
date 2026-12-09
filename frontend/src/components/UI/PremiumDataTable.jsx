@@ -75,6 +75,7 @@ export default function PremiumDataTable({
   onSelectionChange,
   dataKey = "_id",
   globalFilterFields,
+  onRowClick,
   addIcon = <FiPlus aria-hidden="true" />,
   permissionModule,
 }) {
@@ -213,7 +214,11 @@ export default function PremiumDataTable({
             scrollHeight={scrollHeight}
             rowHover
             stripedRows={false}
-            rowClassName={() => "premium-data-row"}
+            rowClassName={() => `premium-data-row${onRowClick ? " cursor-pointer hover:bg-[var(--color-app-bg)]" : ""}`}
+            onRowClick={onRowClick ? (event) => {
+              if (event.originalEvent?.target?.closest?.("button, a, input, select, textarea, [role='button']")) return;
+              onRowClick(event.data, event);
+            } : undefined}
             emptyMessage={(
               <EmptyState
                 icon={<FiUsers />}

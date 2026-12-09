@@ -12,8 +12,11 @@ const moduleDefinitions = [
   ["subjects", "Subjects", "Manage subjects and curriculum.", "Academics", "enabled"],
   ["students", "Students", "Manage student records.", "People", "enabled"],
   ["teachers", "Teachers", "Manage teacher records.", "People", "enabled"],
+  ["staff", "Staff", "Manage non-teaching employees.", "People", "enabled"],
   ["assignments", "Assignments", "Create and track class assignments.", "Academics", "enabled"],
   ["attendance", "Attendance", "Record student attendance.", "Academics", "enabled"],
+  ["staff_attendance", "Staff Attendance", "Manage staff attendance and shifts.", "People", "enabled"],
+  ["leave", "Leave", "Manage staff leave requests and balances.", "People", "enabled"],
   ["attendance_reports", "Attendance Reports", "Review attendance summaries.", "Reports", "enabled"],
   ["fees", "Fees", "Manage student fees and collections.", "Finance", "enabled"],
   ["notifications", "Notifications", "Send and manage school notifications.", "Communication", "enabled"],
@@ -62,6 +65,8 @@ const SCHOOL_TEMPLATE_NAMES = new Set([
   "Branch Admin",
   "Admission Officer",
   "Clerk",
+  "HR Manager",
+  "Staff",
   "Principal",
   "Teacher",
   "Accountant",
@@ -104,7 +109,7 @@ const seedModuleCatalog = async () => {
   for (const definition of moduleDefinitions) {
     const existing = await ModuleCatalog.findOne({ key: definition.key }).lean();
     const defaults = { ...definition };
-    if (["communication", "events", "audit_log", "backup_export", "admissions", "certificates", "id_cards"].includes(definition.key) && existing) {
+    if (["communication", "events", "audit_log", "backup_export", "admissions", "certificates", "id_cards", "staff", "staff_attendance", "leave"].includes(definition.key) && existing) {
       await ModuleCatalog.updateOne(
         { key: definition.key },
         { $set: { status: "enabled", defaultEnabled: true, comingSoon: false } },
@@ -161,7 +166,7 @@ const seedSchoolRoleTemplates = async () => {
     SYSTEM_ROLE_DEFINITIONS.map((definition) => [
       definition.name,
       definition.permissions.filter((permission) =>
-        ["communication", "events", "audit_log", "backup_export", "admissions"].includes(permission.module)),
+        ["communication", "events", "audit_log", "backup_export", "admissions", "staff", "staff_attendance", "leave", "staff_payroll"].includes(permission.module)),
     ]),
   );
   const existingRoles = await Role.find({

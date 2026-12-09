@@ -300,3 +300,64 @@ npm run build
 ```
 
 Serial execution is recommended for the backend selectors because several test files start in-memory MongoDB instances and can exceed their startup timeout when launched concurrently. The focused backend selectors passed (66/66), the frontend suite passed (59/59), targeted frontend ESLint and the production build passed. The build still reports stale Browserslist data and a large-chunk warning.
+
+## Staff Attendance and Leave — Part A
+
+Added tenant-scoped non-teaching Staff records, staff attendance and month locks/settings, leave types/balances/requests, and private leave attachments. Staff, Staff Attendance, and Leave are registered as enabled modules and added to role templates, routes, navigation, dashboards, export, and backup. HR Manager and Staff templates support management and employee self-service; Accountant permissions are prepared for the later Payroll part, but `staff_payroll` remains on hold. Holidays and weekly offs continue to come from the shared Events & Holiday calendar.
+
+Staff attendance supports daily marking, read-only holidays/weekly offs, shift suggestions, server-time check-in/out, reasoned edits after month lock, a monthly register, CSV export and import preview. Leave supports branch/year balances, holiday-skipping day counts, overlap and balance checks, approvals/rejections/cancellation, attendance updates for approved days, and teacher timetable-period links for substitute planning. Employees have a My HR page limited to their own records; leave attachments are private and tenant-scoped. Validation found that MongoDB rejected Staff HR upserts because tenant identity fields (notably `branchId`) were repeated by both tenant filters and `$setOnInsert`. Tenant filters now avoid re-adding matching organization/branch equality fields; settings use race-safe find/create logic, and leave/attendance upserts no longer repeat identity fields. Also fixed invalid audit action values, a half-day variable used before initialization, lean leave types treated as Mongoose documents, unauthorized parent access to leave attachments, and Mongoose 9 deprecation warnings from `new: true`. Unexpected Staff HR controller errors are logged server-side while client responses remain generic. Regression tests cover first-load endpoints, tenant-filter deduplication and upsert insert values.
+
+### Staff HR Part A verify checklist
+
+- [x] Staff, attendance, leave, balances, settings, and attachments carry organization/branch scope; academic-year data is scoped where relevant.
+- [x] HR Manager and Staff role templates are defined; Teacher self-service permissions and admin-only management routes are enforced.
+- [x] Calendar holidays/weekly offs cannot be edited or counted as leave; overlapping requests and paid-balance overuse are rejected.
+- [x] Locked-month attendance edits require a reason and create an audit entry; check-in uses server time and rejects a second check-in for the day.
+- [x] Leave approval updates paid balance and marks working days On leave; employee responses and attachments are restricted to the signed-in employee.
+- [x] Tenant/branch employee list isolation and teacher management-route denial are covered by regression tests.
+- [x] Staff HR data and private attachments are registered for backup/export; dashboards, notifications, and communication alert defaults are wired.
+- [x] Production frontend build and targeted frontend ESLint pass.
+
+### Part A focused verification
+
+```powershell
+# backend (from backend/)
+node --test tests\staffHr.test.js
+
+# frontend (from frontend/)
+npx eslint src\pages\StaffPage.jsx src\pages\StaffAttendancePage.jsx src\pages\LeavePage.jsx src\pages\MyHRPage.jsx src\Routing\AppRoute.jsx src\layouts\Sidebar\Sidebar.jsx src\pages\TimetablePage.jsx src\pages\AdminDashboard.jsx src\pages\Dashboard\Dashboard.jsx src\pages\CommunicationPage.jsx src\pages\DataManagementPage.jsx
+npm run build
+```
+
+The focused Part A backend tests passed (12/12), related backend regression selectors passed serially (42/42), targeted frontend ESLint passed, and the production build passed. The full frontend suite passed with one worker (59/59); its initial parallel run had worker-start timeouts and a `SchoolSettingsPage` timeout under load. Payroll implementation has not started; stop here for user testing before Part B.
+
+### Leave balance register and employee drawer
+
+Replaced the per-employee-per-leave-type balance list with one employee row, total balance, total used, low-balance status, department/role/leave-type filters, name search, and filtered CSV export. A balance is flagged low when it is at or below 20% of its entitlement. Selecting an employee opens the shared right-side detail drawer with balances, year-filtered leave history, and adjustment reasons; the employee id is preserved in `?employee=`. My HR uses the same drawer but only opens it for the signed-in employee. Balance adjustments now keep their own signed total and append reasoned history rather than changing the opening balance. HR can submit a leave request on an employee's behalf, which remains pending for approval and notifies the employee.
+
+Verification covered aggregated employee data, durable reasoned adjustments, HR on-behalf requests, year/employee-scoped history, drawer URL behavior, and My HR self-only access. The Leave balance register frontend tests passed (3/3), Staff HR backend tests passed (14/14), and targeted frontend ESLint passed.
+
+### Leave register and My HR refinements
+
+| Area | Root cause | Fix | Regression coverage |
+|---|---|---|---|
+| Balance register layout and actions | The register still exposed per-type columns and relied on opening details from a name-only control rather than an employee-row action. | Show employee identity/role, total days left, used days, low-balance status, and a visible shared View icon; row clicks open the same URL-addressable drawer. | `LeaveBalanceRegister.test.jsx`: essential columns, View action, and row-click URL state. |
+| Drawer history and balance actions | Long lists expanded the drawer body, and adjustment forms could lose the employee context supplied by the drawer. | Cap history and adjustment panels at 280px with independent scrolling; preset the employee in drawer-launched adjustment and on-behalf forms; keep toolbar adjustment's employee selector; refresh data without closing the drawer. | `LeaveBalanceRegister.test.jsx`: long list scroll regions, preset fields and IDs, refreshed data, and retained drawer URL. |
+| Attendance labels and My HR leave balances | My HR and the attendance register rendered raw underscore statuses, while leave balances used generic stat cards without remaining/entitlement context. | Share attendance labels across My HR and attendance views/exports; use responsive leave cards with remaining, entitlement, used, pending, and token-colored progress. | `utils/staffHr.test.js` and `LeaveBalanceRegister.test.jsx`. |
+| My HR attendance history | The endpoint only returned current-month-to-date records and the page rendered a flat list, with no way to represent calendar holidays/weekly offs or inspect a day. | Validate a 1-based `month` plus `year`, return month-scoped records and branch calendar days off, and reuse the Events month-grid for navigation, summary, status labels, and day details. | `backend/tests/staffHr.test.js`: month validation, holiday/weekly-off data and formatted CSV; `LeaveBalanceRegister.test.jsx` and `EventsPage.test.jsx`: month navigation, statuses, empty month, and day details. |
+
+### Focused verification
+
+```powershell
+# backend (from backend/)
+npm test -- tests\staffHr.test.js
+
+# frontend (from frontend/)
+npm test -- --maxWorkers=1 src\pages\LeaveBalanceRegister.test.jsx src\pages\EventsPage.test.jsx src\pages\StaffAttendancePage.test.jsx src\utils\staffHr.test.js
+npx eslint src\pages\LeavePage.jsx src\pages\MyHRPage.jsx src\pages\StaffAttendancePage.jsx src\components\LeaveBalanceDrawer.jsx src\components\MonthCalendarGrid.jsx src\components\UI\PremiumDataTable.jsx src\pages\EventsPage.jsx src\utils\staffHr.js src\utils\staffHr.test.js src\pages\LeaveBalanceRegister.test.jsx
+npm run build
+```
+
+### Staff attendance status dropdown visibility
+
+The daily attendance dropdown stayed on "Not marked" because draft status lived only in the cell renderer's closure while the PrimeReact table's row data remained unchanged. Draft statuses are now merged into a new displayed row-data array, so individual selections and "Mark all present" render immediately without changing the saved attendance flow. The UI regression test verifies both interactions before save; it passed along with targeted ESLint.

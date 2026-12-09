@@ -33,8 +33,8 @@ const runAuthorization = (middleware, user) => {
   return result;
 };
 
-test("system roles use valid permissions and Accountant only manages fees", () => {
-  assert.equal(SYSTEM_ROLE_DEFINITIONS.length, 11);
+test("system roles use valid permissions and Accountant has scoped payroll access", () => {
+  assert.equal(SYSTEM_ROLE_DEFINITIONS.length, 13);
   assert.ok(SYSTEM_ROLE_DEFINITIONS.some((role) => role.name === "Branch Admin"));
   for (const role of SYSTEM_ROLE_DEFINITIONS) {
     for (const permission of role.permissions) {
@@ -49,8 +49,15 @@ test("system roles use valid permissions and Accountant only manages fees", () =
   assert.ok(accountant.permissions.length > 0);
   assert.ok(accountant.permissions.every(({ module, action }) =>
     module === "fees" || (module === "events" && action === "view") ||
-      (module === "academic_year" && action === "view"),
+      (module === "academic_year" && action === "view") ||
+      module === "staff_payroll" ||
+      (module === "staff_attendance" && ["view", "export"].includes(action)),
   ));
+  assert.ok(accountant.permissions.some(({ module, action }) => module === "staff_payroll" && action === "view"));
+  const hrManager = SYSTEM_ROLE_DEFINITIONS.find((role) => role.name === "HR Manager");
+  const staff = SYSTEM_ROLE_DEFINITIONS.find((role) => role.name === "Staff");
+  assert.ok(hrManager.permissions.some(({ module, action }) => module === "leave" && action === "edit"));
+  assert.ok(staff.permissions.some(({ module, action }) => module === "staff_attendance" && action === "create"));
   const orgAdmin = SYSTEM_ROLE_DEFINITIONS.find((role) => role.name === "Org Admin");
   const branchAdmin = SYSTEM_ROLE_DEFINITIONS.find((role) => role.name === "Branch Admin");
   const principal = SYSTEM_ROLE_DEFINITIONS.find((role) => role.name === "Principal");

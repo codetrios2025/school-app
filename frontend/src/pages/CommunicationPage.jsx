@@ -28,7 +28,13 @@ const tabs = [
 const channels = ["email", "sms", "whatsapp"];
 const alertLabel = (key) => key === "admission_enquiry_received_staff"
   ? "New enquiry received (staff)"
-  : key.replace(/_/g, " ");
+  : key === "leave_request_submitted"
+    ? "Leave request submitted"
+    : key === "leave_request_approved"
+      ? "Leave request approved"
+      : key === "leave_request_rejected"
+        ? "Leave request rejected"
+        : key.replace(/_/g, " ");
 const initialForm = {
   title: "",
   body: "",
@@ -107,17 +113,20 @@ export default function CommunicationPage() {
   useEffect(() => {
     const prefill = location.state?.eventCompose;
     if (!prefill) return;
-    setForm((current) => ({
-      ...current,
-      title: prefill.title || "",
-      body: prefill.body || "",
-      audienceType: prefill.audienceType || "all",
-      role: prefill.role || "parents",
-      classId: prefill.classId || "",
-      channels: [],
-    }));
-    setTab("compose");
-    navigate(location.pathname, { replace: true, state: null });
+    const timer = window.setTimeout(() => {
+      setForm((current) => ({
+        ...current,
+        title: prefill.title || "",
+        body: prefill.body || "",
+        audienceType: prefill.audienceType || "all",
+        role: prefill.role || "parents",
+        classId: prefill.classId || "",
+        channels: [],
+      }));
+      setTab("compose");
+      navigate(location.pathname, { replace: true, state: null });
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [location.pathname, location.state, navigate]);
 
   useEffect(() => {

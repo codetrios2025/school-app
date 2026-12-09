@@ -10,6 +10,7 @@ export default function Dashboard() {
 
   if (user.role === "admin") return <AdminDashboard />;
   if (user.role === "teacher") return <TeacherDashboard />;
+  if (user.role === "staff") return <Navigate to="/my-hr" replace />;
   if (user.role === "parent" || user.role === "student")
     return <Navigate to="/portal/dashboard" replace />;
 

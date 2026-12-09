@@ -19,6 +19,9 @@ const withTenantContext = (context, callback) =>
 const sameId = (left, right) =>
   left != null && right != null && String(left) === String(right);
 
+const sameTenantValue = (left, right) =>
+  (left == null && right == null) || sameId(left, right);
+
 const assertTenantValue = (actual, expected) => {
   if (actual != null && !sameId(actual, expected)) throw new TenantScopeError();
 };
@@ -26,26 +29,32 @@ const assertTenantValue = (actual, expected) => {
 const tenantFilter = (filter = {}, context = getTenantContext(), options = {}) => {
   if (!context?.organizationId) return filter;
 
-  const tenantPredicate = { organizationId: context.organizationId };
   if (options.globalReadable) {
+    if (sameTenantValue(filter.organizationId, context.organizationId)) return filter;
     return {
       $and: [
         filter,
-        { $or: [tenantPredicate, { organizationId: null }] },
+        { $or: [{ organizationId: context.organizationId }, { organizationId: null }] },
       ],
     };
   }
 
+  const tenantPredicate = {};
+  if (!sameTenantValue(filter.organizationId, context.organizationId)) {
+    tenantPredicate.organizationId = context.organizationId;
+  }
   if (options.branchScoped !== false && !context.organizationWide) {
-    if (options.branchMembershipField && context.branchId) {
+    if (options.branchMembershipField && context.branchId &&
+        !sameTenantValue(filter.branchId, context.branchId)) {
       tenantPredicate.$or = [
         { branchId: context.branchId },
         { [options.branchMembershipField]: context.branchId },
       ];
-    } else {
+    } else if (!sameTenantValue(filter.branchId, context.branchId || null)) {
       tenantPredicate.branchId = context.branchId || null;
     }
   }
+  if (!Object.keys(tenantPredicate).length) return filter;
   return { $and: [filter, tenantPredicate] };
 };
 

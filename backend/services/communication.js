@@ -29,11 +29,16 @@ const notificationCategoryForAlert = (key = "") => {
   if (key.startsWith("exam_") || key === "results_published") return "exam";
   if (key.startsWith("classwork_")) return "assignment";
   if (key === "student_absent") return "attendance";
+  if (key.startsWith("staff_attendance_")) return "staff_attendance";
+  if (key.startsWith("leave_request_")) return "leave";
   return "announcement";
 };
 const ROLE_AUDIENCES = new Set(["parents", "students", "teachers", "staff"]);
 const ALERT_DEFAULTS = {
   student_absent: { enabled: true, channels: ["inApp"], body: "{studentName} was marked absent on {date}." },
+  leave_request_submitted: { enabled: true, channels: ["inApp"], body: "{employeeName} submitted a {leaveType} leave request." },
+  leave_request_approved: { enabled: true, channels: ["inApp"], body: "Your {leaveType} leave request was approved." },
+  leave_request_rejected: { enabled: true, channels: ["inApp"], body: "Your {leaveType} leave request was rejected. {remarks}" },
   fee_due_soon: { enabled: false, channels: ["inApp", "email"], body: "A fee payment of {amount} for {studentName} is due soon." },
   fee_overdue: { enabled: false, channels: ["inApp", "email"], body: "A fee payment of {amount} for {studentName} is overdue." },
   exam_schedule_created: { enabled: false, channels: ["inApp", "email"], body: "The exam schedule for {className} has been updated." },
@@ -84,7 +89,7 @@ const activeUserQuery = {
 };
 
 const renderTemplate = (body, variables = {}) =>
-  String(body || "").replace(/\{(studentName|className|date|amount|schoolName)\}/g, (_match, key) =>
+  String(body || "").replace(/\{(studentName|className|date|amount|schoolName|employeeName|leaveType|remarks)\}/g, (_match, key) =>
     String(variables[key] ?? ""),
   );
 

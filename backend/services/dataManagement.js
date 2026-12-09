@@ -45,6 +45,17 @@ const EXPORTS = {
     { model: "IDCardRecord", name: "id_card_records" },
     { model: "IDCardTemplate", name: "id_card_templates" },
   ],
+  staff_hr: [
+    { model: "Staff", name: "staff" },
+    { model: "StaffAttendance", name: "staff_attendance" },
+    { model: "StaffAttendanceMonthLock", name: "staff_attendance_month_locks" },
+    { model: "StaffAttendanceSettings", name: "staff_attendance_settings" },
+    { model: "LeaveType", name: "leave_types" },
+    { model: "LeaveBalance", name: "leave_balances" },
+    { model: "LeaveRequest", name: "leave_requests" },
+    { model: "LeaveAttachment", name: "leave_attachments" },
+    { model: "LeaveSettings", name: "leave_settings" },
+  ],
 };
 const BACKUP_MODELS = [
   "AcademicYear", "AdmissionApplication", "AdmissionFollowUp", "AdmissionParent",
@@ -60,6 +71,9 @@ const BACKUP_MODELS = [
   "PromotionHistory", "PromotionRun", "Role", "SchoolSettings", "Student",
   "StudentEnrollment", "Subject", "Substitution", "SupportTicket",
   "PortalAssignment", "Subscription", "TeacherAssignment", "TimetableEntry",
+  "Staff", "StaffAttendance", "StaffAttendanceMonthLock", "StaffAttendanceSettings",
+  "LeaveAttachment",
+  "LeaveType", "LeaveBalance", "LeaveRequest", "LeaveSettings",
   "User", "UserNotification", "Enquiry",
 ];
 const PRIVATE_COLLECTIONS = new Set(["dataoperationjobs"]);

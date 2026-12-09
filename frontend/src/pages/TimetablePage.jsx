@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSelector } from "react-redux";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { FiCalendar, FiClock, FiCopy, FiDownload, FiPlus, FiTrash2, FiUsers } from "react-icons/fi";
 import API from "../services/api";
 import PageHeader from "../components/UI/PageHeader";
@@ -61,6 +61,7 @@ const emptyTemplate = () => ({
 const errorMessage = (error, fallback) => error.response?.data?.message || fallback;
 
 export default function TimetablePage() {
+  const [searchParams] = useSearchParams();
   const user = useSelector((state) => state.auth.user);
   const selectedYearId = useSelector((state) => state.academicYear.selectedYearId);
   const selectedYear = useSelector((state) => state.academicYear.years.find((year) => year._id === selectedYearId));
@@ -74,7 +75,8 @@ export default function TimetablePage() {
   const readOnly = selectedYear?.status === "closed";
   const canManage = isLeader && canCreate && canEdit && !readOnly;
   const userId = user?._id || user?.id || "";
-  const [activeTab, setActiveTab] = useState("class");
+  const [activeTab, setActiveTab] = useState(() =>
+    searchParams.get("tab") === "substitutions" ? "substitutions" : "class");
   const [templates, setTemplates] = useState([]);
   const [classes, setClasses] = useState([]);
   const [classSubjects, setClassSubjects] = useState([]);
@@ -94,8 +96,8 @@ export default function TimetablePage() {
   const [teacherSchedule, setTeacherSchedule] = useState(null);
   const [teacherScheduleError, setTeacherScheduleError] = useState("");
   const [teacherLoading, setTeacherLoading] = useState(true);
-  const [dateFilter, setDateFilter] = useState("");
-  const [teacherFilter, setTeacherFilter] = useState("");
+  const [dateFilter, setDateFilter] = useState(searchParams.get("date") || "");
+  const [teacherFilter, setTeacherFilter] = useState(searchParams.get("teacherId") || "");
   const [substitutions, setSubstitutions] = useState([]);
   const [substitutionsLoading, setSubstitutionsLoading] = useState(true);
   const [substitutionError, setSubstitutionError] = useState("");

@@ -14,7 +14,7 @@ const deliveryLogSchema = new mongoose.Schema(
     channel: { type: String, enum: ["inApp", "email", "sms", "whatsapp"], required: true, index: true },
     notificationCategory: {
       type: String,
-      enum: ["announcement", "fees", "exam", "assignment", "attendance", "support", "plan_request", "certificates", "system"],
+      enum: ["announcement", "fees", "exam", "assignment", "attendance", "staff_attendance", "leave", "support", "plan_request", "certificates", "system"],
       default: "announcement",
     },
     provider: { type: String, trim: true, maxlength: 60, default: "" },

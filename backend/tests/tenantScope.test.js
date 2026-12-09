@@ -25,6 +25,14 @@ test("tenant filters preserve query predicates and bind both tenant identifiers"
   });
 });
 
+test("tenant filters do not repeat already-matching scope fields", () => {
+  const filter = withTenantContext(
+    { organizationId, branchId },
+    () => tenantFilter({ organizationId, branchId, name: "Casual" }),
+  );
+  assert.deepEqual(filter, { organizationId, branchId, name: "Casual" });
+});
+
 test("user tenant filters include accounts explicitly assigned to the active branch", () => {
   const filter = withTenantContext(
     { organizationId, branchId },
