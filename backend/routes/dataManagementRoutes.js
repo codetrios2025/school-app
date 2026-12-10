@@ -13,12 +13,20 @@ const dataRead = [authorize("backup_export", "view"), requireModule("backup_expo
 const dataCreate = [authorize("backup_export", "create"), requireModule("backup_export")];
 const dataEdit = [authorize("backup_export", "edit"), requireModule("backup_export")];
 const dataDelete = [authorize("backup_export", "delete"), requireModule("backup_export")];
+const exportCreate = [
+  (req, res, next) => (req.body?.dataset === "payroll"
+    ? authorize("payroll", "export")(req, res, next)
+    : authorize("backup_export", "create")(req, res, next)),
+  (req, res, next) => (req.body?.dataset === "payroll"
+    ? requireModule("payroll")(req, res, next)
+    : requireModule("backup_export")(req, res, next)),
+];
 const auditFilterValidators = [
   query("from").optional().isISO8601(),
   query("to").optional().isISO8601(),
   query("userId").optional().isMongoId(),
   query("module").optional().isString().trim().isLength({ max: 80 }),
-  query("action").optional().isIn(["create", "update", "delete", "login", "logout", "failed_login", "export", "restore", "publish", "role_change", "password_reset", "impersonation"]),
+  query("action").optional().isIn(["create", "read", "update", "delete", "login", "logout", "failed_login", "export", "restore", "publish", "role_change", "password_reset", "impersonation"]),
   query("entity").optional().isString().trim().isLength({ max: 100 }),
   query("search").optional().isString().trim().isLength({ max: 100 }),
   query("limit").optional().isInt({ min: 1, max: 500 }),
@@ -55,7 +63,7 @@ router.patch(
 );
 router.post(
   "/exports",
-  ...dataCreate,
+  ...exportCreate,
   body("dataset").isIn(controller.validExportDatasets),
   body("format").optional().isIn(["csv", "xlsx"]),
   validate,

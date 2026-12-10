@@ -5,6 +5,7 @@ const { MongoMemoryServer } = require("mongodb-memory-server");
 require("../plugins/registerTenantPlugin");
 
 const User = require("../models/User");
+const Staff = require("../models/Staff");
 const SchoolSettings = require("../models/SchoolSettings");
 const CalendarEvent = require("../models/CalendarEvent");
 const StaffAttendance = require("../models/StaffAttendance");
@@ -18,6 +19,7 @@ const LeaveSettings = require("../models/LeaveSettings");
 const AuditEntry = require("../models/AuditEntry");
 const UserNotification = require("../models/UserNotification");
 const controller = require("../controllers/staffHrController");
+const teacherController = require("../controllers/teacherController");
 const { authorize } = require("../middleware/authMiddleware");
 const { SYSTEM_ROLE_BY_NAME } = require("../constants/rolePermissions");
 const {
@@ -27,6 +29,7 @@ const {
   parseCsv,
   suggestAttendanceStatus,
 } = require("../services/staffHr");
+const { employmentStatus, isWithinEmployment } = require("../services/employment");
 
 let mongo;
 let sequence = 0;
@@ -41,6 +44,7 @@ before(async () => {
   await mongoose.connect(mongo.getUri());
   await Promise.all([
     User.init(),
+    Staff.init(),
     SchoolSettings.init(),
     CalendarEvent.init(),
     StaffAttendance.init(),
@@ -59,6 +63,7 @@ before(async () => {
 beforeEach(async () => {
   await Promise.all([
     User.deleteMany({}),
+    Staff.deleteMany({}),
     SchoolSettings.deleteMany({}),
     CalendarEvent.deleteMany({}),
     StaffAttendance.deleteMany({}),
@@ -172,12 +177,23 @@ test("server-time helper uses branch timezone, late suggestions honor grace, and
   ]);
 });
 
+test("employment bounds are inclusive and expose a distinct status outside employment", () => {
+  const employee = { joiningDate: "2026-06-15", leavingDate: "2026-06-30" };
+  assert.equal(isWithinEmployment(employee, "2026-06-14"), false);
+  assert.equal(isWithinEmployment(employee, "2026-06-15"), true);
+  assert.equal(isWithinEmployment(employee, "2026-06-30"), true);
+  assert.equal(isWithinEmployment(employee, "2026-07-01"), false);
+  assert.equal(employmentStatus(employee, "2026-06-14"), "not_joined");
+  assert.equal(employmentStatus(employee, "2026-07-01"), "left");
+  assert.equal(isWithinEmployment({}, "2026-06-15"), true);
+});
+
 test("HR Manager and Accountant templates contain the requested Part A and payroll permissions", () => {
   const hr = SYSTEM_ROLE_BY_NAME.get("HR Manager").permissions;
   const accountant = SYSTEM_ROLE_BY_NAME.get("Accountant").permissions;
   assert.ok(hr.some((permission) => permission.module === "staff_attendance" && permission.action === "edit"));
   assert.ok(hr.some((permission) => permission.module === "leave" && permission.action === "edit"));
-  assert.ok(accountant.some((permission) => permission.module === "staff_payroll" && permission.action === "view"));
+  assert.ok(accountant.some((permission) => permission.module === "payroll" && permission.action === "view"));
 });
 
 test("teacher is denied the staff attendance management authorization", () => {
@@ -335,6 +351,354 @@ test("employee check-in uses server time and rejects a second check-in", async (
   await controller.checkIn(makeReq(teacher), second);
   assert.equal(second.statusCode, 409);
 });
+
+  test("attendance omits pre-join employees from the editable list and rejects manual and imported rows", async () => {
+    await setupBranchCalendar();
+    const teacher = await makeUser();
+    teacher.teacherProfile = {
+      employeeId: "T-100",
+      joiningDate: new Date("2026-06-15T00:00:00.000Z"),
+      leavingDate: new Date("2026-06-30T00:00:00.000Z"),
+    };
+    await teacher.save();
+    const staff = await Staff.create({
+      organizationId,
+      branchId,
+      employeeId: "S-100",
+      name: "Joined Staff",
+      email: "joined-staff@example.com",
+      designation: "Clerk",
+      joiningDate: new Date("2026-06-01T00:00:00.000Z"),
+    });
+    const admin = await makeUser({ role: "admin" });
+
+    const daily = makeRes();
+    await controller.getTodayAttendance(makeReq(admin, { roleName: "HR Manager", query: { date: "2026-06-14" } }), daily);
+    assert.equal(daily.statusCode, 200, JSON.stringify(daily.body));
+    assert.equal(daily.body.data.length, 1);
+    assert.equal(daily.body.data[0].employeeId, "S-100");
+    assert.equal(daily.body.notYetJoined.length, 1);
+    assert.equal(daily.body.notYetJoined[0].joiningDate, "2026-06-15");
+
+    const mark = makeRes();
+    await controller.markAttendance(makeReq(admin, {
+      roleName: "HR Manager",
+      body: {
+        date: "2026-06-14",
+        entries: [
+          { employeeType: "staff", employeeId: String(staff._id), status: "present" },
+          { employeeType: "teacher", employeeId: String(teacher._id), status: "present" },
+        ],
+      },
+    }), mark);
+    assert.equal(mark.statusCode, 400);
+    assert.match(mark.body.message, /before.*joining date 2026-06-15/i);
+    assert.equal(await StaffAttendance.countDocuments({ organizationId, branchId, date: "2026-06-14" }), 0);
+
+    const preview = makeRes();
+    await controller.previewAttendanceImport(makeReq(admin, {
+      roleName: "HR Manager",
+      body: { date: "2026-06-14", csv: "EmployeeID,Status\nS-100,Present\nT-100,Present" },
+    }), preview);
+    assert.equal(preview.statusCode, 200, JSON.stringify(preview.body));
+    assert.equal(preview.body.validCount, 1);
+    assert.match(preview.body.data[1].error, /before joining date 2026-06-15/i);
+
+    const register = makeRes();
+    await controller.getAttendanceRegister(makeReq(admin, {
+      roleName: "HR Manager",
+      query: { month: "2026-06" },
+    }), register);
+    assert.equal(register.statusCode, 200, JSON.stringify(register.body));
+    const teacherRow = register.body.data.find((item) => item.employeeType === "teacher");
+    const day = teacherRow.days.find((item) => item.date === "2026-06-14");
+    assert.equal(day.status, "not_joined");
+    assert.equal(day.editable, false);
+    assert.equal(teacherRow.summary.workingDays, 16);
+    const afterLeaving = makeRes();
+    await controller.markAttendance(makeReq(admin, {
+      roleName: "HR Manager",
+      body: {
+        date: "2026-07-01",
+        entries: [{ employeeType: "teacher", employeeId: String(teacher._id), status: "present" }],
+      },
+    }), afterLeaving);
+    assert.equal(afterLeaving.statusCode, 400);
+    assert.match(afterLeaving.body.message, /after.*leaving date 2026-06-30/i);
+  });
+
+  test("leave requests reject every date before joining for employees and HR on their behalf", async () => {
+    await setupBranchCalendar();
+    const teacher = await makeUser();
+    teacher.teacherProfile = {
+      joiningDate: new Date("2026-06-15T00:00:00.000Z"),
+      leavingDate: new Date("2026-06-15T00:00:00.000Z"),
+    };
+    await teacher.save();
+    const admin = await makeUser({ role: "admin" });
+    const type = await LeaveType.create({
+      organizationId,
+      branchId,
+      name: "Unpaid",
+      daysPerYear: 0,
+      paid: false,
+      applicableTo: ["teacher"],
+    });
+    const body = {
+      leaveTypeId: String(type._id),
+      fromDate: "2026-06-14",
+      toDate: "2026-06-15",
+      reason: "Employment date guard",
+    };
+    const own = makeRes();
+    await controller.createLeaveRequest(makeReq(teacher, { body }), own);
+    assert.equal(own.statusCode, 400);
+    assert.match(own.body.message, /before.*joining date 2026-06-15/i);
+
+    const onBehalf = makeRes();
+    await controller.createLeaveRequestOnBehalf(makeReq(admin, {
+      roleName: "HR Manager",
+      body: { ...body, employeeType: "teacher", employeeId: String(teacher._id) },
+    }), onBehalf);
+    assert.equal(onBehalf.statusCode, 400);
+    assert.match(onBehalf.body.message, /before.*joining date 2026-06-15/i);
+
+    const afterLeaving = makeRes();
+    await controller.createLeaveRequest(makeReq(teacher, { body: {
+      ...body,
+      fromDate: "2026-06-16",
+      toDate: "2026-06-16",
+    } }), afterLeaving);
+    assert.equal(afterLeaving.statusCode, 400);
+    assert.match(afterLeaving.body.message, /after.*leaving date 2026-06-15/i);
+  });
+
+  test("annual Casual leave is prorated from a mid-year joining month by default", async () => {
+    await setupBranchCalendar();
+    const teacher = await makeUser();
+    teacher.teacherProfile = { joiningDate: new Date("2026-07-15T00:00:00.000Z") };
+    await teacher.save();
+    const type = await LeaveType.create({
+      organizationId,
+      branchId,
+      name: "Casual",
+      daysPerYear: 12,
+      paid: true,
+      applicableTo: ["teacher"],
+    });
+    const response = makeRes();
+    await controller.getMyHr(makeReq(teacher, { query: { month: "7", year: "2026" } }), response);
+    assert.equal(response.statusCode, 200, JSON.stringify(response.body));
+    const balance = response.body.data.leaveBalances.find((item) => String(item._id) === String(type._id));
+    assert.equal(balance.accrued, 6);
+    assert.equal(balance.prorated, true);
+    assert.match(balance.prorationNote, /2026-07-15/);
+  });
+
+  test("employment conflict report is read-only and selected removal is audited as delete", async () => {
+    await setupBranchCalendar();
+    const admin = await makeUser({ role: "admin" });
+    const staff = await Staff.create({
+      organizationId,
+      branchId,
+      employeeId: "S-100",
+      name: "Staff Member",
+      email: "staff@example.com",
+      designation: "Clerk",
+      joiningDate: new Date("2026-06-15T00:00:00.000Z"),
+    });
+    const type = await LeaveType.create({
+      organizationId,
+      branchId,
+      name: "Unpaid",
+      daysPerYear: 0,
+      paid: false,
+      applicableTo: ["staff"],
+    });
+    const attendance = await StaffAttendance.create({
+      organizationId,
+      branchId,
+      academicYearId,
+      date: "2026-06-14",
+      employeeType: "staff",
+      employeeId: staff._id,
+      status: "present",
+    });
+    const leave = await LeaveRequest.create({
+      organizationId,
+      branchId,
+      academicYearId,
+      employeeType: "staff",
+      employeeId: staff._id,
+      leaveTypeId: type._id,
+      fromDate: "2026-06-13",
+      toDate: "2026-06-15",
+      days: 3,
+      reason: "Legacy record",
+      requestedBy: admin._id,
+    });
+
+    const report = makeRes();
+    await controller.getEmploymentConflicts(makeReq(admin, { roleName: "HR Manager" }), report);
+    assert.equal(report.statusCode, 200, JSON.stringify(report.body));
+    assert.equal(report.body.count, 2);
+    assert.deepEqual(new Set(report.body.data.map((item) => item.recordType)), new Set(["attendance", "leave"]));
+    assert.ok(await StaffAttendance.exists({ _id: attendance._id }));
+    assert.ok(await LeaveRequest.exists({ _id: leave._id }));
+
+    const updated = makeRes();
+    await controller.updateStaff(makeReq(admin, {
+      roleName: "HR Manager",
+      params: { id: String(staff._id) },
+      body: { joiningDate: "2026-06-16" },
+    }), updated);
+    assert.equal(updated.statusCode, 409);
+    assert.equal(updated.body.conflicts.attendance, 1);
+    assert.equal(updated.body.conflicts.leave, 1);
+    assert.match(updated.body.action.path, /employment-conflicts/);
+
+    const removal = makeRes();
+    await controller.removeEmploymentConflicts(makeReq(admin, {
+      roleName: "HR Manager",
+      body: {
+        records: [{ recordType: "attendance", recordId: String(attendance._id) }],
+        reason: "Confirmed erroneous legacy entry",
+      },
+    }), removal);
+    assert.equal(removal.statusCode, 200, JSON.stringify(removal.body));
+    assert.equal(removal.body.data.removed, 1);
+    assert.equal(await StaffAttendance.exists({ _id: attendance._id }), null);
+    assert.ok(await LeaveRequest.exists({ _id: leave._id }));
+    const audit = await AuditEntry.findOne({ entityId: String(attendance._id) });
+    assert.equal(audit.action, "delete");
+    assert.equal(audit.after.reason, "Confirmed erroneous legacy entry");
+  });
+
+  test("teacher joining date changes are blocked when historical HR records conflict", async () => {
+    const teacher = await makeUser();
+    teacher.teacherProfile = { joiningDate: new Date("2026-06-15T00:00:00.000Z") };
+    await teacher.save();
+    await StaffAttendance.create({
+      organizationId,
+      branchId,
+      academicYearId,
+      date: "2026-06-14",
+      employeeType: "teacher",
+      employeeId: teacher._id,
+      status: "present",
+    });
+    const response = makeRes();
+    await teacherController.updateTeacher(makeReq(teacher, {
+      params: { id: String(teacher._id) },
+      body: {
+        name: teacher.name,
+        email: teacher.email,
+        teacherProfile: { joiningDate: "2026-06-16" },
+      },
+    }), response);
+    assert.equal(response.statusCode, 409);
+    assert.equal(response.body.conflicts.attendance, 1);
+    assert.match(response.body.action.path, /employment-conflicts/);
+    const unchanged = await User.findById(teacher._id).lean();
+    assert.equal(unchanged.teacherProfile.joiningDate.toISOString().slice(0, 10), "2026-06-15");
+  });
+
+  test("My HR calendar overrides legacy attendance outside employment dates", async () => {
+    await setupBranchCalendar();
+    const teacher = await makeUser();
+    teacher.teacherProfile = {
+      joiningDate: new Date("2026-06-15T00:00:00.000Z"),
+      leavingDate: new Date("2026-06-25T00:00:00.000Z"),
+    };
+    await teacher.save();
+    await StaffAttendance.create([
+      {
+        organizationId,
+        branchId,
+        academicYearId,
+        date: "2026-06-10",
+        employeeType: "teacher",
+        employeeId: teacher._id,
+        status: "present",
+      },
+      {
+        organizationId,
+        branchId,
+        academicYearId,
+        date: "2026-06-20",
+        employeeType: "teacher",
+        employeeId: teacher._id,
+        status: "late",
+      },
+    ]);
+    const response = makeRes();
+    await controller.getMyHr(makeReq(teacher, { query: { month: "6", year: "2026" } }), response);
+    assert.equal(response.statusCode, 200, JSON.stringify(response.body));
+    const days = new Map(response.body.data.calendarDays.map((day) => [day.date, day]));
+    assert.equal(days.get("2026-06-10").status, "not_joined");
+    assert.equal(days.get("2026-06-10").employmentStatus, "not_joined");
+    assert.equal(days.get("2026-06-20").status, "late");
+    assert.equal(days.get("2026-06-26").status, "left");
+    assert.equal(days.get("2026-06-26").employmentStatus, "left");
+    assert.equal(response.body.data.attendance.length, 1);
+  });
+
+  test("Add Staff rejects malformed and overlong phone values server-side", async () => {
+    const admin = await makeUser({ role: "admin" });
+    for (const phone of ["jkcsdkjn", "123456789012345678901234"]) {
+      const response = makeRes();
+      await controller.createStaff(makeReq(admin, {
+        roleName: "HR Manager",
+        body: {
+          name: "New Staff",
+          email: `new-${sequence + 1}@example.com`,
+          employeeId: `S-${sequence + 1}`,
+          designation: "Clerk",
+          joiningDate: "2026-06-15",
+          phone,
+        },
+      }), response);
+      assert.equal(response.statusCode, 400);
+      assert.match(response.body.message, /phone must be 10 digits/i);
+    }
+    assert.equal(await Staff.countDocuments({ organizationId, branchId }), 0);
+  });
+
+  test("Add Staff stores an empty leaving date as null and validates a supplied last working day", async () => {
+    const admin = await makeUser({ role: "admin" });
+    const created = makeRes();
+    await controller.createStaff(makeReq(admin, {
+      roleName: "HR Manager",
+      body: {
+        name: "Working Staff",
+        email: "working-staff@example.com",
+        employeeId: "S-WORKING",
+        designation: "Clerk",
+        joiningDate: "2026-06-15",
+        leavingDate: "",
+      },
+    }), created);
+    assert.equal(created.statusCode, 201, JSON.stringify(created.body));
+    assert.equal(created.body.data.leavingDate, null);
+
+    const earlier = makeRes();
+    await controller.updateStaff(makeReq(admin, {
+      roleName: "HR Manager",
+      params: { id: String(created.body.data._id) },
+      body: { leavingDate: "2026-06-14" },
+    }), earlier);
+    assert.equal(earlier.statusCode, 400);
+    assert.match(earlier.body.message, /cannot be before the joining date/i);
+
+    const cleared = makeRes();
+    await controller.updateStaff(makeReq(admin, {
+      roleName: "HR Manager",
+      params: { id: String(created.body.data._id) },
+      body: { leavingDate: "  " },
+    }), cleared);
+    assert.equal(cleared.statusCode, 200, JSON.stringify(cleared.body));
+    assert.equal(cleared.body.data.leavingDate, null);
+  });
 
 test("employee self-service returns only the signed-in employee's attendance and blocks excess leave", async () => {
   await setupBranchCalendar();

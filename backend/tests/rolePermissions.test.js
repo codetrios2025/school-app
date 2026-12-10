@@ -50,11 +50,12 @@ test("system roles use valid permissions and Accountant has scoped payroll acces
   assert.ok(accountant.permissions.every(({ module, action }) =>
     module === "fees" || (module === "events" && action === "view") ||
       (module === "academic_year" && action === "view") ||
-      module === "staff_payroll" ||
+      module === "payroll" ||
       (module === "staff_attendance" && ["view", "export"].includes(action)),
   ));
-  assert.ok(accountant.permissions.some(({ module, action }) => module === "staff_payroll" && action === "view"));
+  assert.ok(accountant.permissions.some(({ module, action }) => module === "payroll" && action === "view"));
   const hrManager = SYSTEM_ROLE_DEFINITIONS.find((role) => role.name === "HR Manager");
+  assert.ok(hrManager.permissions.some(({ module, action }) => module === "payroll" && action === "view"));
   const staff = SYSTEM_ROLE_DEFINITIONS.find((role) => role.name === "Staff");
   assert.ok(hrManager.permissions.some(({ module, action }) => module === "leave" && action === "edit"));
   assert.ok(staff.permissions.some(({ module, action }) => module === "staff_attendance" && action === "create"));
@@ -64,10 +65,15 @@ test("system roles use valid permissions and Accountant has scoped payroll acces
   const admissionOfficer = SYSTEM_ROLE_DEFINITIONS.find((role) => role.name === "Admission Officer");
   const clerk = SYSTEM_ROLE_DEFINITIONS.find((role) => role.name === "Clerk");
   const teacher = SYSTEM_ROLE_DEFINITIONS.find((role) => role.name === "Teacher");
+  const admin = SYSTEM_ROLE_DEFINITIONS.find((role) => role.name === "Admin");
   assert.ok(admissionOfficer.permissions.some(({ module, action }) => module === "admissions" && action === "create"));
   assert.ok(clerk.permissions.some(({ module, action }) => module === "certificates" && action === "create"));
   assert.ok(clerk.permissions.some(({ module, action }) => module === "id_cards" && action === "create"));
   assert.equal(teacher.permissions.some(({ module }) => module === "admissions"), false);
+  assert.equal(admin.permissions.some(({ module }) => module === "payroll"), false);
+  assert.equal(principal.permissions.some(({ module }) => module === "payroll"), false);
+  assert.ok(accountant.permissions.some(({ module, action }) => module === "payroll" && action === "export"));
+  assert.ok(hrManager.permissions.some(({ module, action }) => module === "payroll" && action === "view"));
   for (const role of [orgAdmin, branchAdmin]) {
     assert.ok(role.permissions.some(({ module, action }) => module === "audit_log" && action === "view"));
     assert.ok(role.permissions.some(({ module, action }) => module === "backup_export" && action === "create"));

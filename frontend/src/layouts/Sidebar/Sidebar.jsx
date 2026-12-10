@@ -248,7 +248,10 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseM
     },
     {
       title: "Finance",
-      items: [{ name: "Fees", path: "/fees", icon: <FiDollarSign />, module: "fees", action: "view" }],
+      items: [
+        { name: "Fees", path: "/fees", icon: <FiDollarSign />, module: "fees", action: "view" },
+        { name: "Payroll", path: "/payroll", icon: <FiDollarSign />, module: "payroll", action: "view" },
+      ],
     },
     {
       title: "Communication",

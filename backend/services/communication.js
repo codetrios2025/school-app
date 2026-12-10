@@ -29,6 +29,7 @@ const notificationCategoryForAlert = (key = "") => {
   if (key.startsWith("exam_") || key === "results_published") return "exam";
   if (key.startsWith("classwork_")) return "assignment";
   if (key === "student_absent") return "attendance";
+  if (key.startsWith("payroll_")) return "payroll";
   if (key.startsWith("staff_attendance_")) return "staff_attendance";
   if (key.startsWith("leave_request_")) return "leave";
   return "announcement";
@@ -47,6 +48,7 @@ const ALERT_DEFAULTS = {
   classwork_due_tomorrow: { enabled: false, channels: ["inApp", "email"], body: "Classwork for {className} is due tomorrow." },
   holiday_notice: { enabled: false, channels: ["inApp", "email"], body: "{schoolName} notice: {date}." },
   admission_enquiry_received_staff: { enabled: true, channels: ["inApp"], body: "A new admissions enquiry has been received." },
+  payroll_payslip_ready: { enabled: true, channels: ["inApp"], body: "Your payslip for {month} is ready." },
   admission_enquiry_received: { enabled: false, channels: ["email"], body: "Hello, we received the enquiry for {studentName}. We will contact you soon." },
   admission_visit_scheduled: { enabled: false, channels: ["email"], body: "A visit has been scheduled for {studentName} at {schoolName}." },
   admission_documents_pending: { enabled: false, channels: ["email"], body: "Documents are pending for {studentName}'s application to {schoolName}." },
@@ -89,7 +91,7 @@ const activeUserQuery = {
 };
 
 const renderTemplate = (body, variables = {}) =>
-  String(body || "").replace(/\{(studentName|className|date|amount|schoolName|employeeName|leaveType|remarks)\}/g, (_match, key) =>
+  String(body || "").replace(/\{(studentName|className|date|amount|schoolName|employeeName|leaveType|remarks|month)\}/g, (_match, key) =>
     String(variables[key] ?? ""),
   );
 

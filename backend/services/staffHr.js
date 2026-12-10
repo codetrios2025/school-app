@@ -17,6 +17,8 @@ const ATTENDANCE_STATUS_LABELS = {
   holiday: "Holiday",
   weekly_off: "Weekly off",
   not_marked: "Not marked",
+  not_joined: "Not joined",
+  left: "Left school/organization",
 };
 
 const parseDateKey = (value) => {

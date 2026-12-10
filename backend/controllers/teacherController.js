@@ -13,6 +13,8 @@ const { sendEmail } = require("../utils/sendEmail");
 const { userWelcomeTemplate } = require("../utils/emailTemplates");
 const { getSystemRoleId } = require("../utils/systemRole");
 const { validateEmail, validateName, validatePhone } = require("../utils/contactValidation");
+const { dateKey: employmentDateKey } = require("../services/employment");
+const { findEmploymentConflicts } = require("../services/employmentRecords");
 const teacherProfileImportFields = [
   "employeeId",
   "phone",
@@ -23,6 +25,7 @@ const teacherProfileImportFields = [
   "qualification",
   "specialization",
   "joiningDate",
+  "leavingDate",
   "employmentType",
   "address",
   "emergencyContactName",
@@ -76,6 +79,14 @@ const validateTeacherImportRow = (data, profile) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
       return `${label} must use YYYY-MM-DD`;
     }
+    if (profile.leavingDate) {
+      const leavingDate = String(profile.leavingDate);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(leavingDate) ||
+          Number.isNaN(Date.parse(`${leavingDate}T00:00:00.000Z`)) ||
+          (profile.joiningDate && leavingDate < profile.joiningDate)) {
+        return "Leaving date must be valid and cannot be before the joining date";
+      }
+    }
     const parsedDate = new Date(`${value}T00:00:00.000Z`);
     if (
       Number.isNaN(parsedDate.getTime()) ||
@@ -106,6 +117,7 @@ const teacherFields = [
   "teacherProfile.qualification",
   "teacherProfile.specialization",
   "teacherProfile.joiningDate",
+  "teacherProfile.leavingDate",
   "teacherProfile.employmentType",
   "teacherProfile.address",
   "teacherProfile.emergencyContactName",
@@ -507,7 +519,7 @@ exports.updateTeacher = async (req, res) => {
     const teacher = await User.findOne({
       _id: req.params.id,
       role: "teacher",
-    }).select("teacherProfile.photo");
+    }).select("organizationId branchId teacherProfile");
 
     if (!teacher) {
       removeUploadedFile(req.file);
@@ -556,6 +568,48 @@ exports.updateTeacher = async (req, res) => {
         success: false,
         message: "Employee ID already exists",
       });
+    }
+
+    const nextJoiningDate = req.body.teacherProfile?.joiningDate === undefined
+      ? employmentDateKey(teacher.teacherProfile?.joiningDate)
+      : employmentDateKey(req.body.teacherProfile.joiningDate);
+    const nextLeavingDate = req.body.teacherProfile?.leavingDate === undefined
+      ? employmentDateKey(teacher.teacherProfile?.leavingDate)
+      : req.body.teacherProfile.leavingDate
+        ? employmentDateKey(req.body.teacherProfile.leavingDate)
+        : "";
+    if ((req.body.teacherProfile?.joiningDate !== undefined && !nextJoiningDate) ||
+        (req.body.teacherProfile?.leavingDate && !nextLeavingDate)) {
+      removeUploadedFile(req.file);
+      return res.status(400).json({ success: false, message: "Joining and leaving dates must use valid YYYY-MM-DD dates" });
+    }
+    if (nextLeavingDate && nextJoiningDate && nextLeavingDate < nextJoiningDate) {
+      removeUploadedFile(req.file);
+      return res.status(400).json({ success: false, message: "Leaving date cannot be before the joining date" });
+    }
+    const joiningDateMovedLater = Boolean(req.body.teacherProfile?.joiningDate && nextJoiningDate &&
+      nextJoiningDate > employmentDateKey(teacher.teacherProfile?.joiningDate));
+    const leavingDateMovedEarlier = Boolean(req.body.teacherProfile?.leavingDate && nextLeavingDate &&
+      (!teacher.teacherProfile?.leavingDate || nextLeavingDate < employmentDateKey(teacher.teacherProfile.leavingDate)));
+    if (joiningDateMovedLater || leavingDateMovedEarlier) {
+      const conflicts = await findEmploymentConflicts({
+        organizationId: teacher.organizationId,
+        branchId: teacher.branchId,
+        employeeType: "teacher",
+        employeeId: teacher._id,
+        joiningDate: nextJoiningDate,
+        leavingDate: nextLeavingDate || undefined,
+      });
+      if (conflicts.attendance || conflicts.leave) {
+        removeUploadedFile(req.file);
+        return res.status(409).json({
+          success: false,
+          code: "EMPLOYMENT_DATE_CONFLICT",
+          message: `Cannot change employment dates: ${conflicts.attendance} attendance record(s) and ${conflicts.leave} leave request(s) would fall outside employment dates.`,
+          conflicts,
+          action: { label: "Review records before joining", path: `/staff-attendance?view=employment-conflicts&employeeId=${teacher._id}` },
+        });
+      }
     }
 
     const previousPhoto = teacher.teacherProfile?.photo?.filename;

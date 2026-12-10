@@ -29,6 +29,10 @@ const fakeCollection = () => {
       if (existing && update.$set) Object.assign(existing, update.$set);
       return { matchedCount: existing ? 1 : 0, upsertedCount: 0 };
     },
+    deleteOne: async (identity) => {
+      const deletedCount = records.delete(keyFor(identity)) ? 1 : 0;
+      return { deletedCount };
+    },
     findOne: (identity) => ({
       lean: async () => {
         const record = records.get(keyFor(identity));
@@ -45,6 +49,7 @@ test("platform seed is idempotent and preserves existing Super Admin edits", asy
     updateOne: Model.updateOne,
     findOne: Model.findOne,
     find: Model.find,
+    deleteOne: Model.deleteOne,
   }));
   const stores = new Map();
   for (const Model of models) {
@@ -53,17 +58,20 @@ test("platform seed is idempotent and preserves existing Super Admin edits", asy
     Model.updateOne = fake.updateOne;
     Model.findOne = fake.findOne;
     Model.find = fake.find;
+    Model.deleteOne = fake.deleteOne;
   }
   t.after(() => {
-    for (const { Model, updateOne, findOne, find } of originals) {
+    for (const { Model, updateOne, findOne, find, deleteOne } of originals) {
       Model.updateOne = updateOne;
       Model.findOne = findOne;
       Model.find = find;
+      Model.deleteOne = deleteOne;
     }
   });
 
   const first = await seedPlatform();
   const dashboard = stores.get("ModuleCatalog").get("dashboard");
+  const payroll = stores.get("ModuleCatalog").get("payroll");
   const communication = stores.get("ModuleCatalog").get("communication");
   const events = stores.get("ModuleCatalog").get("events");
   const certificates = stores.get("ModuleCatalog").get("certificates");
@@ -87,13 +95,13 @@ test("platform seed is idempotent and preserves existing Super Admin edits", asy
       "dashboard", "classes", "subjects", "students", "teachers", "staff", "assignments",
       "attendance", "staff_attendance", "leave", "attendance_reports", "fees", "notifications", "settings",
       "roles", "academic_year", "exams", "timetable", "portal", "communication",
-      "audit_log", "backup_export", "admissions", "certificates", "id_cards", "events",
+      "audit_log", "backup_export", "admissions", "certificates", "id_cards", "payroll", "events",
     ],
   );
   assert.deepEqual(
     moduleDefinitions.filter(({ status }) => status === "coming_soon").map(({ key }) => key),
     [
-      "staff_payroll", "library",
+      "library",
       "transport",
     ],
   );
@@ -117,6 +125,8 @@ test("platform seed is idempotent and preserves existing Super Admin edits", asy
   assert.equal(stores.get("ModuleCatalog").get("admissions").status, "enabled");
   assert.equal(stores.get("ModuleCatalog").get("audit_log").status, "enabled");
   assert.equal(stores.get("ModuleCatalog").get("timetable").status, "enabled");
+  assert.equal(payroll.status, "enabled");
+  assert.equal(payroll.comingSoon, false);
   assert.equal(stores.get("PlatformRole").size, 3);
   assert.equal(stores.get("PlatformSystemSettings").size, 1);
   assert.equal(stores.get("Role").size, 11);

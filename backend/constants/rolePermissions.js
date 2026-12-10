@@ -24,7 +24,7 @@ const MODULES = [
   "attendance",
   "staff_attendance",
   "leave",
-  "staff_payroll",
+  "payroll",
   "attendance_reports",
   "fees",
   "academic_year",
@@ -64,7 +64,7 @@ const allSchoolModules = MODULES.filter((module) =>
   ![
     "roles", "organization", "branch", "subscription", "support",
     "my_subscription", "support_tickets", "branches",
-    "audit_log", "backup_export",
+    "audit_log", "backup_export", "payroll",
   ].includes(module),
 );
 const leadershipModules = [
@@ -157,7 +157,7 @@ const SYSTEM_ROLE_DEFINITIONS = [
   {
     name: "HR Manager",
     description: "Manage staff records, attendance, and leave for the assigned branch.",
-    permissions: fullAccess(["staff", "staff_attendance", "leave", "teachers", "timetable"]),
+    permissions: fullAccess(["staff", "staff_attendance", "leave", "teachers", "timetable", "payroll"]),
   },
   {
     name: "Staff",
@@ -202,7 +202,7 @@ const SYSTEM_ROLE_DEFINITIONS = [
     description: "Manage fees and view payroll for the assigned branch.",
     permissions: permissionsFor({
       fees: ["view", "create", "edit", "export"],
-      staff_payroll: ["view", "create", "edit", "export"],
+      payroll: ["view", "create", "edit", "export"],
       staff_attendance: ["view", "export"],
       academic_year: ["view"],
       events: ["view"],

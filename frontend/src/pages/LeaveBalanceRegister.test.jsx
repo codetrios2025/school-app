@@ -1,6 +1,8 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { configureStore } from "@reduxjs/toolkit";
 import { MemoryRouter, useLocation } from "react-router-dom";
+import { Provider } from "react-redux";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import API from "../services/api";
 import LeavePage from "./LeavePage";
@@ -89,10 +91,14 @@ function LocationText() {
 }
 
 const renderInRouter = (component, entry) => render(
-  <MemoryRouter initialEntries={[entry]}>
-    {component}
-    <LocationText />
-  </MemoryRouter>,
+  <Provider store={configureStore({
+    reducer: { auth: (state = { user: { id: "teacher-1", role: "teacher" } }) => state },
+  })}>
+    <MemoryRouter initialEntries={[entry]}>
+      {component}
+      <LocationText />
+    </MemoryRouter>
+  </Provider>,
 );
 
 describe("leave balance register and detail drawers", () => {
@@ -318,6 +324,39 @@ describe("leave balance register and detail drawers", () => {
         year: initialMonth === 1 ? initialYear - 1 : initialYear,
       });
     });
+  });
+
+  it("shows Not joined for days before the joining date and disables check-in", async () => {
+    API.get.mockImplementation((path, options = {}) => {
+      if (path === "/staff-hr/my") {
+        const monthData = myHrDataFor(options.params);
+        const monthText = String(options.params.month).padStart(2, "0");
+        const beforeJoin = `${options.params.year}-${monthText}-10`;
+        const today = `${options.params.year}-${monthText}-15`;
+        return Promise.resolve({
+          data: {
+            data: {
+              ...monthData,
+              employee: { ...employee, joiningDate: `${options.params.year}-${monthText}-16` },
+              today,
+              todayRecord: { status: "present", checkIn: "2026-06-05T03:30:00.000Z" },
+              checkInEnabled: true,
+              calendarDays: [
+                { date: beforeJoin, status: "not_joined", employmentStatus: "not_joined" },
+                { date: today, status: "not_joined", employmentStatus: "not_joined" },
+                { date: `${options.params.year}-${monthText}-16`, status: null, employmentStatus: "employed" },
+              ],
+            },
+          },
+        });
+      }
+      return Promise.reject(new Error(`Unexpected GET ${path}`));
+    });
+    renderInRouter(<MyHRPage />, "/my-hr");
+
+    expect((await screen.findAllByText("Not joined")).length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByRole("button", { name: /Check in/ })).toBeNull();
+    expect(screen.getByText("Today's attendance").parentElement.textContent).toContain("Not joined");
   });
 
   it("shows a blank calendar without an error when the selected month has no data", async () => {

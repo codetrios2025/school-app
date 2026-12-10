@@ -53,6 +53,8 @@ router.get("/settings", ...attendanceRead, controller.getAttendanceSettings);
 router.put("/settings", ...attendanceEdit, controller.updateAttendanceSettings);
 router.get("/today", ...attendanceRead, controller.getTodayAttendance);
 router.get("/register", ...attendanceRead, controller.getAttendanceRegister);
+router.get("/employment-conflicts", ...attendanceRead, controller.getEmploymentConflicts);
+router.post("/employment-conflicts/remove", ...attendanceEdit, controller.removeEmploymentConflicts);
 router.get("/export", ...attendanceRead, controller.exportAttendanceCsv);
 router.post("/import/preview", ...attendanceRead, controller.previewAttendanceImport);
 router.post("/mark", ...attendanceCreate, controller.markAttendance);

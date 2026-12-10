@@ -1,6 +1,8 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { configureStore } from "@reduxjs/toolkit";
 import { MemoryRouter } from "react-router-dom";
+import { Provider } from "react-redux";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import API from "../services/api";
 import StaffAttendancePage from "./StaffAttendancePage";
@@ -40,7 +42,10 @@ describe("staff attendance status editing", () => {
 
   it("shows individual and bulk status changes before saving", async () => {
     const user = userEvent.setup();
-    render(<MemoryRouter><StaffAttendancePage /></MemoryRouter>);
+    const store = configureStore({
+      reducer: { auth: (state = { user: { roleName: "HR Manager" } }) => state },
+    });
+    render(<Provider store={store}><MemoryRouter><StaffAttendancePage /></MemoryRouter></Provider>);
 
     const status = await screen.findByRole("combobox", {
       name: "Attendance status for Riya Sharma",

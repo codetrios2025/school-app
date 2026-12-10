@@ -15,6 +15,12 @@ require("../models/CertificateTemplate");
 require("../models/CertificateNumberSeries");
 require("../models/IDCardRecord");
 require("../models/IDCardTemplate");
+require("../models/EmployeeSalary");
+require("../models/PayrollAdvance");
+require("../models/PayrollRun");
+require("../models/PayrollSettings");
+require("../models/PayrollStatutorySettings");
+require("../models/SalaryComponent");
 
 const STORAGE_ROOT = path.resolve(
   process.env.PRIVATE_STORAGE_DIR || path.join(__dirname, "..", "private-storage"),
@@ -56,6 +62,14 @@ const EXPORTS = {
     { model: "LeaveAttachment", name: "leave_attachments" },
     { model: "LeaveSettings", name: "leave_settings" },
   ],
+  payroll: [
+    { model: "EmployeeSalary", name: "employee_salaries" },
+    { model: "PayrollAdvance", name: "payroll_advances" },
+    { model: "PayrollRun", name: "payroll_runs" },
+    { model: "PayrollSettings", name: "payroll_settings" },
+    { model: "PayrollStatutorySettings", name: "payroll_statutory_settings" },
+    { model: "SalaryComponent", name: "salary_components" },
+  ],
 };
 const BACKUP_MODELS = [
   "AcademicYear", "AdmissionApplication", "AdmissionFollowUp", "AdmissionParent",
@@ -74,6 +88,8 @@ const BACKUP_MODELS = [
   "Staff", "StaffAttendance", "StaffAttendanceMonthLock", "StaffAttendanceSettings",
   "LeaveAttachment",
   "LeaveType", "LeaveBalance", "LeaveRequest", "LeaveSettings",
+  "EmployeeSalary", "PayrollAdvance", "PayrollRun", "PayrollSettings",
+  "PayrollStatutorySettings", "SalaryComponent",
   "User", "UserNotification", "Enquiry",
 ];
 const PRIVATE_COLLECTIONS = new Set(["dataoperationjobs"]);

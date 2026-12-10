@@ -110,6 +110,7 @@ app.use("/api/assignments", require("./routes/teacherAssignmentRoutes"));
 app.use("/api/teachers", require("./routes/teacherRoutes"));
 app.use("/api/staff", require("./routes/staffRoutes"));
 app.use("/api/staff-hr", require("./routes/staffHrRoutes"));
+app.use("/api/payroll", require("./routes/payrollRoutes"));
 app.use("/api/attendance", require("./routes/attendanceRoutes"));
 app.use("/api/reports", require("./routes/reportRoutes"));
 app.use("/api/notifications", require("./routes/notificationRoutes"));

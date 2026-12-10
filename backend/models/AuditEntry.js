@@ -9,7 +9,7 @@ const auditEntrySchema = new mongoose.Schema(
     actorRole: { type: String, trim: true, maxlength: 60, default: "" },
     action: {
       type: String,
-      enum: ["create", "update", "delete", "login", "logout", "failed_login", "export", "restore", "publish", "role_change", "password_reset", "impersonation", "issue", "approve", "reject", "review", "cancel", "download"],
+      enum: ["create", "read", "update", "delete", "login", "logout", "failed_login", "export", "restore", "publish", "role_change", "password_reset", "impersonation", "issue", "approve", "reject", "review", "cancel", "download"],
       required: true,
       index: true,
     },

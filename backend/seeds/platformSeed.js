@@ -32,7 +32,7 @@ const moduleDefinitions = [
   ["admissions", "Admissions", "Manage the admissions workflow.", "People", "enabled"],
   ["certificates", "Certificates", "Request, approve, and issue school certificates.", "People", "enabled"],
   ["id_cards", "ID Cards", "Design and issue student, teacher, and staff ID cards.", "People", "enabled"],
-  ["staff_payroll", "Staff Payroll", "Manage staff payroll.", "On hold", "coming_soon"],
+  ["payroll", "Payroll", "Manage salary structures, payroll runs, advances, and payslips.", "Finance", "enabled"],
   ["library", "Library", "Manage library resources and lending.", "On hold", "coming_soon"],
   ["transport", "Transport", "Manage school transport.", "On hold", "coming_soon"],
   ["events", "Events & Holidays", "Manage school events and holidays.", "Academics", "enabled"],
@@ -106,10 +106,11 @@ const summarize = () => ({ created: 0, filled: 0, skipped: 0 });
 
 const seedModuleCatalog = async () => {
   const summary = summarize();
+  await ModuleCatalog.deleteOne({ key: "staff_payroll" });
   for (const definition of moduleDefinitions) {
     const existing = await ModuleCatalog.findOne({ key: definition.key }).lean();
     const defaults = { ...definition };
-    if (["communication", "events", "audit_log", "backup_export", "admissions", "certificates", "id_cards", "staff", "staff_attendance", "leave"].includes(definition.key) && existing) {
+    if (["communication", "events", "audit_log", "backup_export", "admissions", "certificates", "id_cards", "staff", "staff_attendance", "leave", "payroll"].includes(definition.key) && existing) {
       await ModuleCatalog.updateOne(
         { key: definition.key },
         { $set: { status: "enabled", defaultEnabled: true, comingSoon: false } },
@@ -166,7 +167,7 @@ const seedSchoolRoleTemplates = async () => {
     SYSTEM_ROLE_DEFINITIONS.map((definition) => [
       definition.name,
       definition.permissions.filter((permission) =>
-        ["communication", "events", "audit_log", "backup_export", "admissions", "staff", "staff_attendance", "leave", "staff_payroll"].includes(permission.module)),
+        ["communication", "events", "audit_log", "backup_export", "admissions", "staff", "staff_attendance", "leave", "payroll"].includes(permission.module)),
     ]),
   );
   const existingRoles = await Role.find({
@@ -174,11 +175,13 @@ const seedSchoolRoleTemplates = async () => {
   }).select("_id name permissions").lean();
   for (const role of existingRoles) {
     const expected = modulePermissions.get(role.name) || [];
-    const current = role.permissions || [];
+    const current = (role.permissions || []).filter(
+      (permission) => permission.module !== "staff_payroll",
+    );
     const missing = expected.filter((permission) => !current.some(
       (item) => item.module === permission.module && item.action === permission.action,
     ));
-    if (missing.length) {
+    if (missing.length || current.length !== (role.permissions || []).length) {
       await Role.updateOne(
         { _id: role._id },
         { $set: { permissions: [...current, ...missing] } },

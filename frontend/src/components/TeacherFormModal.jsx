@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { FaCamera, FaUserCircle } from "react-icons/fa";
+import { Link } from "react-router-dom";
 import API from "../services/api";
 import FormDialog from "./UI/FormDialog";
 import Input from "./UI/Input";
@@ -17,6 +18,7 @@ const emptyProfile = {
   qualification: "",
   specialization: "",
   joiningDate: "",
+  leavingDate: "",
   employmentType: "full_time",
   address: "",
   emergencyContactName: "",
@@ -37,11 +39,12 @@ const formForTeacher = (teacher) => {
       ...profile,
       dateOfBirth: formatDate(teacher?.teacherProfile?.dateOfBirth),
       joiningDate: formatDate(teacher?.teacherProfile?.joiningDate),
+      leavingDate: formatDate(teacher?.teacherProfile?.leavingDate),
     },
   };
 };
 
-export default function TeacherFormModal({ isOpen, onClose, onSubmit, teacher }) {
+export default function TeacherFormModal({ isOpen, onClose, onSubmit, teacher, employmentConflict }) {
   const [form, setForm] = useState(() => formForTeacher(teacher));
   const [saving, setSaving] = useState(false);
   const [subjects, setSubjects] = useState([]);
@@ -152,6 +155,12 @@ export default function TeacherFormModal({ isOpen, onClose, onSubmit, teacher })
       saving={saving}
       submitLabel={teacher ? "Save changes" : "Create teacher"}
     >
+        {employmentConflict && (
+          <div role="alert" className="rounded-card border border-warning/30 bg-warning/10 p-3 text-sm text-[var(--color-text)] md:col-span-2">
+            {employmentConflict.message}{" "}
+            <Link className="font-semibold underline" to={employmentConflict.action.path}>Review conflicting records</Link>
+          </div>
+        )}
         <section className="space-y-4 md:col-span-2">
           <div className="grid gap-4 sm:grid-cols-[104px_minmax(0,1fr)]">
             <label className="premium-file-dropzone flex cursor-pointer flex-col items-center gap-2 text-center">
@@ -199,13 +208,15 @@ export default function TeacherFormModal({ isOpen, onClose, onSubmit, teacher })
               ["phone", "Phone number", "tel"],
               ["dateOfBirth", "Date of birth", "date"],
               ["joiningDate", "Joining date", "date"],
+              ["leavingDate", "Leaving date", "date"],
               ["emergencyContactName", "Emergency contact name", "text"],
               ["emergencyContactPhone", "Emergency contact phone", "tel"],
             ].map(([name, label, type]) => {
               const FieldInput = name === "emergencyContactName"
                 ? NameInput
                 : ["phone", "emergencyContactPhone"].includes(name) ? PhoneInput : Input;
-              return <FieldInput key={name} label={`${label} *`} required type={type} name={name} value={form.teacherProfile[name]} onChange={updateProfile} maxLength={name === "address" ? 500 : undefined} />;
+              const isOptional = name === "leavingDate";
+              return <FieldInput key={name} label={`${label}${isOptional ? "" : " *"}`} required={!isOptional} min={isOptional ? form.teacherProfile.joiningDate : undefined} type={type} name={name} value={form.teacherProfile[name]} onChange={updateProfile} maxLength={name === "address" ? 500 : undefined} />;
             })}
             <Select label="Employment type *" required name="employmentType" value={form.teacherProfile.employmentType} onChange={updateProfile}>
               <option value="full_time">Full-time</option><option value="part_time">Part-time</option><option value="contract">Contract</option>

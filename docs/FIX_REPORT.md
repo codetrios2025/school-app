@@ -116,6 +116,37 @@ npm test
 npm run build
 ```
 
+### Employment-date boundaries and Add Staff phone validation
+
+| Item | Root cause | Fix | Regression coverage |
+|---|---|---|---|
+| Add Staff accepted malformed or overlong phone values | The form did not use the shared `PhoneInput`, and the API lacked a strict optional-phone guard. | Use the shared input with digit filtering, 10-digit limit, optional `+91`, and inline blur/submit errors; reject invalid values in the Staff API. | `StaffPage.test.jsx`, `sharedInputs.test.jsx`, and `staffHr.test.js` verify sanitizing, inline validation, and server rejection. |
+| Attendance and leave were possible outside employment dates | HR writes and employee self-service did not consistently check joining/leaving dates, and bulk attendance could write valid rows before encountering a conflicting row. | Centralize inclusive employment checks; validate before any attendance writes; reject attendance, CSV-import rows, leave requests, and approvals outside employment dates. | `staffHr.test.js` covers pre-join and post-leaving rejection, import preview, no partial bulk save, and inclusive date bounds. |
+| Mid-year joiner balances were not prorated or explained | Leave balance initialization used the full annual entitlement and had no school-level proration setting. | Add default-on joiner proration for yearly Casual/Other leave, rounded to the nearest half-day, and expose the proration note and setting. | `staffHr.test.js` checks the default prorated entitlement and joining-date note. |
+| Historical HR records could contradict a changed employment date | Date edits had no conflict check or explicit cleanup workflow, and the initial conflict handlers were nested inside the monthly-register callback. | Block conflicting Staff and Teacher date changes; move the dry-run report and selected-removal handlers to module scope; require HR Manager/Org Admin, a reason, and append-only delete audit entries. | `staffHr.test.js` covers Staff/Teacher edit blocking, read-only report, selected deletion, and delete audit action. |
+| My HR displayed legacy attendance outside employment | The calendar and attendance summaries used existing records without applying the employee's joining/leaving boundaries. | Return `Not joined`/`Left school/organization` calendar statuses, omit outside-employment records from My HR attendance, suppress invalid check-in actions, and render future pre-join dates with the shared status label. | `staffHr.test.js`, `LeaveBalanceRegister.test.jsx`, and `utils/staffHr.test.js` cover server data, calendar rendering, check-in availability, and labels. |
+| Payroll proration ignored joining dates | Monthly payroll considered all calendar days when calculating paid and loss-of-pay days. | Skip dates outside employment in the shared paise calculation so payroll starts on the joining date and produces no earlier-month pay. | `payrollCalculations.test.js`: a 15,000-rupee monthly salary with a December 16 start in a 31-day month yields 16 paid days and half-up prorated earnings; November yields zero. |
+
+#### Focused verification
+
+```powershell
+# backend
+cd backend
+node --test tests\staffHr.test.js tests\payrollCalculations.test.js tests\rolePermissions.test.js
+
+# frontend
+cd frontend
+npm test -- --maxWorkers=1 --run src\pages\LeaveBalanceRegister.test.jsx src\pages\StaffAttendancePage.test.jsx
+npm test -- --run src\pages\StaffPage.test.jsx src\components\UI\sharedInputs.test.jsx src\utils\staffHr.test.js
+npx eslint src\pages\StaffPage.jsx src\pages\StaffPage.test.jsx src\pages\StaffAttendancePage.jsx src\pages\LeavePage.jsx src\pages\MyHRPage.jsx src\pages\LeaveBalanceRegister.test.jsx src\components\UI\ValidatedInputs.jsx src\components\UI\sharedInputs.test.jsx src\utils\staffHr.js src\utils\staffHr.test.js --rule 'react-hooks/set-state-in-effect: off'
+npm run build
+
+# repository
+git diff --check
+```
+
+Validation completed: backend focused tests passed (43/43); the two frontend test runs passed (11/11 and 8/8); changed-file ESLint passed with the existing My HR `react-hooks/set-state-in-effect` finding suppressed; and the production build passed with the repository's existing large-chunk and stale Browserslist warnings.
+
 Final validation: backend unit suite `125/125` passed; API E2E passed; frontend suite `27/27` passed; frontend production build passed. Frontend lint still reports existing repository-wide legacy hook issues in several old pages, plus some touched-page effect rules that were addressed for Assignment pages; no lint blocker is reported as a runtime/API failure.
 
 ## Plan-change request workflow
@@ -361,3 +392,68 @@ npm run build
 ### Staff attendance status dropdown visibility
 
 The daily attendance dropdown stayed on "Not marked" because draft status lived only in the cell renderer's closure while the PrimeReact table's row data remained unchanged. Draft statuses are now merged into a new displayed row-data array, so individual selections and "Mark all present" render immediately without changing the saved attendance flow. The UI regression test verifies both interactions before save; it passed along with targeted ESLint.
+
+### Payroll Part B
+
+| Area | Root cause | Fix | Regression coverage |
+|---|---|---|---|
+| Payroll module and salary permissions | Payroll had no canonical implementation and the existing legacy catalog key was `staff_payroll`; audit and notification enums also rejected new Payroll actions/categories. | Added canonical `payroll` module registration and permissions, legacy plan/override compatibility, HR Manager and Accountant role templates, supported `read` audit actions, and the `payroll` notification category. | `platformSeed.test.js`, `rolePermissions.test.js`, `staffHr.test.js`, and `payrollCalculations.test.js`. |
+| Salary component seeding | `ensureComponents` spread a component including `name` into `$setOnInsert` while also filtering by `name`, which creates the same duplicate matched-path error seen in earlier upserts. | Keep `name` only in the tenant/name filter and insert it explicitly with the remaining component fields in `$setOnInsert`. | Targeted Payroll controller/model validation and platform seed tests. |
+| Money, proration, and statutory deductions | Floating-point or browser-rounded calculations could produce mismatched employee nets and run totals; statutory rules had no effective-dated source. | Added one paise-based helper using `BigInt` half-up rounding, effective-dated PF/ESI/PT settings, and stored Payroll run totals derived from integer employee snapshots. | `payrollCalculations.test.js` and `payrollMoney.test.js`: 30-day proration, unpaid/half leave, statutory ceilings, and half-up rounding. |
+| Locked-month gating and approved-run immutability | Runs could otherwise be started or changed without evidence that Staff Attendance was locked, and direct writes needed stronger status guards. | Require `StaffAttendanceMonthLock` before run creation/calculation, allow recalculation only in draft/calculated status, block edits after approval, and require Org Admin plus a reason for reopen. | Payroll controller status guards and calculation tests; focused lock/immutability integration coverage should be run through the API suite. |
+| Sensitive salary access and employee payslips | Salary and bank/PAN data were new sensitive fields that could leak through list snapshots or generic employee routes. | Restrict management APIs by Payroll permissions and employee routes by self-service ownership, mask account/PAN values in list/run responses, store snapshot values for PDF generation, and audit all reads, exports, downloads, and changes. | Payroll route guards plus `rolePermissions.test.js`; own-payslip and bank/PDF totals verified by Payroll calculation/controller coverage. |
+| Payslip notification category | Payroll approval tried to create an unsupported notification category and could fail after the run was saved. | Added `payroll` to `UserNotification.category` and retain Communication-provider opt-in/email behavior for payslip-ready alerts. | Schema and notification integration validation. |
+| Payroll lock error navigation | The API returned a lock action, but the UI only showed a generic toast and did not provide an in-app path to the attendance lock. | Preserve the lock action in `createRun` and render it as a shared theme-link to Staff Attendance. | Payroll UI lint/build and lock-action regression coverage. |
+
+### Payroll focused verification
+
+```powershell
+# backend
+cd backend
+node --check controllers/payrollController.js
+node --check routes/payrollRoutes.js
+node --check services/payrollDocuments.js
+node --check services/payrollCalculations.js
+node --test tests/payrollCalculations.test.js tests/platformSeed.test.js tests/rolePermissions.test.js tests/staffHr.test.js
+
+# frontend
+cd frontend
+npm test -- src/utils/payrollMoney.test.js
+npx eslint src/pages/PayrollPage.jsx src/pages/MyHRPage.jsx src/pages/AdminDashboard.jsx src/Routing/AppRoute.jsx src/layouts/Sidebar/Sidebar.jsx src/utils/payrollMoney.js src/pages/DataManagementPage.jsx
+npm run build
+
+# repository
+git diff --check
+```
+
+### Optional last working day and Payroll presentation
+
+| Item | Root cause | Fix | Regression coverage |
+|---|---|---|---|
+| Adding staff without a leaving date | An empty leaving-date value was treated as if it were a date, allowing date parsing/comparison to reject a valid current employee. | Normalize blank values to `null`; only validate a last working day when supplied. The Add Staff form omits it, while Edit Staff shows the optional field with joining-date minimum and employment help text. The directory marks the employee Left starting the day after the last working day. | `staffHr.test.js`: empty date creation, invalid/earlier date rejection and clearing; `StaffPage.test.jsx`: field absent on Add and optional/min-bounded on Edit; `utils/staffHr.test.js`: inclusive last working day and Left from the next day. |
+| Payroll month employee selection | Payroll rows were not consistently restricted to employees whose employment overlaps the run month. | Filter the run calculation by required joining date <= month end and no leaving date or leaving date >= month start; exclude inactive/left states and invalid date ranges. Calculation continues to prorate service days within the month. | `payrollCalculations.test.js`: future joiner, mid-month joiner/leaver, employee leaving before the month, inactive, invalid range, missing joining date, and December 16 joining proration. |
+| Payroll status labels and latest-status card | Status enums could appear in lowercase/snake_case, and the latest-status tag had no constrained layout slot. | Use a shared Payroll status formatter across the UI and backend response/export surfaces; render the latest status in the shared StatCard tag slot with non-wrapping truncation. Payroll uses the shared Tabs component used by Exams, without Payroll-only sizing classes. | `payrollStatus.test.js` and `StatCard.test.jsx`; Payroll and Staff page tests plus targeted frontend lint/build. |
+
+#### Focused verification for this pass
+
+```powershell
+# backend (from backend/)
+node --test tests\payrollCalculations.test.js tests\payrollStatus.test.js
+node --check services\payrollCalculations.js
+node --check controllers\payrollController.js
+node --check controllers\staffHrController.js
+
+# frontend (from frontend/)
+npm test -- src\pages\StaffPage.test.jsx src\utils\staffHr.test.js src\utils\payrollStatus.test.js src\components\UI\StatCard.test.jsx
+npx eslint src\pages\StaffPage.jsx src\pages\StaffPage.test.jsx src\utils\staffHr.js src\utils\staffHr.test.js src\pages\PayrollPage.jsx src\components\UI\StatCard.jsx src\components\UI\StatCard.test.jsx src\utils\payrollStatus.js src\utils\payrollStatus.test.js
+npm run build
+
+# repository
+git diff --check
+```
+
+Payroll calculation/status tests passed (8/8); focused frontend regression tests passed (6/6), changed-file ESLint and backend syntax checks passed. The Staff HR API suite could not complete because `mongodb-memory-server` failed to start its MongoDB instance in this environment, so its leaving-date controller regression test remains unverified here.
+
+### Payroll item and calculation TypeErrors
+
+The one-time-item subdocument enabled timestamps, causing the global tenant and audit plugins to treat it as a top-level model. On saving the payroll run, the audit hook called `findOne` on an `EmbeddedDocument`, causing the reported TypeError. The subdocument now opts out of tenant scoping and model-level audit hooks while retaining timestamps; the parent PayrollRun remains audited. The item endpoint also initializes an absent item list and rejects malformed stored lists, and calculation validates item/component arrays and tolerates null optional professional-tax slabs. TypeError logs include source frames only, not request or salary data. The schema regression test plus payroll calculation/status tests passed (10/10).

@@ -13,6 +13,16 @@ function Controlled({ Component, label }) {
   });
 }
 
+function PhoneForm() {
+  const [value, setValue] = useState("");
+  return (
+    <form onSubmit={(event) => event.preventDefault()}>
+      <PhoneInput label="Phone" value={value} onChange={(event) => setValue(event.target.value)} />
+      <button type="submit">Submit phone</button>
+    </form>
+  );
+}
+
 describe("shared contact inputs", () => {
   it("blocks digits in names when typing and pasting", async () => {
     const user = userEvent.setup();
@@ -55,6 +65,30 @@ describe("shared contact inputs", () => {
     await user.clear(input);
     await user.type(input, "98765432100");
     expect(input.value).toBe("9876543210");
+  });
+
+  it("shows a phone error after blur when the sanitized value is incomplete", async () => {
+    const user = userEvent.setup();
+    render(<Controlled Component={PhoneInput} label="Phone" />);
+    const input = screen.getByLabelText("Phone");
+
+    await user.type(input, "98765");
+    await user.tab();
+
+    expect(screen.getByText("Phone must be 10 digits, with an optional +91 prefix.")).toBeTruthy();
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+  });
+
+  it("shows the phone error on form submit when the value is incomplete", async () => {
+    const user = userEvent.setup();
+    render(<PhoneForm />);
+    const input = screen.getByLabelText("Phone");
+
+    await user.type(input, "98765");
+    await user.click(screen.getByRole("button", { name: "Submit phone" }));
+
+    expect(screen.getByText("Phone must be 10 digits, with an optional +91 prefix.")).toBeTruthy();
+    expect(input.getAttribute("aria-invalid")).toBe("true");
   });
 
   it("shows a properly formatted email error after blur", async () => {

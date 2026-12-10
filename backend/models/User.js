@@ -77,6 +77,7 @@ const userSchema = new mongoose.Schema(
         default: [],
       },
       joiningDate: Date,
+      leavingDate: Date,
       employmentType: {
         type: String,
         enum: ["full_time", "part_time", "contract"],

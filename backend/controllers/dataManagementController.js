@@ -182,11 +182,12 @@ const datasetPermission = {
   admissions_enquiries: "admissions:export",
   admissions_applications: "admissions:export",
   admissions_followups: "admissions:export",
+  payroll: "payroll:export",
 };
 
 exports.createExport = async (req, res) => {
-  if (!assertAdminRole(req, res)) return;
   const { dataset, format = "csv", branchId, academicYearId, classId } = req.body || {};
+  if (dataset !== "payroll" && !assertAdminRole(req, res)) return;
   if (!Object.prototype.hasOwnProperty.call(EXPORTS, dataset)) {
     return res.status(400).json({ success: false, message: "Choose a supported export dataset" });
   }
@@ -208,7 +209,8 @@ exports.createExport = async (req, res) => {
   if (!permitted.has("*") && !permitted.has(datasetPermission[dataset])) {
     return res.status(403).json({ success: false, message: `You do not have export permission for ${dataset.replace(/_/g, " ")}` });
   }
-  const resolvedBranch = isBranchAdmin(req.user)
+  const resolvedBranch = isBranchAdmin(req.user) ||
+      (dataset === "payroll" && !isOrgAdmin(req.user))
     ? req.user.branchId
     : await assertOwnBranch(req, branchId);
   if (resolvedBranch === false) {
@@ -237,7 +239,7 @@ exports.createExport = async (req, res) => {
     userAgent: req.get("user-agent"),
   }, {
     action: "export",
-    module: "backup_export",
+    module: dataset === "payroll" ? "payroll" : "backup_export",
     entityType: dataset,
     entityId: job._id,
     summary: `Queued ${dataset} export (${format.toUpperCase()})`,

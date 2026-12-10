@@ -53,6 +53,7 @@ export default function TeacherList() {
   const [photoUrls, setPhotoUrls] = useState({});
   const [importOpen, setImportOpen] = useState(false);
   const [credentialsTeacher, setCredentialsTeacher] = useState(null);
+  const [employmentConflict, setEmploymentConflict] = useState(null);
 
   useEffect(() => {
     let active = true;
@@ -190,9 +191,13 @@ export default function TeacherList() {
       );
       setModalOpen(false);
       setEditTeacher(null);
+      setEmploymentConflict(null);
       await refreshList();
       return true;
     } catch (error) {
+      if (error.response?.data?.code === "EMPLOYMENT_DATE_CONFLICT") {
+        setEmploymentConflict(error.response.data);
+      }
       notify.error(error.response?.data?.message || "Unable to save teacher");
       return false;
     }
@@ -314,6 +319,7 @@ export default function TeacherList() {
   const rowActions = {
     view: (teacher) => navigate(`/teachers/${teacher._id}`),
     edit: (teacher) => {
+      setEmploymentConflict(null);
       setEditTeacher(teacher);
       setModalOpen(true);
     },
@@ -412,6 +418,7 @@ export default function TeacherList() {
         )}
         permissionModule="teachers"
         onAdd={() => {
+          setEmploymentConflict(null);
           setEditTeacher(null);
           setModalOpen(true);
         }}
@@ -459,6 +466,7 @@ export default function TeacherList() {
           onClose={() => setModalOpen(false)}
           onSubmit={saveTeacher}
           teacher={editTeacher}
+          employmentConflict={employmentConflict}
         />
       )}
       {importOpen && (

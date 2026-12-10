@@ -39,7 +39,7 @@ export default function LeavePage() {
   const [types, setTypes] = useState([]);
   const [employees, setEmployees] = useState([]);
   const [summary, setSummary] = useState({ pending: 0, approvedThisMonth: 0 });
-  const [settings, setSettings] = useState({ yearBasis: "calendar", firstApprover: "hr_manager" });
+  const [settings, setSettings] = useState({ yearBasis: "calendar", firstApprover: "hr_manager", prorateNewJoiners: true });
   const [statusFilter, setStatusFilter] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -84,8 +84,8 @@ export default function LeavePage() {
       setSummary(requestResponse.data.summary || { pending: 0, approvedThisMonth: 0 });
       setTypes(typeResponse.data.data || []);
       setEmployees(employeeResponse.data.data || []);
-      setSettings(settingsResponse.data.data || { yearBasis: "calendar", firstApprover: "hr_manager" });
-      setSettingsForm(settingsResponse.data.data || { yearBasis: "calendar", firstApprover: "hr_manager" });
+      setSettings(settingsResponse.data.data || { yearBasis: "calendar", firstApprover: "hr_manager", prorateNewJoiners: true });
+      setSettingsForm(settingsResponse.data.data || { yearBasis: "calendar", firstApprover: "hr_manager", prorateNewJoiners: true });
     } catch (requestError) {
       const message = requestError.response?.data?.message || "Unable to load leave management";
       setError(message);
@@ -585,6 +585,8 @@ export default function LeavePage() {
       <FormDialog visible={settingsOpen} onHide={() => setSettingsOpen(false)} title="Leave settings" subtitle="Choose the leave-year basis and first approver." onSubmit={saveSettings} saving={saving} submitLabel="Save settings">
         <Select label="Leave year" value={settingsForm.yearBasis} onChange={(event) => setSettingsForm((current) => ({ ...current, yearBasis: event.target.value }))}><option value="calendar">Calendar year</option><option value="academic">Academic year</option></Select>
         <Select label="First approver" value={settingsForm.firstApprover} onChange={(event) => setSettingsForm((current) => ({ ...current, firstApprover: event.target.value }))}><option value="hr_manager">HR Manager</option><option value="branch_admin">Branch Admin</option></Select>
+        <Select label="Prorate leave for new joiners" value={String(settingsForm.prorateNewJoiners !== false)} onChange={(event) => setSettingsForm((current) => ({ ...current, prorateNewJoiners: event.target.value === "true" }))}><option value="true">On</option><option value="false">Off</option></Select>
+        <p className="self-center text-sm text-muted">Yearly Casual and Other leave is prorated from the joining month to the end of the leave year, rounded to the nearest half day.</p>
       </FormDialog>
 
       <FormDialog visible={rejectOpen} onHide={() => { setRejectOpen(false); setSelected(null); }} title="Reject leave request" subtitle="A rejection reason is required and will be sent to the employee." onSubmit={() => decide(selected, "reject", rejectReason)} saving={saving} submitLabel="Reject request">
@@ -613,8 +615,8 @@ export default function LeavePage() {
           <option value="">Choose leave type</option>
           {types.filter((type) => type.active && type.applicableTo.includes(onBehalfEmployee?.employeeType)).map((type) => <option key={type._id} value={type._id}>{type.name}</option>)}
         </Select>
-        <Input label="From *" required type="date" value={onBehalfForm.fromDate} onChange={(event) => setOnBehalfForm((current) => ({ ...current, fromDate: event.target.value, toDate: current.toDate < event.target.value ? event.target.value : current.toDate }))} />
-        <Input label="To *" required type="date" min={onBehalfForm.fromDate} value={onBehalfForm.toDate} onChange={(event) => setOnBehalfForm((current) => ({ ...current, toDate: event.target.value }))} />
+        <Input label="From *" required type="date" min={String(onBehalfEmployee?.joiningDate || "").slice(0, 10)} max={String(onBehalfEmployee?.leavingDate || "").slice(0, 10) || undefined} value={onBehalfForm.fromDate} onChange={(event) => setOnBehalfForm((current) => ({ ...current, fromDate: event.target.value, toDate: current.toDate < event.target.value ? event.target.value : current.toDate }))} />
+        <Input label="To *" required type="date" min={onBehalfForm.fromDate || String(onBehalfEmployee?.joiningDate || "").slice(0, 10)} max={String(onBehalfEmployee?.leavingDate || "").slice(0, 10) || undefined} value={onBehalfForm.toDate} onChange={(event) => setOnBehalfForm((current) => ({ ...current, toDate: event.target.value }))} />
         <Select label="Half day" value={String(onBehalfForm.halfDay)} onChange={(event) => setOnBehalfForm((current) => ({ ...current, halfDay: event.target.value === "true" }))}><option value="false">No</option><option value="true">Yes</option></Select>
         {onBehalfForm.halfDay && <Select label="Half-day session" value={onBehalfForm.halfDaySession} onChange={(event) => setOnBehalfForm((current) => ({ ...current, halfDaySession: event.target.value }))}><option value="first">First half</option><option value="second">Second half</option></Select>}
         <div className="md:col-span-2"><Input label="Reason *" required maxLength={1000} value={onBehalfForm.reason} onChange={(event) => setOnBehalfForm((current) => ({ ...current, reason: event.target.value }))} /></div>

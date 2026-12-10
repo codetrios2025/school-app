@@ -11,6 +11,7 @@ const leaveBalanceSchema = new mongoose.Schema(
     leaveTypeId: { type: mongoose.Schema.Types.ObjectId, ref: "LeaveType", required: true },
     opening: { type: Number, min: 0, default: 0 },
     accrued: { type: Number, min: 0, default: 0 },
+    proratedFromDate: { type: Date, default: null },
     used: { type: Number, min: 0, default: 0 },
     adjusted: { type: Number, default: 0 },
     balance: { type: Number, min: 0, default: 0 },

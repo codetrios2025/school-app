@@ -23,6 +23,7 @@ const userNotificationSchema = new mongoose.Schema(
         "certificates",
         "id_cards",
         "leave",
+        "payroll",
         "staff_attendance",
         "system",
       ],

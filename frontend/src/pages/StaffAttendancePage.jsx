@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { useSelector } from "react-redux";
 import { FiCalendar, FiCheck, FiDownload, FiSettings, FiUpload } from "react-icons/fi";
 import API from "../services/api";
 import FormDialog from "../components/UI/FormDialog";
@@ -34,8 +36,13 @@ const emptySettings = {
 };
 
 export default function StaffAttendancePage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const roleName = useSelector((state) => state.auth.user?.roleName);
+  const employmentConflictsView = searchParams.get("view") === "employment-conflicts";
   const [date, setDate] = useState(todayKey);
   const [data, setData] = useState([]);
+  const [notYetJoined, setNotYetJoined] = useState([]);
+  const [leftOrganization, setLeftOrganization] = useState([]);
   const [changes, setChanges] = useState({});
   const [settings, setSettings] = useState(emptySettings);
   const [settingsForm, setSettingsForm] = useState(emptySettings);
@@ -54,6 +61,50 @@ export default function StaffAttendancePage() {
   const [csv, setCsv] = useState("");
   const [preview, setPreview] = useState(null);
   const [importing, setImporting] = useState(false);
+  const [employmentConflicts, setEmploymentConflicts] = useState([]);
+  const [selectedConflicts, setSelectedConflicts] = useState([]);
+  const [conflictReason, setConflictReason] = useState("");
+
+  const loadEmploymentConflicts = useCallback(async () => {
+    try {
+      const response = await API.get("/staff-hr/employment-conflicts", {
+        params: searchParams.get("employeeId") ? { employeeId: searchParams.get("employeeId") } : {},
+      });
+      setEmploymentConflicts(response.data.data || []);
+      setSelectedConflicts([]);
+    } catch (requestError) {
+      notify.error(requestError.response?.data?.message || "Unable to load records before joining date");
+    }
+  }, [searchParams]);
+
+  useEffect(() => {
+    if (!employmentConflictsView) return undefined;
+    const timer = window.setTimeout(loadEmploymentConflicts, 0);
+    return () => window.clearTimeout(timer);
+  }, [employmentConflictsView, loadEmploymentConflicts]);
+
+  const removeSelectedConflicts = async () => {
+    if (!selectedConflicts.length || !conflictReason.trim()) {
+      notify.error("Select records and enter a reason before removing them");
+      return false;
+    }
+    setSaving(true);
+    try {
+      const response = await API.post("/staff-hr/employment-conflicts/remove", {
+        records: selectedConflicts,
+        reason: conflictReason.trim(),
+      });
+      notify.success(`Removed ${response.data.data.removed} selected record(s)`);
+      setConflictReason("");
+      await loadEmploymentConflicts();
+      return true;
+    } catch (requestError) {
+      notify.error(requestError.response?.data?.message || "Unable to remove selected records");
+      return false;
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const loadDay = useCallback(async () => {
     setLoading(true);
@@ -64,6 +115,8 @@ export default function StaffAttendancePage() {
         API.get("/staff-hr/settings"),
       ]);
       setData(attendance.data.data || []);
+      setNotYetJoined(attendance.data.notYetJoined || []);
+      setLeftOrganization(attendance.data.leftOrganization || []);
       setDayOff(attendance.data.dayOff || null);
       setLocked(Boolean(attendance.data.locked));
       setChanges({});
@@ -269,6 +322,9 @@ export default function StaffAttendancePage() {
       header: day.slice(-2),
       body: (row) => {
         const status = row.days.find((item) => item.date === day)?.status || "not_marked";
+        if (status === "not_joined" || status === "left") {
+          return <span className="inline-flex min-w-8 justify-center text-muted" title={status === "left" ? "After leaving date" : "Before joining date"}>—</span>;
+        }
         return <span className="inline-flex min-w-8 justify-center"><StatusBadge>{formatStaffHrStatus(status)}</StatusBadge></span>;
       },
       className: "min-w-20",
@@ -287,11 +343,58 @@ export default function StaffAttendancePage() {
         breadcrumbs={[{ label: "Dashboard", to: "/dashboard" }, "Staff Attendance"]}
         actions={(
           <>
+            <SecondaryButton onClick={() => {
+              const next = new URLSearchParams(searchParams);
+              next.set("view", employmentConflictsView ? "" : "employment-conflicts");
+              if (!next.get("view")) next.delete("view");
+              setSearchParams(next);
+            }}>Records before joining date</SecondaryButton>
             <SecondaryButton onClick={() => { setSettingsForm(settings); setSettingsOpen(true); }} icon={<FiSettings aria-hidden="true" />}>Shift settings</SecondaryButton>
             <SecondaryButton onClick={downloadCsv} icon={<FiDownload aria-hidden="true" />}>Export CSV</SecondaryButton>
           </>
         )}
       />
+      {employmentConflictsView ? (
+        <section className="space-y-4 rounded-card border border-[var(--color-border)] bg-[var(--color-card)] p-4 shadow-card sm:p-5">
+          <div>
+            <h2 className="premium-heading font-semibold">Records before joining date</h2>
+            <p className="mt-1 text-sm text-muted">Read-only review of attendance and leave dates outside current employment dates. Nothing is removed automatically.</p>
+          </div>
+          {employmentConflicts.length ? (
+            <>
+              <div className="overflow-x-auto rounded-[var(--radius-control)] border border-[var(--color-border)]">
+                <table className="w-full min-w-[680px] text-left text-sm">
+                  <thead className="bg-[var(--color-app-bg)] text-xs uppercase text-muted">
+                    <tr><th className="p-3">Select</th><th className="p-3">Employee</th><th className="p-3">Date</th><th className="p-3">Status</th><th className="p-3">Issue</th></tr>
+                  </thead>
+                  <tbody>
+                    {employmentConflicts.map((item) => {
+                      const key = `${item.recordType}:${item.recordId}`;
+                      const checked = selectedConflicts.some((selected) => `${selected.recordType}:${selected.recordId}` === key);
+                      return <tr key={key} className="border-t border-[var(--color-border)]">
+                        <td className="p-3"><input type="checkbox" aria-label={`Select ${item.employeeName} ${item.date}`} checked={checked} onChange={(event) => setSelectedConflicts((current) => event.target.checked
+                          ? [...current, { recordType: item.recordType, recordId: item.recordId }]
+                          : current.filter((selected) => `${selected.recordType}:${selected.recordId}` !== key))} /></td>
+                        <td className="p-3"><span className="font-medium">{item.employeeName}</span><span className="block text-xs text-muted">{item.employeeId || item.employeeType}</span></td>
+                        <td className="p-3">{item.date}</td>
+                        <td className="p-3">{item.status}</td>
+                        <td className="p-3">{item.violation === "not_joined" ? "Before joining" : "After leaving"}</td>
+                      </tr>;
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              {["HR Manager", "Org Admin"].includes(roleName) && (
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                  <Input label="Removal reason *" required maxLength={500} value={conflictReason} onChange={(event) => setConflictReason(event.target.value)} />
+                  <PrimaryButton onClick={removeSelectedConflicts} loading={saving} disabled={!selectedConflicts.length}>Remove selected</PrimaryButton>
+                </div>
+              )}
+            </>
+          ) : <p className="text-sm text-muted">No records outside employment dates were found.</p>}
+        </section>
+      ) : (
+      <>
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <StatCard label="Present / late / half day" value={attendanceCounts.present} loading={loading} icon={<FiCheck />} />
         <StatCard label="Absent" value={attendanceCounts.absent} loading={loading} icon={<FiCalendar />} />
@@ -329,6 +432,22 @@ export default function StaffAttendancePage() {
         emptyTitle={dayOff ? (dayOff.isHoliday ? "Holiday" : "Weekly off") : "No employees found"}
         emptyMessage={dayOff ? `${dayOff.title} is automatically protected from attendance edits.` : "Add teachers or staff members to see the branch attendance list."}
       />
+      {!registerMode && Boolean(notYetJoined.length || leftOrganization.length) && (
+        <div className="space-y-3">
+          {Boolean(notYetJoined.length) && <details className="rounded-card border border-[var(--color-border)] bg-[var(--color-card)] p-4">
+            <summary className="cursor-pointer font-medium">Not yet joined ({notYetJoined.length})</summary>
+            <ul className="mt-3 space-y-2 text-sm text-muted">
+              {notYetJoined.map((employee) => <li key={employeeKey(employee)}>{employee.name} · Joining date {String(employee.joiningDate || "").slice(0, 10)}</li>)}
+            </ul>
+          </details>}
+          {Boolean(leftOrganization.length) && <details className="rounded-card border border-[var(--color-border)] bg-[var(--color-card)] p-4">
+            <summary className="cursor-pointer font-medium">Left school/organization ({leftOrganization.length})</summary>
+            <ul className="mt-3 space-y-2 text-sm text-muted">
+              {leftOrganization.map((employee) => <li key={employeeKey(employee)}>{employee.name} · Leaving date {String(employee.leavingDate || "").slice(0, 10)}</li>)}
+            </ul>
+          </details>}
+        </div>
+      )}
       {locked && (
         <div className="rounded-card border border-warning/30 bg-warning/10 p-4 text-sm text-[var(--color-text)]">
           This month is locked. To make an audited correction, enter a reason below.
@@ -362,10 +481,12 @@ export default function StaffAttendancePage() {
           <textarea value={csv} onChange={(event) => setCsv(event.target.value)} rows={6} placeholder={"EmployeeID,Status\nEMP-1001,Present"} className="premium-form-control w-full rounded-[var(--radius-control)] border p-3 text-sm" />
         </label>
         {preview && <div className="md:col-span-2 rounded-card border border-[var(--color-border)] p-3 text-sm">{preview.validCount} valid rows · {preview.data.length - preview.validCount} rows need attention
-          <ul className="mt-2 max-h-40 space-y-1 overflow-y-auto">{preview.data.map((row) => <li key={row.rowNumber} className={row.error ? "text-danger" : "text-muted"}>Row {row.rowNumber}: {row.employee?.name || row.employeeId} · {row.error || row.status}</li>)}</ul>
+          <ul className="mt-2 max-h-40 space-y-1 overflow-y-auto">{preview.data.map((row) => <li key={row.rowNumber} className={row.error ? "text-danger" : "text-muted"}>Row {row.rowNumber}: {row.employee?.name || row.employeeId} · {row.error || formatStaffHrStatus(row.status)}</li>)}</ul>
           <SecondaryButton className="mt-3" onClick={applyImport} loading={importing}>Apply valid rows</SecondaryButton>
         </div>}
       </FormDialog>
+      </>
+      )}
     </section>
   );
 }

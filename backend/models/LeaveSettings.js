@@ -6,6 +6,7 @@ const leaveSettingsSchema = new mongoose.Schema(
     branchId: { type: mongoose.Schema.Types.ObjectId, ref: "Branch", required: true, index: true },
     yearBasis: { type: String, enum: ["calendar", "academic"], default: "calendar" },
     firstApprover: { type: String, enum: ["hr_manager", "branch_admin"], default: "hr_manager" },
+    prorateNewJoiners: { type: Boolean, default: true },
   },
   { timestamps: true },
 );

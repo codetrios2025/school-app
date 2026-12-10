@@ -40,6 +40,7 @@ export default function TeacherDetails() {
   const [photoUrl, setPhotoUrl] = useState("");
   const [loading, setLoading] = useState(true);
   const [editOpen, setEditOpen] = useState(false);
+  const [employmentConflict, setEmploymentConflict] = useState(null);
 
   useEffect(() => {
     let active = true;
@@ -112,8 +113,12 @@ export default function TeacherDetails() {
         });
       }
       setEditOpen(false);
+      setEmploymentConflict(null);
       return true;
     } catch (error) {
+      if (error.response?.data?.code === "EMPLOYMENT_DATE_CONFLICT") {
+        setEmploymentConflict(error.response.data);
+      }
       notify.error(error.response?.data?.message || "Unable to save teacher");
       return false;
     }
@@ -147,7 +152,7 @@ export default function TeacherDetails() {
 
       <Section title="Professional information">
         <Detail label="Designation" value={profile.designation} /><Detail label="Department" value={profile.department} /><Detail label="Highest qualification" value={profile.qualification} />
-        <Detail label="Subject specialization" value={profile.specialization} /><Detail label="Joining date" value={formatDate(profile.joiningDate)} /><Detail label="Employment type" value={profile.employmentType?.replace("_", " ")} />
+        <Detail label="Subject specialization" value={profile.specialization} /><Detail label="Joining date" value={formatDate(profile.joiningDate)} /><Detail label="Leaving date" value={formatDate(profile.leavingDate)} /><Detail label="Employment type" value={profile.employmentType?.replace("_", " ")} />
         <Detail label="Address" value={profile.address} />
       </Section>
 
@@ -155,7 +160,7 @@ export default function TeacherDetails() {
         <Detail label="Contact name" value={profile.emergencyContactName} /><Detail label="Contact phone" value={profile.emergencyContactPhone} />
       </Section>
 
-      {editOpen && <TeacherFormModal key={teacher._id} isOpen={editOpen} onClose={() => setEditOpen(false)} onSubmit={saveTeacher} teacher={teacher} />}
+      {editOpen && <TeacherFormModal key={teacher._id} isOpen={editOpen} onClose={() => setEditOpen(false)} onSubmit={saveTeacher} teacher={teacher} employmentConflict={employmentConflict} />}
     </section>
   );
 }

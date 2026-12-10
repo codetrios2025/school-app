@@ -57,6 +57,7 @@ import StaffPage from "../pages/StaffPage";
 import StaffAttendancePage from "../pages/StaffAttendancePage";
 import LeavePage from "../pages/LeavePage";
 import MyHRPage from "../pages/MyHRPage";
+import PayrollPage from "../pages/PayrollPage";
 
 export default function AppRoutes() {
   const dispatch = useDispatch();
@@ -248,6 +249,14 @@ export default function AppRoutes() {
           element={
             <PermissionRoute module="leave" action="view" roles={["teacher", "staff"]}>
               <MyHRPage />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/payroll"
+          element={
+            <PermissionRoute module="payroll" action="view">
+              <PayrollPage />
             </PermissionRoute>
           }
         />

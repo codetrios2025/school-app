@@ -68,9 +68,20 @@ const tenantModuleAvailability = async (organization, subscription) => {
         (!module.comingSoon &&
         (overrides.has(module.key)
           ? overrides.get(module.key)
-          : Boolean(plan?.isUnlimited || included.has(module.key)))),
+          : Boolean(
+            plan?.isUnlimited ||
+              included.has(module.key) ||
+              (module.key === "payroll" && included.has("staff_payroll")),
+          ))),
     ]),
   );
+  if (
+    catalog.some((module) => module.key === "payroll") &&
+    !overrides.has("payroll") &&
+    overrides.has("staff_payroll")
+  ) {
+    moduleAvailability.payroll = Boolean(overrides.get("staff_payroll"));
+  }
   for (const module of CORE_MODULES) moduleAvailability[module] = true;
   return { plan, moduleAvailability };
 };

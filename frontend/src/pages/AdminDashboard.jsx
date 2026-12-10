@@ -74,6 +74,37 @@ function StaffHRSummaryCards() {
   );
 }
 
+function PayrollSummaryCard() {
+  const canViewPayroll = usePermission("payroll", "view");
+  const [summary, setSummary] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!canViewPayroll) return undefined;
+    let active = true;
+    API.get("/payroll/summary")
+      .then((response) => { if (active) setSummary(response.data.data); })
+      .catch((error) => {
+        if (active) notify.error(error.response?.data?.message || "Unable to load payroll summary");
+      })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [canViewPayroll]);
+
+  if (!canViewPayroll) return null;
+  return (
+    <Link to="/payroll" className="block rounded-card focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent)]">
+      <StatCard
+        label={`Payroll for ${summary?.month || "this month"}`}
+        value={summary?.status || "Loading"}
+        detail="Open payroll"
+        icon={<FaMoneyBillWave />}
+        loading={loading}
+      />
+    </Link>
+  );
+}
+
 export default function AdminDashboard() {
   const user = useSelector((state) => state.auth.user);
   const [data, setData] = useState(null);
@@ -162,6 +193,7 @@ export default function AdminDashboard() {
           </div>
 
           <StaffHRSummaryCards />
+          <PayrollSummaryCard />
           <UpcomingExamsCard />
           <UpcomingCalendarEventsCard />
 

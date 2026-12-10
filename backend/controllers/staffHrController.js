@@ -21,6 +21,9 @@ const { queueAutomaticAlert } = require("../services/communication");
 const { getSystemRoleId } = require("../utils/systemRole");
 const { sendEmail } = require("../utils/sendEmail");
 const { userWelcomeTemplate } = require("../utils/emailTemplates");
+const { validatePhone } = require("../utils/contactValidation");
+const { dateKey: employmentDateKey, employmentStatus, isWithinEmployment } = require("../services/employment");
+const { findEmploymentConflicts } = require("../services/employmentRecords");
 const { uploadDirectory, removeUploadedFile } = require("../middleware/teacherUpload");
 const { removeUploadedAttachment } = require("../middleware/leaveAttachmentUpload");
 const {
@@ -67,6 +70,15 @@ const ensureAcademicYear = (req) => {
   return req.academicYear;
 };
 const dateText = (date) => new Date(date).toISOString().slice(0, 10);
+const assertEmploymentDate = (employee, date, label) => {
+  if (isWithinEmployment(employee, date)) return;
+  const joiningDate = employmentDateKey(employee.joiningDate || employee.teacherProfile?.joiningDate);
+  const leavingDate = employmentDateKey(employee.leavingDate || employee.teacherProfile?.leavingDate);
+  const message = joiningDate && date < joiningDate
+    ? `${label} ${date} is before ${employee.name}'s joining date ${joiningDate}`
+    : `${label} ${date} is after ${employee.name}'s leaving date ${leavingDate}`;
+  throw Object.assign(new Error(message), { status: 400 });
+};
 const scopedEmployee = async (req, employeeType, employeeId, { activeOnly = false } = {}) => {
   const scope = {
     _id: employeeId,
@@ -76,7 +88,7 @@ const scopedEmployee = async (req, employeeType, employeeId, { activeOnly = fals
   };
   const employee = employeeType === "teacher"
     ? await User.findOne({ ...scope, role: "teacher" })
-      .select("name email status teacherProfile.employeeId teacherProfile.phone teacherProfile.designation teacherProfile.department teacherProfile.joiningDate teacherProfile.photo")
+      .select("name email status teacherProfile.employeeId teacherProfile.phone teacherProfile.designation teacherProfile.department teacherProfile.joiningDate teacherProfile.leavingDate teacherProfile.photo")
     : employeeType === "staff"
       ? await Staff.findOne(scope)
       : null;
@@ -126,10 +138,10 @@ const getAllEmployees = async (req, activeOnly = true) => {
   const active = activeOnly ? activeFilter : {};
   const [teachers, staff] = await Promise.all([
     User.find({ ...branch, role: "teacher", ...active })
-      .select("name email status teacherProfile.employeeId teacherProfile.phone teacherProfile.designation teacherProfile.department teacherProfile.joiningDate")
+      .select("name email status teacherProfile.employeeId teacherProfile.phone teacherProfile.designation teacherProfile.department teacherProfile.joiningDate teacherProfile.leavingDate")
       .sort({ name: 1 }).lean(),
     Staff.find({ ...branch, ...active })
-      .select("name email phone employeeId designation department joiningDate status")
+      .select("name email phone employeeId designation department joiningDate leavingDate status")
       .sort({ name: 1 }).lean(),
   ]);
   return [
@@ -142,7 +154,8 @@ const getAllEmployees = async (req, activeOnly = true) => {
       employeeId: user.teacherProfile?.employeeId || "",
       designation: user.teacherProfile?.designation || "Teacher",
       department: user.teacherProfile?.department || "",
-      joiningDate: user.teacherProfile?.joiningDate || null,
+      joiningDate: employmentDateKey(user.teacherProfile?.joiningDate) || null,
+      leavingDate: employmentDateKey(user.teacherProfile?.leavingDate) || null,
       status: user.status || "active",
     })),
     ...staff.map((employee) => ({
@@ -154,7 +167,8 @@ const getAllEmployees = async (req, activeOnly = true) => {
       employeeId: employee.employeeId,
       designation: employee.designation,
       department: employee.department,
-      joiningDate: employee.joiningDate,
+      joiningDate: employmentDateKey(employee.joiningDate) || null,
+      leavingDate: employmentDateKey(employee.leavingDate) || null,
       status: employee.status,
     })),
   ].sort((left, right) => left.name.localeCompare(right.name));
@@ -269,7 +283,7 @@ const leavePeriodFor = (req, fromDate, settings) => {
   return { year: Number(start.slice(0, 4)), academicYearId: academicYear._id };
 };
 const leaveBalanceFor = async (req, {
-  employeeType, employeeId, leaveType, period, initialize = true,
+  employeeType, employeeId, leaveType, period, employee, leaveSettings, initialize = true,
 }) => {
   const branch = tenant(req);
   let balance = await LeaveBalance.findOne({
@@ -290,9 +304,30 @@ const leaveBalanceFor = async (req, {
   }).lean();
   const opening = Math.min(Number(previous?.balance) || 0, Number(leaveType.carryForwardLimit) || 0);
   const now = new Date();
+  let proratedFromDate = null;
+  let yearlyAccrual = Number(leaveType.daysPerYear) || 0;
+  const isProratableYearlyLeave = leaveType.accrual === "yearly" &&
+    ["casual", "other"].includes(String(leaveType.name || "").trim().toLowerCase());
+  if (isProratableYearlyLeave && (leaveSettings || await leaveSettingsFor(req)).prorateNewJoiners !== false) {
+    const joiningDate = employmentDateKey(employee?.joiningDate || employee?.teacherProfile?.joiningDate);
+    const periodStart = period.academicYearId
+      ? dateText(req.academicYear.startDate)
+      : `${period.year}-01-01`;
+    const periodEnd = period.academicYearId
+      ? dateText(req.academicYear.endDate)
+      : `${period.year}-12-31`;
+    if (joiningDate && joiningDate > periodStart && joiningDate <= periodEnd) {
+      const startMonth = Number(joiningDate.slice(5, 7));
+      const endMonth = Number(periodEnd.slice(5, 7));
+      const remainingMonths = (Number(periodEnd.slice(0, 4)) - Number(joiningDate.slice(0, 4))) * 12 +
+        endMonth - startMonth + 1;
+      yearlyAccrual = Math.round(((yearlyAccrual * remainingMonths) / 12) * 2) / 2;
+      proratedFromDate = new Date(`${joiningDate}T00:00:00.000Z`);
+    }
+  }
   const accrued = leaveType.accrual === "monthly"
     ? Math.round((Number(leaveType.daysPerYear) / 12) * Math.max(0, Math.min(12, now.getMonth() + 1)) * 100) / 100
-    : Number(leaveType.daysPerYear) || 0;
+    : yearlyAccrual;
   try {
     balance = await LeaveBalance.create({
       ...branch,
@@ -303,6 +338,7 @@ const leaveBalanceFor = async (req, {
       leaveTypeId: leaveType._id,
       opening,
       accrued,
+      proratedFromDate,
       used: 0,
       balance: opening + accrued,
     });
@@ -328,6 +364,7 @@ const daysOffFor = async (req, fromDate, toDate) => getDaysOff({
 const auditAction = (action) => {
   if (action.includes("export")) return "export";
   if (action.includes("download")) return "download";
+  if (action.includes("removed") || action.includes("deleted")) return "delete";
   if (action.includes("cancel")) return "cancel";
   if (action.includes("reject")) return "reject";
   if (action.includes("approve")) return "approve";
@@ -369,12 +406,24 @@ exports.createStaff = async (req, res) => {
   let user = null;
   let temporaryPassword = "";
   try {
-    const { name, email, phone = "", employeeId, designation, department = "", joiningDate, createLogin = false } = req.body;
+    const { name, email, phone = "", employeeId, designation, department = "", joiningDate, leavingDate = null, createLogin = false } = req.body;
     const normalizedEmail = String(email || "").trim().toLowerCase();
+    const phoneError = validatePhone(phone, "Phone", true);
+    const validJoiningDate = parseDateKey(String(joiningDate || "").slice(0, 10));
+    const hasLeavingDate = leavingDate != null && String(leavingDate).trim() !== "";
+    const validLeavingDate = hasLeavingDate ? parseDateKey(String(leavingDate).trim().slice(0, 10)) : null;
     if (!name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail) ||
-        !employeeId || !designation || !parseDateKey(String(joiningDate || "").slice(0, 10))) {
+        !employeeId || !designation || !validJoiningDate || (hasLeavingDate && !validLeavingDate) ||
+        (validLeavingDate && validLeavingDate < validJoiningDate) || phoneError) {
       removeUploadedFile(req.file);
-      return res.status(400).json({ success: false, message: "Name, valid email, employee ID, designation, and joining date are required" });
+      return res.status(400).json({
+        success: false,
+        message: phoneError || (validLeavingDate && validLeavingDate < validJoiningDate
+          ? "Leaving date cannot be before the joining date"
+          : hasLeavingDate && !validLeavingDate
+            ? "Leaving date must be a valid date"
+            : "Name, valid email, employee ID, designation, and joining date are required"),
+      });
     }
     if (createLogin) {
       temporaryPassword = makeTemporaryPassword();
@@ -405,6 +454,7 @@ exports.createStaff = async (req, res) => {
       designation,
       department,
       joiningDate,
+      leavingDate: validLeavingDate || null,
       ...(req.file && { photo: photoDetails(req.file) }),
       userId: user?._id || null,
       loginEnabled: Boolean(user),
@@ -455,10 +505,51 @@ exports.updateStaff = async (req, res) => {
     const staff = await Staff.findOne({ _id: req.params.id, ...tenant(req) });
     if (!staff) return res.status(404).json({ success: false, message: "Staff member not found" });
     const before = staff.toObject();
-    const fields = ["employeeId", "name", "email", "phone", "designation", "department", "joiningDate", "status"];
+    if (req.body.phone !== undefined) {
+      const phoneError = validatePhone(req.body.phone, "Phone", true);
+      if (phoneError) return res.status(400).json({ success: false, message: phoneError });
+    }
+    const nextJoiningDate = req.body.joiningDate === undefined
+      ? employmentDateKey(staff.joiningDate)
+      : employmentDateKey(req.body.joiningDate);
+    const nextLeavingDate = req.body.leavingDate === undefined
+      ? employmentDateKey(staff.leavingDate)
+      : String(req.body.leavingDate ?? "").trim()
+        ? employmentDateKey(req.body.leavingDate)
+        : "";
+    if (!nextJoiningDate || (String(req.body.leavingDate ?? "").trim() && !nextLeavingDate)) {
+      return res.status(400).json({ success: false, message: "Joining and leaving dates must use valid YYYY-MM-DD dates" });
+    }
+    if (nextLeavingDate && nextLeavingDate < nextJoiningDate) {
+      return res.status(400).json({ success: false, message: "Leaving date cannot be before the joining date" });
+    }
+    const joiningDateMovedLater = Boolean(req.body.joiningDate !== undefined &&
+      nextJoiningDate > employmentDateKey(staff.joiningDate));
+    const leavingDateMovedEarlier = Boolean(req.body.leavingDate && nextLeavingDate &&
+      (!staff.leavingDate || nextLeavingDate < employmentDateKey(staff.leavingDate)));
+    if (joiningDateMovedLater || leavingDateMovedEarlier) {
+      const conflicts = await findEmploymentConflicts({
+        ...tenant(req),
+        employeeType: "staff",
+        employeeId: staff._id,
+        joiningDate: nextJoiningDate,
+        leavingDate: nextLeavingDate || undefined,
+      });
+      if (conflicts.attendance || conflicts.leave) {
+        return res.status(409).json({
+          success: false,
+          code: "EMPLOYMENT_DATE_CONFLICT",
+          message: `Cannot change employment dates: ${conflicts.attendance} attendance record(s) and ${conflicts.leave} leave request(s) would fall outside employment dates.`,
+          conflicts,
+          action: { label: "Review records before joining", path: `/staff-attendance?view=employment-conflicts&employeeId=${staff._id}` },
+        });
+      }
+    }
+    const fields = ["employeeId", "name", "email", "phone", "designation", "department", "joiningDate", "leavingDate", "status"];
     for (const field of fields) {
       if (req.body[field] !== undefined) staff[field] = req.body[field];
     }
+    if (req.body.leavingDate !== undefined && !nextLeavingDate) staff.leavingDate = null;
     if (req.file) staff.photo = photoDetails(req.file);
     await staff.save();
     if (staff.userId) {
@@ -564,22 +655,41 @@ exports.getTodayAttendance = async (req, res) => {
     if (!parseDateKey(date)) return res.status(400).json({ success: false, message: "Date must use YYYY-MM-DD" });
     const [dayOff, employees, records, lock] = await Promise.all([
       getDayOff({ ...tenant(req), academicYearId: academicYear._id, date }),
-      getAllEmployees(req, true),
+      getAllEmployees(req, false),
       StaffAttendance.find({ ...tenant(req), academicYearId: academicYear._id, date }).lean(),
       monthLock(req, date.slice(0, 7)),
     ]);
     const recordMap = new Map(records.map((record) => [`${record.employeeType}:${record.employeeId}`, record]));
-    const data = employees.map((employee) => ({
-      ...employee,
-      ...(dayOff
-        ? { status: dayOff.isHoliday ? "holiday" : "weekly_off", dayOff: dayOff.title, editable: false }
-        : {
-          attendance: recordMap.get(`${employee.employeeType}:${employee._id}`) || null,
-          status: recordMap.get(`${employee.employeeType}:${employee._id}`)?.status || "not_marked",
-          editable: recordMap.get(`${employee.employeeType}:${employee._id}`)?.status !== "on_leave",
-        }),
-    }));
-    return res.json({ success: true, data, date, dayOff, settings, locked: Boolean(lock) });
+    const relevantEmployees = employees.filter((employee) =>
+      employee.status === "active" ||
+      employmentStatus(employee, date) !== "employed");
+    const categorized = relevantEmployees.map((employee) => {
+      const employment = employmentStatus(employee, date);
+      const attendance = recordMap.get(`${employee.employeeType}:${employee._id}`) || null;
+      return {
+        ...employee,
+        attendance,
+        employmentStatus: employment,
+        status: employment !== "employed"
+          ? employment
+          : dayOff
+            ? dayOff.isHoliday ? "holiday" : "weekly_off"
+            : attendance?.status || "not_marked",
+        dayOff: dayOff?.title || "",
+        editable: employment === "employed" && employee.status === "active" &&
+          !dayOff && attendance?.status !== "on_leave",
+      };
+    });
+    return res.json({
+      success: true,
+      data: categorized.filter((employee) => employee.employmentStatus === "employed"),
+      notYetJoined: categorized.filter((employee) => employee.employmentStatus === "not_joined"),
+      leftOrganization: categorized.filter((employee) => employee.employmentStatus === "left"),
+      date,
+      dayOff,
+      settings,
+      locked: Boolean(lock),
+    });
   } catch (error) {
     return sendError(res, error, "Unable to load staff attendance");
   }
@@ -595,13 +705,18 @@ exports.markAttendance = async (req, res) => {
     const dayOff = await getDayOff({ ...tenant(req), academicYearId: academicYear._id, date });
     if (dayOff) return res.status(409).json({ success: false, message: `${dayOff.title} is not editable` });
     const lock = await monthLock(req, date.slice(0, 7));
-    const results = [];
+    const resolvedEntries = [];
     for (const entry of entries) {
       if (!["teacher", "staff"].includes(entry.employeeType) ||
           !["present", "absent", "half_day", "late"].includes(entry.status)) {
         return res.status(400).json({ success: false, message: "Invalid employee or attendance status" });
       }
       const employee = await scopedEmployee(req, entry.employeeType, entry.employeeId, { activeOnly: true });
+      assertEmploymentDate(employee, date, "Attendance date");
+      resolvedEntries.push({ entry, employee });
+    }
+    const results = [];
+    for (const { entry, employee } of resolvedEntries) {
       const changeReason = String(entry.reason || reason || "").trim();
       if (lock && !changeReason) {
         throw Object.assign(new Error("This attendance month is locked. Enter a reason to make an audited edit."), { status: 409 });
@@ -655,8 +770,8 @@ exports.getAttendanceRegister = async (req, res) => {
     const academicYear = ensureAcademicYear(req);
     const month = String(req.query.month || "");
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return res.status(400).json({ success: false, message: "Month must use YYYY-MM" });
-    const [employees, records, lock] = await Promise.all([
-      getAllEmployees(req, true),
+    const [allEmployees, records, lock] = await Promise.all([
+      getAllEmployees(req, false),
       StaffAttendance.find({
         ...tenant(req),
         academicYearId: academicYear._id,
@@ -664,6 +779,8 @@ exports.getAttendanceRegister = async (req, res) => {
       }).lean(),
       monthLock(req, month),
     ]);
+    const employees = allEmployees.filter((employee) =>
+      employee.status === "active" || Boolean(employee.leavingDate));
     const lastDay = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate();
     const fromDate = `${month}-01`;
     const toDate = `${month}-${String(lastDay).padStart(2, "0")}`;
@@ -674,23 +791,178 @@ exports.getAttendanceRegister = async (req, res) => {
       const days = dayCount.map((date) => {
         const dayOff = daysOff.get(date);
         const record = recordMap.get(`${employee.employeeType}:${employee._id}:${date}`);
+        const employment = employmentStatus(employee, date);
         return {
           date,
-          status: dayOff ? (dayOff.isHoliday ? "holiday" : "weekly_off") : record?.status || "not_marked",
-          editable: !dayOff && record?.status !== "on_leave",
-          record: record || null,
+          status: employment !== "employed"
+            ? employment
+            : dayOff ? (dayOff.isHoliday ? "holiday" : "weekly_off") : record?.status || "not_marked",
+          editable: employment === "employed" && !dayOff && record?.status !== "on_leave",
+          record: employment === "employed" ? record || null : null,
         };
       });
       const summary = Object.fromEntries(["present", "absent", "half_day", "late", "on_leave", "holiday", "weekly_off"].map((status) => [
         status,
         days.filter((day) => day.status === status).length,
       ]));
-      summary.workingDays = days.filter((day) => !["holiday", "weekly_off"].includes(day.status)).length;
+      summary.workingDays = days.filter((day) =>
+        day.status !== "not_joined" && day.status !== "left" &&
+        !["holiday", "weekly_off"].includes(day.status)).length;
+      summary.presentPercentage = summary.workingDays
+        ? Math.round((summary.present + summary.late + summary.half_day * 0.5) / summary.workingDays * 100)
+        : 0;
+      summary.absentPercentage = summary.workingDays
+        ? Math.round(summary.absent / summary.workingDays * 100)
+        : 0;
       return { ...employee, days, summary };
     });
     return res.json({ success: true, data, month, days: dayCount, locked: Boolean(lock), lock });
   } catch (error) {
     return sendError(res, error, "Unable to load monthly staff register");
+  }
+};
+
+exports.getEmploymentConflicts = async (req, res) => {
+  try {
+    const employees = await getAllEmployees(req, false);
+    const employeeByKey = new Map(employees.map((employee) => [
+      `${employee.employeeType}:${employee._id}`,
+      employee,
+    ]));
+    const filter = tenant(req);
+    if (req.query.employeeId && mongoose.Types.ObjectId.isValid(req.query.employeeId)) {
+      filter.employeeId = req.query.employeeId;
+    }
+    const [attendance, requests] = await Promise.all([
+      StaffAttendance.find(filter).sort({ date: 1 }).lean(),
+      LeaveRequest.find(filter).sort({ fromDate: 1 }).lean(),
+    ]);
+    const data = [];
+    for (const record of attendance) {
+      if (record.source === "leave") continue;
+      const employee = employeeByKey.get(`${record.employeeType}:${record.employeeId}`);
+      if (!employee || isWithinEmployment(employee, record.date)) continue;
+      data.push({
+        recordType: "attendance",
+        recordId: String(record._id),
+        employeeName: employee.name,
+        employeeType: record.employeeType,
+        employeeId: employee.employeeId,
+        date: record.date,
+        status: formatAttendanceStatus(record.status),
+        violation: employmentStatus(employee, record.date),
+      });
+    }
+    for (const request of requests) {
+      const employee = employeeByKey.get(`${request.employeeType}:${request.employeeId}`);
+      if (!employee) continue;
+      const invalidDate = dateRange(request.fromDate, request.toDate)
+        .find((date) => !isWithinEmployment(employee, date));
+      if (!invalidDate) continue;
+      data.push({
+        recordType: "leave",
+        recordId: String(request._id),
+        employeeName: employee.name,
+        employeeType: request.employeeType,
+        employeeId: employee.employeeId,
+        date: invalidDate,
+        status: `Leave · ${request.status}`,
+        violation: employmentStatus(employee, invalidDate),
+      });
+    }
+    data.sort((left, right) => left.date.localeCompare(right.date) || left.employeeName.localeCompare(right.employeeName));
+    return res.json({ success: true, data, count: data.length });
+  } catch (error) {
+    return sendError(res, error, "Unable to load records outside employment dates");
+  }
+};
+
+exports.removeEmploymentConflicts = async (req, res) => {
+  try {
+    if (!["HR Manager", "Org Admin"].includes(req.user.roleName)) {
+      return res.status(403).json({ success: false, message: "Only an HR Manager or Org Admin can remove these records" });
+    }
+    const { records, reason } = req.body || {};
+    const removalReason = String(reason || "").trim();
+    if (!Array.isArray(records) || !records.length || records.length > 500 ||
+        !removalReason || removalReason.length > 500) {
+      return res.status(400).json({ success: false, message: "Select records and provide a reason of 1–500 characters" });
+    }
+    const employees = await getAllEmployees(req, false);
+    const employeeByKey = new Map(employees.map((employee) => [
+      `${employee.employeeType}:${employee._id}`,
+      employee,
+    ]));
+    const selected = [];
+    for (const item of records) {
+      if (!["attendance", "leave"].includes(item.recordType) || !mongoose.Types.ObjectId.isValid(item.recordId)) {
+        return res.status(400).json({ success: false, message: "One or more selected records are invalid" });
+      }
+      const Model = item.recordType === "attendance" ? StaffAttendance : LeaveRequest;
+      const record = await Model.findOne({ _id: item.recordId, ...tenant(req) }).lean();
+      if (!record) return res.status(404).json({ success: false, message: "A selected record was not found in this branch" });
+      const employee = employeeByKey.get(`${record.employeeType}:${record.employeeId}`);
+      const dates = item.recordType === "attendance"
+        ? [record.date]
+        : dateRange(record.fromDate, record.toDate);
+      if (!employee || dates.every((date) => isWithinEmployment(employee, date))) {
+        return res.status(409).json({ success: false, message: "A selected record is no longer outside the employee's employment dates" });
+      }
+      selected.push({ recordType: item.recordType, record, employee });
+    }
+    for (const item of selected) {
+      if (item.recordType === "attendance") {
+        await StaffAttendance.deleteOne({ _id: item.record._id, ...tenant(req) });
+        await writeAudit(req, {
+          action: "staff_attendance_removed_pre_employment",
+          module: "staff_attendance",
+          entityType: "StaffAttendance",
+          entityId: item.record._id,
+          summary: `Removed out-of-employment attendance for ${item.employee.name} on ${item.record.date}`,
+          after: { date: item.record.date, status: item.record.status, reason: removalReason },
+        });
+        continue;
+      }
+      if (item.record.status === "approved") {
+        const leaveSettings = await leaveSettingsFor(req);
+        const period = leavePeriodFor(req, item.record.fromDate, leaveSettings);
+        const leaveType = await LeaveType.findOne({ _id: item.record.leaveTypeId, ...tenant(req) }).lean();
+        if (leaveType?.paid && leaveType.name !== "Unpaid") {
+          await LeaveBalance.updateOne({
+            ...tenant(req),
+            year: period.year,
+            employeeType: item.record.employeeType,
+            employeeId: item.record.employeeId,
+            leaveTypeId: item.record.leaveTypeId,
+          }, {
+            $inc: { used: -item.record.days, balance: item.record.days },
+          });
+        }
+      }
+      await StaffAttendance.deleteMany({
+        ...tenant(req),
+        leaveRequestId: item.record._id,
+        source: "leave",
+      });
+      await LeaveAttachment.deleteOne({ ...tenant(req), requestId: item.record._id });
+      await LeaveRequest.deleteOne({ _id: item.record._id, ...tenant(req) });
+      await writeAudit(req, {
+        action: "leave_record_removed_pre_employment",
+        module: "leave",
+        entityType: "LeaveRequest",
+        entityId: item.record._id,
+        summary: `Removed out-of-employment leave record for ${item.employee.name}`,
+        after: {
+          fromDate: item.record.fromDate,
+          toDate: item.record.toDate,
+          status: item.record.status,
+          reason: removalReason,
+        },
+      });
+    }
+    return res.json({ success: true, data: { removed: selected.length } });
+  } catch (error) {
+    return sendError(res, error, "Unable to remove selected employment-date records");
   }
 };
 
@@ -736,12 +1008,16 @@ exports.previewAttendanceImport = async (req, res) => {
       const employee = byEmployeeId.get(String(row.employeeid || "").toUpperCase());
       const status = String(row.status || "").toLowerCase().replace(/\s+/g, "_");
       const validStatus = ["present", "absent", "half_day", "late"].includes(status);
+      const employment = employee ? employmentStatus(employee, date) : "";
       return {
         rowNumber: index + 2,
         employeeId: row.employeeid || "",
         employee: employee || null,
         status: validStatus ? status : "",
-        error: dayOff ? `${dayOff.title} is not editable` : !employee ? "Employee ID was not found in this branch" : !validStatus ? "Status must be Present, Absent, Half day, or Late" : "",
+        error: dayOff ? `${dayOff.title} is not editable` : !employee ? "Employee ID was not found in this branch" :
+          employment === "not_joined" ? `Attendance date is before joining date ${employmentDateKey(employee.joiningDate)}` :
+            employment === "left" ? `Attendance date is after leaving date ${employmentDateKey(employee.leavingDate)}` :
+              !validStatus ? "Status must be Present, Absent, Half day, or Late" : "",
       };
     });
     return res.json({ success: true, data, validCount: data.filter((item) => !item.error).length });
@@ -758,6 +1034,7 @@ exports.checkIn = async (req, res) => {
     const { employeeType, employee } = await employeeForUser(req);
     const now = new Date();
     const date = dateKeyInTimezone(now, settings.timezone);
+    assertEmploymentDate(employee, date, "Check-in date");
     if (await getDayOff({ ...tenant(req), academicYearId: academicYear._id, date })) {
       return res.status(409).json({ success: false, message: "Check-in is unavailable on a holiday or weekly off" });
     }
@@ -802,6 +1079,7 @@ exports.checkOut = async (req, res) => {
     const { employeeType, employee } = await employeeForUser(req);
     const now = new Date();
     const date = dateKeyInTimezone(now, settings.timezone);
+    assertEmploymentDate(employee, date, "Check-out date");
     const attendance = await StaffAttendance.findOne({
       ...tenant(req),
       academicYearId: academicYear._id,
@@ -836,6 +1114,8 @@ exports.getMyHr = async (req, res) => {
     const academicYear = ensureAcademicYear(req);
     const settings = await attendanceSettings(req);
     const { employeeType, employee } = await employeeForUser(req);
+    const joiningDate = employmentDateKey(employee.joiningDate || employee.teacherProfile?.joiningDate);
+    const leavingDate = employmentDateKey(employee.leavingDate || employee.teacherProfile?.leavingDate);
     const today = dateKeyInTimezone(new Date(), settings.timezone);
     const hasMonth = req.query.month !== undefined;
     const hasYear = req.query.year !== undefined;
@@ -884,7 +1164,12 @@ exports.getMyHr = async (req, res) => {
       const dayOff = daysOff.get(date) || null;
       return {
         date,
-        status: record?.status || (dayOff?.isHoliday ? "holiday" : dayOff?.isWeeklyOff ? "weekly_off" : null),
+        status: joiningDate && date < joiningDate
+          ? "not_joined"
+          : leavingDate && date > leavingDate
+            ? "left"
+            : record?.status || (dayOff?.isHoliday ? "holiday" : dayOff?.isWeeklyOff ? "weekly_off" : null),
+        employmentStatus: joiningDate && date < joiningDate ? "not_joined" : leavingDate && date > leavingDate ? "left" : "employed",
         checkIn: record?.checkIn || null,
         checkOut: record?.checkOut || null,
         dayOff,
@@ -892,7 +1177,14 @@ exports.getMyHr = async (req, res) => {
     });
     const balances = [];
     for (const leaveType of leaveTypes.filter((item) => item.applicableTo.includes(employeeType))) {
-      const balance = await leaveBalanceFor(req, { employeeType, employeeId: employee._id, leaveType, period });
+      const balance = await leaveBalanceFor(req, {
+        employeeType,
+        employeeId: employee._id,
+        leaveType,
+        period,
+        employee,
+        leaveSettings: settingsForLeave,
+      });
       balances.push({
         ...leaveType,
         balance: balance?.balance || 0,
@@ -900,6 +1192,10 @@ exports.getMyHr = async (req, res) => {
         accrued: balance?.accrued || 0,
         opening: balance?.opening || 0,
         adjusted: balance?.adjusted || 0,
+        prorated: Boolean(balance?.proratedFromDate),
+        prorationNote: balance?.proratedFromDate
+          ? `Prorated from joining date ${employmentDateKey(balance.proratedFromDate)}`
+          : "",
         adjustments: balance?.adjustments || [],
         legacyAdjustmentReason: balance?.legacyAdjustmentReason ||
           (!balance?.adjustments?.length ? balance?.adjustmentReason : ""),
@@ -917,10 +1213,12 @@ exports.getMyHr = async (req, res) => {
           designation: employee.teacherProfile?.designation || employee.designation ||
             (employeeType === "teacher" ? "Teacher" : "Staff"),
           department: employee.teacherProfile?.department || employee.department || "",
+          joiningDate: employee.teacherProfile?.joiningDate || employee.joiningDate || null,
+          leavingDate: employee.teacherProfile?.leavingDate || employee.leavingDate || null,
         },
         today,
-        todayRecord,
-        attendance,
+        todayRecord: isWithinEmployment(employee, today) ? todayRecord : null,
+        attendance: attendance.filter((record) => isWithinEmployment(employee, record.date)),
         calendarDays,
         attendanceMonth: { month, year },
         leaveRequests: requests,
@@ -1004,6 +1302,7 @@ exports.updateLeaveSettings = async (req, res) => {
     const before = settings.toObject();
     if (req.body.yearBasis !== undefined) settings.yearBasis = req.body.yearBasis;
     if (req.body.firstApprover !== undefined) settings.firstApprover = req.body.firstApprover;
+    if (req.body.prorateNewJoiners !== undefined) settings.prorateNewJoiners = Boolean(req.body.prorateNewJoiners);
     await settings.save();
     await writeAudit(req, {
       action: "leave_settings_updated",
@@ -1013,7 +1312,7 @@ exports.updateLeaveSettings = async (req, res) => {
       summary: "Updated leave settings",
       before,
       after: settings,
-      fields: ["yearBasis", "firstApprover"],
+      fields: ["yearBasis", "firstApprover", "prorateNewJoiners"],
     });
     return res.json({ success: true, data: settings });
   } catch (error) {
@@ -1042,6 +1341,9 @@ const createLeaveRequestForEmployee = async (req, employeeType, employee, reques
     const settings = await leaveSettingsFor(req);
     if (!parseDateKey(fromDate) || !parseDateKey(toDate) || fromDate > toDate || !String(reason || "").trim()) {
       throw Object.assign(new Error("Valid dates and a reason are required"), { status: 400 });
+    }
+    for (const date of dateRange(fromDate, toDate)) {
+      assertEmploymentDate(employee, date, "Leave date");
     }
     const isHalfDay = halfDay === true || halfDay === "true";
     if (isHalfDay && fromDate !== toDate) {
@@ -1072,7 +1374,9 @@ const createLeaveRequestForEmployee = async (req, employeeType, employee, reques
     if (overlap) {
       throw Object.assign(new Error(`${employee.name} already has a pending or approved leave request for these dates`), { status: 409 });
     }
-    const balance = await leaveBalanceFor(req, { employeeType, employeeId: employee._id, leaveType, period });
+    const balance = await leaveBalanceFor(req, {
+      employeeType, employeeId: employee._id, leaveType, period, employee, leaveSettings: settings,
+    });
     if (leaveType.paid && (!balance || balance.balance < days)) {
       throw Object.assign(new Error(`${employee.name}'s available leave balance is not enough for this request`), { status: 409 });
     }
@@ -1280,6 +1584,8 @@ exports.listLeaveBalances = async (req, res) => {
           employeeId: employee._id,
           leaveType,
           period,
+          employee,
+          leaveSettings,
         });
         data.push({
           _id: `${employee.employeeType}:${employee._id}:${leaveType._id}`,
@@ -1296,6 +1602,10 @@ exports.listLeaveBalances = async (req, res) => {
           year,
           opening: balance?.opening || 0,
           accrued: balance?.accrued || 0,
+          prorated: Boolean(balance?.proratedFromDate),
+          prorationNote: balance?.proratedFromDate
+            ? `Prorated from joining date ${employmentDateKey(balance.proratedFromDate)}`
+            : "",
           used: balance?.used || 0,
           adjusted: balance?.adjusted || 0,
           balance: balance?.balance || 0,
@@ -1358,11 +1668,16 @@ exports.decideLeaveRequest = async (req, res) => {
       if (overlap) return res.status(409).json({ success: false, message: "Another approved leave overlaps these dates" });
       const settings = await leaveSettingsFor(req);
       const period = leavePeriodFor(req, request.fromDate, settings);
+      for (const date of dateRange(request.fromDate, request.toDate)) {
+        assertEmploymentDate(employee, date, "Leave date");
+      }
       const balance = await leaveBalanceFor(req, {
         employeeType: request.employeeType,
         employeeId: request.employeeId,
         leaveType: request.leaveTypeId,
         period,
+        employee,
+        leaveSettings: settings,
       });
       const isUnpaid = !request.leaveTypeId.paid || request.leaveTypeId.name === "Unpaid";
       const debit = isUnpaid ? null : await LeaveBalance.findOneAndUpdate(
@@ -1614,11 +1929,19 @@ exports.exportAttendanceCsv = async (req, res) => {
     const month = String(req.query.month || "");
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return res.status(400).json({ success: false, message: "Month must use YYYY-MM" });
     const lastDay = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate();
-    const data = await StaffAttendance.find({
+    const [records, employees] = await Promise.all([StaffAttendance.find({
       ...tenant(req),
       academicYearId: ensureAcademicYear(req)._id,
       date: { $gte: `${month}-01`, $lte: `${month}-${String(lastDay).padStart(2, "0")}` },
-    }).sort({ date: 1 }).lean();
+    }).sort({ date: 1 }).lean(), getAllEmployees(req, false)]);
+    const employeeByKey = new Map(employees.map((employee) => [
+      `${employee.employeeType}:${employee._id}`,
+      employee,
+    ]));
+    const data = records.filter((record) => {
+      const employee = employeeByKey.get(`${record.employeeType}:${record.employeeId}`);
+      return employee && isWithinEmployment(employee, record.date);
+    });
     const lines = ["date,employeeType,employeeId,status,checkIn,checkOut,reason"];
     data.forEach((record) => {
       const values = [record.date, record.employeeType, record.employeeId, formatAttendanceStatus(record.status), record.checkIn?.toISOString() || "", record.checkOut?.toISOString() || "", record.reason || ""];
@@ -1643,7 +1966,7 @@ exports.getDashboardSummary = async (req, res) => {
   try {
     const settings = await attendanceSettings(req);
     const today = dateKeyInTimezone(new Date(), settings.timezone);
-    const [employees, records, pendingLeaves, leaveToday] = await Promise.all([
+    const [employees, records, pendingLeaves, leaveRequests] = await Promise.all([
       getAllEmployees(req, true),
       StaffAttendance.find({
         ...tenant(req),
@@ -1651,15 +1974,27 @@ exports.getDashboardSummary = async (req, res) => {
         date: today,
       }).lean(),
       LeaveRequest.countDocuments({ ...tenant(req), status: "pending" }),
-      LeaveRequest.countDocuments({ ...tenant(req), status: "approved", fromDate: { $lte: today }, toDate: { $gte: today } }),
+      LeaveRequest.find({ ...tenant(req), status: "approved", fromDate: { $lte: today }, toDate: { $gte: today } }).lean(),
     ]);
-    const presentToday = records.filter((record) => ["present", "late", "half_day"].includes(record.status)).length;
+    const employeeByKey = new Map(employees.map((employee) => [
+      `${employee.employeeType}:${employee._id}`,
+      employee,
+    ]));
+    const presentToday = records.filter((record) => {
+      const employee = employeeByKey.get(`${record.employeeType}:${record.employeeId}`);
+      return employee && isWithinEmployment(employee, today) &&
+        ["present", "late", "half_day"].includes(record.status);
+    }).length;
+    const onLeaveToday = leaveRequests.filter((request) => {
+      const employee = employeeByKey.get(`${request.employeeType}:${request.employeeId}`);
+      return employee && isWithinEmployment(employee, today);
+    }).length;
     return res.json({
       success: true,
       data: {
         totalEmployees: employees.length,
         presentToday,
-        onLeaveToday: leaveToday,
+        onLeaveToday,
         pendingLeaveRequests: pendingLeaves,
       },
     });

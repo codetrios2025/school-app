@@ -11,6 +11,7 @@ const staffSchema = new mongoose.Schema(
     designation: { type: String, trim: true, required: true, maxlength: 80 },
     department: { type: String, trim: true, maxlength: 80, default: "" },
     joiningDate: { type: Date, required: true },
+    leavingDate: { type: Date, default: null },
     photo: {
       originalName: { type: String, maxlength: 255 },
       filename: { type: String, maxlength: 100 },
