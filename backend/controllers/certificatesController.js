@@ -472,8 +472,10 @@ exports.reviewRequest = async (req, res) => {
     if (decision === "approve" && request.type === "transfer") {
       checks = await getCertificateChecks({ studentId: request.studentId, tenant });
       const feeCheck = checks.checks.find((check) => check.key === "fees");
-      if (!feeCheck.passed && (!isBranchAdmin(req.user) || String(req.body.overrideReason || "").trim().length < 5)) {
-        throwHttp("Pending fee dues block TC approval. A Branch Admin must provide an override reason.", 409, "FEE_DUES_BLOCK");
+      const libraryCheck = checks.checks.find((check) => check.key === "library");
+      if ((!feeCheck.passed || !libraryCheck.passed) &&
+          (!isBranchAdmin(req.user) || String(req.body.overrideReason || "").trim().length < 5)) {
+        throwHttp("Pending fees, books, or Library fines block TC approval. A Branch Admin must provide an override reason.", 409, "DUES_BLOCK");
       }
     }
     request.status = decision === "approve" ? "approved" : decision === "reject" ? "rejected" : "in_review";

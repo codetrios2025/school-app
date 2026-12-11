@@ -21,6 +21,15 @@ require("../models/PayrollRun");
 require("../models/PayrollSettings");
 require("../models/PayrollStatutorySettings");
 require("../models/SalaryComponent");
+require("../models/LibraryBook");
+require("../models/LibraryCopy");
+require("../models/LibrarySettings");
+require("../models/LibraryLoan");
+require("../models/LibraryReservation");
+require("../models/LibraryFine");
+require("../models/LibraryTransaction");
+require("../models/LibraryStocktake");
+require("../models/LibraryAccessionCounter");
 
 const STORAGE_ROOT = path.resolve(
   process.env.PRIVATE_STORAGE_DIR || path.join(__dirname, "..", "private-storage"),
@@ -70,6 +79,17 @@ const EXPORTS = {
     { model: "PayrollStatutorySettings", name: "payroll_statutory_settings" },
     { model: "SalaryComponent", name: "salary_components" },
   ],
+  library: [
+    { model: "LibraryBook", name: "books" },
+    { model: "LibraryCopy", name: "copies" },
+    { model: "LibrarySettings", name: "settings" },
+    { model: "LibraryLoan", name: "loans" },
+    { model: "LibraryReservation", name: "reservations" },
+    { model: "LibraryFine", name: "fines" },
+    { model: "LibraryTransaction", name: "transactions" },
+    { model: "LibraryStocktake", name: "stocktakes" },
+    { model: "LibraryAccessionCounter", name: "accession_counters" },
+  ],
 };
 const BACKUP_MODELS = [
   "AcademicYear", "AdmissionApplication", "AdmissionFollowUp", "AdmissionParent",
@@ -90,6 +110,9 @@ const BACKUP_MODELS = [
   "LeaveType", "LeaveBalance", "LeaveRequest", "LeaveSettings",
   "EmployeeSalary", "PayrollAdvance", "PayrollRun", "PayrollSettings",
   "PayrollStatutorySettings", "SalaryComponent",
+  "LibraryBook", "LibraryCopy", "LibrarySettings", "LibraryLoan",
+  "LibraryReservation", "LibraryFine", "LibraryTransaction",
+  "LibraryStocktake", "LibraryAccessionCounter",
   "User", "UserNotification", "Enquiry",
 ];
 const PRIVATE_COLLECTIONS = new Set(["dataoperationjobs"]);

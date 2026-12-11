@@ -211,7 +211,7 @@ test("TC issue blocks on fee dues and Branch Admin override leaves a complete au
       tenant,
       user: { id: objectId(), roleName: "Clerk", name: "Clerk" },
     })),
-    (error) => error.code === "FEE_DUES_BLOCK" && error.status === 409,
+    (error) => error.code === "DUES_BLOCK" && error.status === 409,
   );
   const seriesBeforeOverride = await withTenantContext(tenant, () =>
     CertificateNumberSeries.findOne({ ...tenant, type: "transfer" }).lean());

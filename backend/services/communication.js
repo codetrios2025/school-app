@@ -30,6 +30,7 @@ const notificationCategoryForAlert = (key = "") => {
   if (key.startsWith("classwork_")) return "assignment";
   if (key === "student_absent") return "attendance";
   if (key.startsWith("payroll_")) return "payroll";
+  if (key.startsWith("library_")) return "library";
   if (key.startsWith("staff_attendance_")) return "staff_attendance";
   if (key.startsWith("leave_request_")) return "leave";
   return "announcement";
@@ -49,6 +50,11 @@ const ALERT_DEFAULTS = {
   holiday_notice: { enabled: false, channels: ["inApp", "email"], body: "{schoolName} notice: {date}." },
   admission_enquiry_received_staff: { enabled: true, channels: ["inApp"], body: "A new admissions enquiry has been received." },
   payroll_payslip_ready: { enabled: true, channels: ["inApp"], body: "Your payslip for {month} is ready." },
+  library_due_tomorrow: { enabled: true, channels: ["inApp"], body: "{bookTitle} is due tomorrow, {memberName}." },
+  library_issued: { enabled: true, channels: ["inApp"], body: "{bookTitle} was issued and is due on {dueDate}." },
+  library_overdue: { enabled: true, channels: ["inApp"], body: "{bookTitle} is overdue, {memberName}." },
+  library_reservation_ready: { enabled: true, channels: ["inApp"], body: "{bookTitle} is ready to collect until {heldUntil}." },
+  library_fine_added: { enabled: true, channels: ["inApp"], body: "A library fine of {amount} was added for {bookTitle}." },
   admission_enquiry_received: { enabled: false, channels: ["email"], body: "Hello, we received the enquiry for {studentName}. We will contact you soon." },
   admission_visit_scheduled: { enabled: false, channels: ["email"], body: "A visit has been scheduled for {studentName} at {schoolName}." },
   admission_documents_pending: { enabled: false, channels: ["email"], body: "Documents are pending for {studentName}'s application to {schoolName}." },
@@ -91,7 +97,7 @@ const activeUserQuery = {
 };
 
 const renderTemplate = (body, variables = {}) =>
-  String(body || "").replace(/\{(studentName|className|date|amount|schoolName|employeeName|leaveType|remarks|month)\}/g, (_match, key) =>
+  String(body || "").replace(/\{(studentName|className|date|amount|schoolName|employeeName|leaveType|remarks|month|memberName|bookTitle|dueDate|heldUntil|message)\}/g, (_match, key) =>
     String(variables[key] ?? ""),
   );
 
@@ -610,11 +616,11 @@ const processDeliveryLog = async (log, {
         category: log.notificationCategory || "announcement",
         title: log.title,
         message: log.content,
-        link: log.announcementId
+        link: log.link || (log.announcementId
           ? ["parent", "student"].includes(String(log.recipientRole || "").toLowerCase())
             ? "/portal/notifications"
             : `/communication?announcement=${log.announcementId}`
-          : "",
+          : ""),
         organizationId: log.organizationId,
         branchId: log.branchId,
         io,
@@ -708,6 +714,7 @@ const queueAutomaticAlert = async ({
   variables = {},
   channels,
   externalOnly = false,
+  link = "",
   io = null,
 }) => {
   if (!recipients?.length) return { queued: 0, disabled: false };
@@ -784,6 +791,7 @@ const queueAutomaticAlert = async ({
         ...(address && { recipientAddress: address }),
         channel,
         notificationCategory: notificationCategoryForAlert(key),
+        link,
         title: announcement.title,
         content: body,
         status: "queued",
@@ -809,6 +817,7 @@ const queueAutomaticAlert = async ({
         recipientAddress: recipient.phone,
         channel,
         notificationCategory: notificationCategoryForAlert(key),
+        link,
         title: announcement.title,
         content: renderTemplate(alert.body || ALERT_DEFAULTS[key]?.body || "", {
           ...variables,

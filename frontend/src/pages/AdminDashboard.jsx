@@ -105,6 +105,34 @@ function PayrollSummaryCard() {
   );
 }
 
+function LibrarySummaryCards() {
+  const canViewLibrary = usePermission("library", "view");
+  const [summary, setSummary] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!canViewLibrary) return undefined;
+    let active = true;
+    API.get("/library/summary")
+      .then((response) => { if (active) setSummary(response.data.data); })
+      .catch((error) => {
+        if (active) notify.error(error.response?.data?.message || "Unable to load Library summary");
+      })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [canViewLibrary]);
+
+  if (!canViewLibrary) return null;
+  return (
+    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <Link to="/library"><StatCard label="Books issued today" value={summary?.issuedToday ?? 0} loading={loading} /></Link>
+      <Link to="/library?tab=circulation"><StatCard label="Due today" value={summary?.dueToday ?? 0} loading={loading} /></Link>
+      <Link to="/library?tab=circulation"><StatCard label="Overdue books" value={summary?.overdue ?? 0} loading={loading} /></Link>
+      <Link to="/library?tab=fines"><StatCard label="Fines collected this month" value={`₹${((summary?.finesCollectedThisMonthPaise || 0) / 100).toLocaleString("en-IN")}`} loading={loading} /></Link>
+    </div>
+  );
+}
+
 export default function AdminDashboard() {
   const user = useSelector((state) => state.auth.user);
   const [data, setData] = useState(null);
@@ -194,6 +222,7 @@ export default function AdminDashboard() {
 
           <StaffHRSummaryCards />
           <PayrollSummaryCard />
+          <LibrarySummaryCards />
           <UpcomingExamsCard />
           <UpcomingCalendarEventsCard />
 

@@ -72,6 +72,7 @@ test("platform seed is idempotent and preserves existing Super Admin edits", asy
   const first = await seedPlatform();
   const dashboard = stores.get("ModuleCatalog").get("dashboard");
   const payroll = stores.get("ModuleCatalog").get("payroll");
+  const library = stores.get("ModuleCatalog").get("library");
   const communication = stores.get("ModuleCatalog").get("communication");
   const events = stores.get("ModuleCatalog").get("events");
   const certificates = stores.get("ModuleCatalog").get("certificates");
@@ -95,13 +96,12 @@ test("platform seed is idempotent and preserves existing Super Admin edits", asy
       "dashboard", "classes", "subjects", "students", "teachers", "staff", "assignments",
       "attendance", "staff_attendance", "leave", "attendance_reports", "fees", "notifications", "settings",
       "roles", "academic_year", "exams", "timetable", "portal", "communication",
-      "audit_log", "backup_export", "admissions", "certificates", "id_cards", "payroll", "events",
+      "audit_log", "backup_export", "admissions", "certificates", "id_cards", "payroll", "library", "events",
     ],
   );
   assert.deepEqual(
     moduleDefinitions.filter(({ status }) => status === "coming_soon").map(({ key }) => key),
     [
-      "library",
       "transport",
     ],
   );
@@ -127,9 +127,11 @@ test("platform seed is idempotent and preserves existing Super Admin edits", asy
   assert.equal(stores.get("ModuleCatalog").get("timetable").status, "enabled");
   assert.equal(payroll.status, "enabled");
   assert.equal(payroll.comingSoon, false);
+  assert.equal(library.status, "enabled");
+  assert.equal(library.comingSoon, false);
   assert.equal(stores.get("PlatformRole").size, 3);
   assert.equal(stores.get("PlatformSystemSettings").size, 1);
-  assert.equal(stores.get("Role").size, 11);
+  assert.equal(stores.get("Role").size, 12);
   assert.equal(stores.get("PlatformSystemSettings").get("platform").defaultTrialDays, 14);
   assert.equal(stores.get("PlatformRole").get("super_admin").permissions[0], "*");
 });

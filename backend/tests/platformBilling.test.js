@@ -25,6 +25,7 @@ const ModuleCatalog = require("../models/ModuleCatalog");
 const controller = require("../controllers/platformController");
 const subscriptionController = require("../controllers/subscriptionController");
 const { buildInvoicePdf } = require("../utils/platformInvoicePdf");
+const { ALERT_DEFAULTS } = require("../services/communication");
 
 const responseStub = () => ({
   statusCode: null,
@@ -269,7 +270,7 @@ test("organization onboarding creates trial and active subscriptions with finite
   });
   assert.equal(createdSubscriptions.length, 2);
   assert.equal(createdCommunicationTemplates.length, 6);
-  assert.equal(createdCommunicationAlerts.length, 46);
+  assert.equal(createdCommunicationAlerts.length, Object.keys(ALERT_DEFAULTS).length * 2);
   assert.ok(createdSubscriptions[0].startDate.getTime() >= now.getTime());
   assert.equal(createdAcademicYears.length, 2);
   assert.deepEqual(
@@ -596,7 +597,7 @@ test("enabling Communication for a plan or organization seeds every existing bra
     String(filter.organizationId) === planOrganizationId && String(filter.branchId) === branchId));
   assert.ok(seededTemplates.slice(3).every((filter) =>
     String(filter.organizationId) === overrideOrganizationId && String(filter.branchId) === branchId));
-  assert.equal(seededAlerts.length, 46);
+  assert.equal(seededAlerts.length, Object.keys(ALERT_DEFAULTS).length * 2);
 });
 
 test("organization admins can see their invoices and payment instructions", async () => {

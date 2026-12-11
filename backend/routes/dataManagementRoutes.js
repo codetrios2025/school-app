@@ -14,11 +14,11 @@ const dataCreate = [authorize("backup_export", "create"), requireModule("backup_
 const dataEdit = [authorize("backup_export", "edit"), requireModule("backup_export")];
 const dataDelete = [authorize("backup_export", "delete"), requireModule("backup_export")];
 const exportCreate = [
-  (req, res, next) => (req.body?.dataset === "payroll"
-    ? authorize("payroll", "export")(req, res, next)
+  (req, res, next) => (["payroll", "library"].includes(req.body?.dataset)
+    ? authorize(req.body.dataset, "export")(req, res, next)
     : authorize("backup_export", "create")(req, res, next)),
-  (req, res, next) => (req.body?.dataset === "payroll"
-    ? requireModule("payroll")(req, res, next)
+  (req, res, next) => (["payroll", "library"].includes(req.body?.dataset)
+    ? requireModule(req.body.dataset)(req, res, next)
     : requireModule("backup_export")(req, res, next)),
 ];
 const auditFilterValidators = [

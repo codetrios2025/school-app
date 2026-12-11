@@ -58,6 +58,8 @@ import StaffAttendancePage from "../pages/StaffAttendancePage";
 import LeavePage from "../pages/LeavePage";
 import MyHRPage from "../pages/MyHRPage";
 import PayrollPage from "../pages/PayrollPage";
+import LibraryPage from "../pages/LibraryPage";
+import MyLibraryPage from "../pages/MyLibraryPage";
 
 export default function AppRoutes() {
   const dispatch = useDispatch();
@@ -122,6 +124,14 @@ export default function AppRoutes() {
                 : <PermissionRoute module="portal" action="view" roles={["student", "parent"]}><PortalPage page={page} title={label} /></PermissionRoute>}
           />
         ))}
+        <Route
+          path="/portal/library"
+          element={
+            <PermissionRoute module="portal" action="view" roles={["student", "parent"]}>
+              <MyLibraryPage />
+            </PermissionRoute>
+          }
+        />
       </Route>
       <Route element={<DashboardLayout />}>
         <Route
@@ -257,6 +267,22 @@ export default function AppRoutes() {
           element={
             <PermissionRoute module="payroll" action="view">
               <PayrollPage />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/library"
+          element={
+            <PermissionRoute module="library" action="view">
+              <LibraryPage />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/my-library"
+          element={
+            <PermissionRoute module="portal" action="view" roles={["teacher", "staff"]}>
+              <MyLibraryPage />
             </PermissionRoute>
           }
         />

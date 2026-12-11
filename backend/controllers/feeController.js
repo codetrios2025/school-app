@@ -9,10 +9,73 @@ const AcademicYear = require("../models/AcademicYear");
 const StudentEnrollment = require("../models/StudentEnrollment");
 const ParentStudentLink = require("../models/ParentStudentLink");
 const FeeConcession = require("../models/FeeConcession");
+const LibraryFine = require("../models/LibraryFine");
+const LibraryTransaction = require("../models/LibraryTransaction");
 const { calculateFeeAmounts, selectFeeConcession } = require("../services/feeConcessions");
 const { createUserNotifications } = require("../services/userNotifications");
 
 const toMinorUnits = (amount) => Math.round(Number(amount) * 100);
+
+const settleLinkedLibraryFine = async (req, fee) => {
+  if (!fee.libraryFineId) return;
+  const paidMinor = fee.payments.reduce(
+    (sum, payment) => sum + toMinorUnits(payment.amount),
+    0,
+  );
+  if (paidMinor < toMinorUnits(fee.amount)) return;
+  const filter = {
+    _id: fee.libraryFineId,
+    organizationId: req.user.organizationId,
+    branchId: req.user.branchId || null,
+    feeId: fee._id,
+  };
+  const fine = await LibraryFine.findOneAndUpdate(
+    {
+      ...filter,
+      status: "invoiced",
+    },
+    {
+      $set: {
+        status: "paid",
+        collectedAt: new Date(),
+        collectedBy: req.user.id,
+      },
+    },
+    { returnDocument: "after" },
+  ) || await LibraryFine.findOne({ ...filter, status: "paid" });
+  if (!fine) return;
+  const existingTransaction = await LibraryTransaction.exists({
+    organizationId: fine.organizationId,
+    branchId: fine.branchId,
+    sourceFeeId: fee._id,
+  });
+  if (existingTransaction) return;
+  await LibraryTransaction.create({
+    organizationId: fine.organizationId,
+    branchId: fine.branchId,
+    academicYearId: fee.academicYearId || null,
+    kind: "fine_paid",
+    loanId: fine.loanId,
+    bookId: fine.bookId,
+    copyId: fine.copyId,
+    fineId: fine._id,
+    sourceFeeId: fee._id,
+    memberType: fine.memberType,
+    memberId: fine.memberId,
+    memberName: fine.memberName,
+    amountPaise: fine.amountPaise,
+    reason: "Collected through Fees invoice",
+    createdBy: req.user.id,
+  }).catch(async (error) => {
+    if (error.code !== 11000) throw error;
+    const concurrent = await LibraryTransaction.exists({
+      organizationId: fine.organizationId,
+      branchId: fine.branchId,
+      sourceFeeId: fee._id,
+    });
+    if (!concurrent) throw error;
+  });
+};
 
 const getFeeStatus = (fee, paidAmount, balance) => {
   if (balance <= 0) return "paid";
@@ -888,6 +951,7 @@ exports.recordPayment = async (req, res) => {
     });
 
     await fee.save();
+    await settleLinkedLibraryFine(req, fee);
 
     const populatedFee = await Fee.findById(fee._id)
       .populate({
@@ -1066,6 +1130,7 @@ exports.reviewPaymentSubmission = async (req, res) => {
     submission.reviewedAt = new Date();
     submission.reviewNote = reviewNote;
     await fee.save();
+    if (reviewStatus === "approved") await settleLinkedLibraryFine(req, fee);
 
     const recipientIds = await getFeeContactUserIds(fee.studentId);
     const decisionText =

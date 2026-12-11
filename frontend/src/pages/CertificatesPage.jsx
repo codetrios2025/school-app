@@ -480,17 +480,28 @@ export default function CertificatesPage({ portal = false }) {
                 ].map(([field, label, type]) => (
                   <Input key={field} label={label} type={type} value={tcDetails[field] || active.tcDetails?.[field] || ""} disabled={active.status === "issued"} onChange={(event) => setTcDetails((current) => ({ ...current, [field]: event.target.value }))} />
                 ))}
-                {isBranchAdmin && <Input label="Fee dues override reason" value={overrideReason} onChange={(event) => setOverrideReason(event.target.value)} />}
+                {isBranchAdmin && <Input label="Pending dues override reason" value={overrideReason} onChange={(event) => setOverrideReason(event.target.value)} />}
               </PremiumCard>
             )}
             {!portal && active.type === "transfer" && (
               <PremiumCard className="space-y-3">
                 <h3 className="font-semibold text-[var(--color-text)]">Pre-approval checks</h3>
                 {checks.map((check) => (
-                  <p key={check.key} className="flex items-start gap-2 text-sm">
-                    <span className={check.passed ? "text-success" : "text-danger"} aria-hidden="true">{check.passed ? "✓" : "!"}</span>
-                    <span><strong>{check.label}</strong> — {check.details}</span>
-                  </p>
+                  <div key={check.key} className="text-sm">
+                    <p className="flex items-start gap-2">
+                      <span className={check.passed ? "text-success" : "text-danger"} aria-hidden="true">{check.passed ? "✓" : "!"}</span>
+                      <span><strong>{check.label}</strong> — {check.details}</span>
+                    </p>
+                    {check.pendingBooks?.length > 0 && (
+                      <ul className="ml-6 mt-1 list-disc space-y-1 text-muted">
+                        {check.pendingBooks.map((book) => (
+                          <li key={`${book.accessionNumber}-${book.title}`}>
+                            {book.title}{book.accessionNumber ? ` · ${book.accessionNumber}` : ""}{book.dueAt ? ` · due ${new Date(book.dueAt).toLocaleDateString()}` : ""}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
                 ))}
                 {!checks.length && <p className="text-sm text-muted">Checks load when you open this request.</p>}
               </PremiumCard>

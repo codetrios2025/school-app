@@ -39,6 +39,7 @@ const auditModule = (modelName) => {
   if (/TeacherAssignment|Assignment|Classwork|PortalAssignment/i.test(modelName)) return "assignments";
   if (/Attendance/i.test(modelName)) return "attendance";
   if (/Fee|Payment|Concession/i.test(modelName)) return "fees";
+  if (/Library/i.test(modelName)) return "library";
   if (/Exam|Mark|Result|Grading/i.test(modelName)) return "exams";
   if (/Role|Permission/i.test(modelName)) return "roles";
   if (/Branch/i.test(modelName)) return "branches";

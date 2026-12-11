@@ -82,6 +82,12 @@ const feeSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       default: null,
     },
+    libraryFineId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "LibraryFine",
+      default: null,
+      index: true,
+    },
     title: {
       type: String,
       required: true,

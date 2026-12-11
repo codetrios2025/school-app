@@ -13,9 +13,12 @@ const ParentPreference = require("../models/ParentPreference");
 const controller = require("../controllers/communicationController");
 const { withTenantContext } = require("../plugins/tenantScope");
 const {
+  ALERT_DEFAULTS,
   ensureCommunicationDefaults,
   ensureCommunicationDefaultsForOrganization,
 } = require("../services/communication");
+const alertCount = Object.keys(ALERT_DEFAULTS).length;
+const enabledAlertCount = Object.values(ALERT_DEFAULTS).filter(({ enabled }) => enabled).length;
 
 const response = () => ({
   statusCode: 200,
@@ -113,10 +116,10 @@ test("defaults upsert safely under tenant context and remain unique across branc
     ensureCommunicationDefaults(organizationId, branchId));
   const [first, concurrent] = await Promise.all([scopedEnsure(), scopedEnsure()]);
   assert.equal(first.templates.length, 3);
-  assert.equal(first.alerts.length, 23);
+  assert.equal(first.alerts.length, alertCount);
   assert.deepEqual(first.alerts.find(({ key }) => key === "admission_enquiry_received_staff").channels, ["inApp"]);
   assert.equal(concurrent.alerts.find(({ key }) => key === "student_absent").enabled, true);
-  assert.equal(concurrent.alerts.filter(({ enabled }) => enabled).length, 9);
+  assert.equal(concurrent.alerts.filter(({ enabled }) => enabled).length, enabledAlertCount);
 
   await ensureCommunicationDefaults(organizationId, branchId);
   await ensureCommunicationDefaultsForOrganization(organizationId);
@@ -132,20 +135,20 @@ test("defaults upsert safely under tenant context and remain unique across branc
     assert.equal(tenantTemplates.length, 3, JSON.stringify(tenantTemplates.map(({ name, channel, branchId }) => ({
       name, channel, branchId,
     }))));
-    assert.equal(await CommunicationAlertSetting.countDocuments(tenantFilter(identity)), 23);
+    assert.equal(await CommunicationAlertSetting.countDocuments(tenantFilter(identity)), alertCount);
     assert.equal(
       await CommunicationAlertSetting.countDocuments({
         ...tenantFilter(identity),
         enabled: true,
       }),
-      9,
+      enabledAlertCount,
     );
   }
 
   assert.equal(await CommunicationTemplate.countDocuments({ organizationId }), 6);
-  assert.equal(await CommunicationAlertSetting.countDocuments({ organizationId }), 46);
+  assert.equal(await CommunicationAlertSetting.countDocuments({ organizationId }), alertCount * 2);
   assert.equal(await CommunicationTemplate.countDocuments({ organizationId: otherOrganizationId }), 3);
-  assert.equal(await CommunicationAlertSetting.countDocuments({ organizationId: otherOrganizationId }), 23);
+  assert.equal(await CommunicationAlertSetting.countDocuments({ organizationId: otherOrganizationId }), alertCount);
 
   const getRequest = (tenant) => ({ user: tenant });
   const templateResponse = response();
@@ -157,7 +160,7 @@ test("defaults upsert safely under tenant context and remain unique across branc
   assert.equal(templateResponse.statusCode, 200);
   assert.equal(templateResponse.body.data.length, 3);
   assert.equal(alertResponse.statusCode, 200);
-  assert.equal(alertResponse.body.data.length, 23);
+  assert.equal(alertResponse.body.data.length, alertCount);
 
   const adminUser = { organizationId, branchId, roleName: "Org Admin" };
   const updateResponse = response();

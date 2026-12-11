@@ -12,6 +12,8 @@ const CertificateNumberSeries = require("../models/CertificateNumberSeries");
 const CertificateRequest = require("../models/CertificateRequest");
 const CertificateTemplate = require("../models/CertificateTemplate");
 const Fee = require("../models/Fee");
+const LibraryFine = require("../models/LibraryFine");
+const LibraryLoan = require("../models/LibraryLoan");
 const SchoolSettings = require("../models/SchoolSettings");
 const Student = require("../models/Student");
 const StudentEnrollment = require("../models/StudentEnrollment");
@@ -92,7 +94,7 @@ const formatDate = (value) => {
 };
 
 const getCertificateChecks = async ({ studentId, tenant }) => {
-  const [student, fees, attendanceRows, settings] = await Promise.all([
+  const [student, fees, attendanceRows, settings, pendingLibraryLoans, libraryFines] = await Promise.all([
     Student.findOne({ _id: studentId, ...branchFilter(tenant) }).select("classId").lean(),
     Fee.find({ studentId, ...tenantFilter(tenant) }).select("amount payments").lean(),
     Attendance.find({
@@ -102,6 +104,18 @@ const getCertificateChecks = async ({ studentId, tenant }) => {
       "records.studentId": studentId,
     }).select("records").lean(),
     SchoolSettings.findOne({ organizationId: tenant.organizationId, branchId: tenant.branchId }).select("schoolName").lean(),
+    LibraryLoan.find({
+      ...branchFilter(tenant),
+      memberType: "student",
+      memberId: studentId,
+      status: "issued",
+    }).populate("bookId", "title").populate("copyId", "accessionNumber").lean(),
+    LibraryFine.find({
+      ...branchFilter(tenant),
+      memberType: "student",
+      memberId: studentId,
+      status: { $in: ["unpaid", "invoiced"] },
+    }).select("amountPaise").lean(),
   ]);
   if (!student) throwHttp("Student not found in this branch.", 404);
   const outstanding = fees.reduce((sum, fee) => {
@@ -118,6 +132,12 @@ const getCertificateChecks = async ({ studentId, tenant }) => {
     }
   }
   const attendancePercentage = marked ? Math.round((present / marked) * 10000) / 100 : null;
+  const libraryFinePaise = libraryFines.reduce((sum, fine) => sum + fine.amountPaise, 0);
+  const libraryPassed = pendingLibraryLoans.length === 0 && libraryFinePaise === 0;
+  const libraryDetails = [
+    pendingLibraryLoans.length ? `${pendingLibraryLoans.length} book(s) not returned` : "",
+    libraryFinePaise ? `Unpaid Library fines: ₹${(libraryFinePaise / 100).toFixed(2)}` : "",
+  ].filter(Boolean).join("; ");
   return {
     student,
     schoolName: settings?.schoolName || "",
@@ -133,9 +153,15 @@ const getCertificateChecks = async ({ studentId, tenant }) => {
       {
         key: "library",
         label: "Library dues",
-        passed: true,
-        enabled: false,
-        details: "Disabled until the Library module is available",
+        passed: libraryPassed,
+        enabled: true,
+        pendingBooks: pendingLibraryLoans.map((loan) => ({
+          title: loan.bookId?.title || "Library book",
+          accessionNumber: loan.copyId?.accessionNumber || "",
+          dueAt: loan.dueAt,
+        })),
+        amount: Math.round(libraryFinePaise) / 100,
+        details: libraryPassed ? "No pending books or Library fines" : libraryDetails,
       },
       {
         key: "other",
@@ -304,9 +330,10 @@ const issueCertificate = async ({ requestId, tenant, user, tcDetails = {}, overr
       if (request.status !== "approved") throwHttp("Approve the request before issuing a certificate.", 409);
       const checks = await getCertificateChecksForRequest({ request, tenant });
       const feeCheck = checks.checks.find((check) => check.key === "fees");
-      if (request.type === "transfer" && !feeCheck.passed) {
+      const libraryCheck = checks.checks.find((check) => check.key === "library");
+      if (request.type === "transfer" && (!feeCheck.passed || !libraryCheck.passed)) {
         if (user.roleName !== "Branch Admin" || String(overrideReason).trim().length < 5) {
-          throwHttp("Pending fee dues block a Transfer Certificate. A Branch Admin must provide an override reason.", 409, "FEE_DUES_BLOCK");
+          throwHttp("Pending fees, books, or Library fines block a Transfer Certificate. A Branch Admin must provide an override reason.", 409, "DUES_BLOCK");
         }
       }
       const validation = {

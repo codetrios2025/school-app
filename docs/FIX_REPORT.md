@@ -457,3 +457,33 @@ Payroll calculation/status tests passed (8/8); focused frontend regression tests
 ### Payroll item and calculation TypeErrors
 
 The one-time-item subdocument enabled timestamps, causing the global tenant and audit plugins to treat it as a top-level model. On saving the payroll run, the audit hook called `findOne` on an `EmbeddedDocument`, causing the reported TypeError. The subdocument now opts out of tenant scoping and model-level audit hooks while retaining timestamps; the parent PayrollRun remains audited. The item endpoint also initializes an absent item list and rejects malformed stored lists, and calculation validates item/component arrays and tolerates null optional professional-tax slabs. TypeError logs include source frames only, not request or salary data. The schema regression test plus payroll calculation/status tests passed (10/10).
+
+### Library module
+
+The branch had no enabled Library module, branch-scoped catalog/circulation records, or permissioned staff and member views. Added the Librarian role template and Library module access, branch-scoped catalog, copy accession allocation, CSV preview/import, circulation, renewals, returns, fines, reservations, labels and issue-slip PDFs, stock verification, date-filtered CSV reports, and member self-service. Reserved copies now appear in the Librarian queue and can be issued only to their reserved member. Active-enrollment checks include promoted students; parent portal results remain limited to linked children and active enrollment. Due-tomorrow and overdue alerts now run through the scheduled Communication worker. Fully paid Library fine invoices synchronize the Library fine and append an immutable transaction.
+
+The Library integration also registers datasets for export/backup, adds dashboard summaries, and enforces pending-book/fine checks in Transfer Certificates. It uses existing shared UI components and theme tokens; no design-system components or tokens were changed.
+
+The portal follow-up prevents issuing a second copy of the same title to a member by default, with a branch setting to opt in to multiple copies. Issue and reservation creation serialize through a unique per-member guard within MongoDB transactions, and copy claims remain conditional to prevent double issue. Portal reservations reject titles already held by the member, return their queue position, can be cancelled by the member or linked parent, and expired/cancelled holds are handed to the next queued member. My Library now opens on Browse books with summary cards, responsive shared tabs, catalog filters, child switching, per-title reservation eligibility, pickup deadlines, and cancellation.
+
+#### Focused verification
+
+```powershell
+# backend (from backend/)
+node --test tests\libraryRules.test.js tests\rolePermissions.test.js tests\platformSeed.test.js
+node --check controllers\libraryController.js
+node --check controllers\feeController.js
+node --check routes\libraryRoutes.js
+node --check models\LibraryTransaction.js
+node --check server.js
+
+# frontend (from frontend/)
+npm test -- src\pages\LibraryPage.test.jsx src\pages\MyLibraryPage.test.jsx
+npx eslint src\pages\LibraryPage.jsx src\pages\MyLibraryPage.jsx src\pages\LibraryPage.test.jsx src\pages\MyLibraryPage.test.jsx
+npm run build
+
+# repository
+git diff --check
+```
+
+Latest verification: Library UI tests passed (10/10), Library rules tests passed (7/7), changed Library frontend files passed ESLint, backend syntax checks passed, and the production frontend build passed. The build reported existing Browserslist data-age and large-chunk warnings. Earlier full backend/frontend suites passed serially (235/235 and 81/81); repository-wide frontend ESLint still reports existing errors in unrelated attendance, notification, and staff files, which were not changed for this Library task.

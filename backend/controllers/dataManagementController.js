@@ -183,11 +183,12 @@ const datasetPermission = {
   admissions_applications: "admissions:export",
   admissions_followups: "admissions:export",
   payroll: "payroll:export",
+  library: "library:export",
 };
 
 exports.createExport = async (req, res) => {
   const { dataset, format = "csv", branchId, academicYearId, classId } = req.body || {};
-  if (dataset !== "payroll" && !assertAdminRole(req, res)) return;
+  if (!["payroll", "library"].includes(dataset) && !assertAdminRole(req, res)) return;
   if (!Object.prototype.hasOwnProperty.call(EXPORTS, dataset)) {
     return res.status(400).json({ success: false, message: "Choose a supported export dataset" });
   }
@@ -210,7 +211,7 @@ exports.createExport = async (req, res) => {
     return res.status(403).json({ success: false, message: `You do not have export permission for ${dataset.replace(/_/g, " ")}` });
   }
   const resolvedBranch = isBranchAdmin(req.user) ||
-      (dataset === "payroll" && !isOrgAdmin(req.user))
+      (["payroll", "library"].includes(dataset) && !isOrgAdmin(req.user))
     ? req.user.branchId
     : await assertOwnBranch(req, branchId);
   if (resolvedBranch === false) {

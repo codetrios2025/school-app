@@ -34,7 +34,7 @@ const runAuthorization = (middleware, user) => {
 };
 
 test("system roles use valid permissions and Accountant has scoped payroll access", () => {
-  assert.equal(SYSTEM_ROLE_DEFINITIONS.length, 13);
+  assert.equal(SYSTEM_ROLE_DEFINITIONS.length, 14);
   assert.ok(SYSTEM_ROLE_DEFINITIONS.some((role) => role.name === "Branch Admin"));
   for (const role of SYSTEM_ROLE_DEFINITIONS) {
     for (const permission of role.permissions) {
@@ -48,7 +48,7 @@ test("system roles use valid permissions and Accountant has scoped payroll acces
   );
   assert.ok(accountant.permissions.length > 0);
   assert.ok(accountant.permissions.every(({ module, action }) =>
-    module === "fees" || (module === "events" && action === "view") ||
+    module === "dashboard" && action === "view" || module === "fees" || (module === "events" && action === "view") ||
       (module === "academic_year" && action === "view") ||
       module === "payroll" ||
       (module === "staff_attendance" && ["view", "export"].includes(action)),
@@ -65,11 +65,14 @@ test("system roles use valid permissions and Accountant has scoped payroll acces
   const admissionOfficer = SYSTEM_ROLE_DEFINITIONS.find((role) => role.name === "Admission Officer");
   const clerk = SYSTEM_ROLE_DEFINITIONS.find((role) => role.name === "Clerk");
   const teacher = SYSTEM_ROLE_DEFINITIONS.find((role) => role.name === "Teacher");
+  const librarian = SYSTEM_ROLE_DEFINITIONS.find((role) => role.name === "Librarian");
   const admin = SYSTEM_ROLE_DEFINITIONS.find((role) => role.name === "Admin");
   assert.ok(admissionOfficer.permissions.some(({ module, action }) => module === "admissions" && action === "create"));
   assert.ok(clerk.permissions.some(({ module, action }) => module === "certificates" && action === "create"));
   assert.ok(clerk.permissions.some(({ module, action }) => module === "id_cards" && action === "create"));
   assert.equal(teacher.permissions.some(({ module }) => module === "admissions"), false);
+  assert.equal(teacher.permissions.some(({ module }) => module === "library"), false);
+  assert.ok(librarian.permissions.some(({ module, action }) => module === "library" && action === "view"));
   assert.equal(admin.permissions.some(({ module }) => module === "payroll"), false);
   assert.equal(principal.permissions.some(({ module }) => module === "payroll"), false);
   assert.ok(accountant.permissions.some(({ module, action }) => module === "payroll" && action === "export"));
@@ -79,6 +82,38 @@ test("system roles use valid permissions and Accountant has scoped payroll acces
     assert.ok(role.permissions.some(({ module, action }) => module === "backup_export" && action === "create"));
   }
   assert.equal(principal.permissions.some(({ module }) => ["audit_log", "backup_export"].includes(module)), false);
+});
+
+test("teachers and parents cannot access staff Library APIs", () => {
+  for (const roleName of ["Teacher", "Parent"]) {
+    const role = SYSTEM_ROLE_DEFINITIONS.find((item) => item.name === roleName);
+    const result = runAuthorization(authorize("library", "view"), {
+      userType: "tenant",
+      role: SYSTEM_ROLE_TO_LEGACY_ROLE[roleName],
+      permissions: role.permissions,
+    });
+
+    test("Library staff permissions are plan-gated and Librarian has full module access", () => {
+      const librarian = SYSTEM_ROLE_DEFINITIONS.find((item) => item.name === "Librarian");
+      assert.ok(librarian.permissions.some(({ module, action }) => module === "library" && action === "export"));
+      const allowed = runAuthorization(authorize("library", "create"), {
+        userType: "tenant",
+        role: SYSTEM_ROLE_TO_LEGACY_ROLE.Librarian,
+        roleName: "Librarian",
+        permissions: librarian.permissions,
+        moduleAvailability: { library: true },
+      });
+      assert.equal(allowed.nextCalled, true);
+      const unavailable = runAuthorization(requireModule("library"), {
+        userType: "tenant",
+        moduleAvailability: { library: false },
+      });
+      assert.equal(unavailable.statusCode, 403);
+      assert.equal(unavailable.body.code, "MODULE_NOT_INCLUDED");
+    });
+    assert.equal(result.statusCode, 403);
+    assert.equal(result.nextCalled, false);
+  }
 });
 
 test("Super Admin receives every current permission, including portal and roles", () => {
