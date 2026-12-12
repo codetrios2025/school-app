@@ -112,6 +112,7 @@ app.use("/api/staff", require("./routes/staffRoutes"));
 app.use("/api/staff-hr", require("./routes/staffHrRoutes"));
 app.use("/api/payroll", require("./routes/payrollRoutes"));
 app.use("/api/library", require("./routes/libraryRoutes"));
+app.use("/api/transport", require("./routes/transportRoutes"));
 app.use("/api/attendance", require("./routes/attendanceRoutes"));
 app.use("/api/reports", require("./routes/reportRoutes"));
 app.use("/api/notifications", require("./routes/notificationRoutes"));
@@ -194,6 +195,7 @@ const startServer = async () => {
   const { runFollowUpReminders } = require("./services/admissions");
   const { applyDueTransferCertificateLeaves } = require("./services/certificates");
   const { runDailyAlerts: runLibraryDailyAlerts } = require("./controllers/libraryController");
+  const { runDailyTransportAlerts } = require("./services/transportAlerts");
   const admissionsFollowUpWorker = setInterval(async () => {
     try {
       await runFollowUpReminders({ io });
@@ -218,6 +220,14 @@ const startServer = async () => {
     }
   }, 60 * 60 * 1000);
   libraryAlertWorker.unref();
+  const transportAlertWorker = setInterval(async () => {
+    try {
+      await runDailyTransportAlerts({ io });
+    } catch (error) {
+      console.error("Transport alerts worker failed:", error.message);
+    }
+  }, 60 * 60 * 1000);
+  transportAlertWorker.unref();
   runDailyCommunicationAlerts().catch((error) => {
     console.error("Initial daily communication alerts failed:", error.message);
   });
@@ -229,6 +239,9 @@ const startServer = async () => {
   });
   runLibraryDailyAlerts({ io }).catch((error) => {
     console.error("Initial Library alerts worker failed:", error.message);
+  });
+  runDailyTransportAlerts({ io }).catch((error) => {
+    console.error("Initial Transport alerts worker failed:", error.message);
   });
   server.listen(PORT, () => {
     console.log(`🚀 Server running on port ${PORT}`);

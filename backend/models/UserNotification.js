@@ -25,6 +25,7 @@ const userNotificationSchema = new mongoose.Schema(
         "leave",
         "payroll",
         "library",
+        "transport",
         "staff_attendance",
         "system",
       ],

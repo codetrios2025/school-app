@@ -487,3 +487,45 @@ git diff --check
 ```
 
 Latest verification: Library UI tests passed (10/10), Library rules tests passed (7/7), changed Library frontend files passed ESLint, backend syntax checks passed, and the production frontend build passed. The build reported existing Browserslist data-age and large-chunk warnings. Earlier full backend/frontend suites passed serially (235/235 and 81/81); repository-wide frontend ESLint still reports existing errors in unrelated attendance, notification, and staff files, which were not changed for this Library task.
+
+### Transport module
+
+The application had no Transport module, branch-scoped data models, or Transport role. Added the enabled Transport catalog module, a Transport Manager role template, tenant-scoped vehicle/staff-profile/stop/route/fee-plan/assignment/trip/change-request/settings/maintenance/fuel/incident records, and permission-gated management and member portal APIs. Assignment writes serialize through a per-member guard and a MongoDB transaction; the API verifies active membership/enrollment, route-stop membership, shift conflicts, vehicle capacity, and expired vehicle/driver documents. Student transport invoices use the existing Fees module and concession snapshots. The route sheet, assignment CSV, member portal, change requests, trips, operations, document alert worker, dashboard summaries, TC dues checks, audit entries, and export/backup datasets are wired to the existing platform services.
+
+The manager and My Transport pages use the existing shared UI components and theme tokens. The existing design system was not changed. Stopping an assignment and issuing a Transfer Certificate now prorate first/last billing periods when enabled and cancel unpaid future transport invoices; invoices with payments are left unchanged.
+
+Focused regression coverage was added for assignment shift/date overlap, capacity override reasons, fee period proration (including a Dec 16 start), and document expiry-day behavior. Role and module seed tests were updated for the Transport Manager and enabled catalog entry.
+
+#### Transport verification checklist
+
+- [x] Transport catalog entry is enabled and included in default module availability.
+- [x] Transport Manager is seeded and has Transport permissions.
+- [x] Tenant-scoped models, guarded routes, member portal filtering, and private vehicle-document endpoints are registered.
+- [x] Fees are represented as existing Fee invoices; no separate payment ledger is introduced.
+- [x] TC checklist includes transport dues and stops assignments on effective departure.
+- [x] Audit, backup, export, dashboard, alert worker, route-sheet, and CSV integrations are registered.
+- [x] Focused Transport rules tests and complete backend test suite pass.
+- [ ] Full HTTP integration coverage for concurrent assignments, invoices, portal authorization/tenant isolation, TC dues, and document alerts remains to be added.
+- [ ] Promotion carry-over, bulk assignment, trip-attendance reporting/UI, full report coverage, and accounting adjustments for already-paid invoices remain incomplete.
+
+#### Focused verification
+
+```powershell
+# backend (from backend/)
+npm test
+node --test tests\transportRules.test.js tests\rolePermissions.test.js tests\platformSeed.test.js
+node --check controllers\transportController.js
+node --check services\certificates.js
+node --check services\transportRules.js
+node --check routes\transportRoutes.js
+
+# frontend (from frontend/)
+npm test
+npx eslint src\pages\TransportPage.jsx src\pages\MyTransportPage.jsx src\Routing\AppRoute.jsx src\layouts\Sidebar\Sidebar.jsx src\pages\AdminDashboard.jsx
+npm run build
+
+# repository
+git diff --check
+```
+
+Final verification: backend tests passed (243/243), focused Transport/role/seed tests passed (23/23), the existing tenant workflow E2E passed, frontend tests passed (90/90), changed-file ESLint passed, production build passed, and `git diff --check` passed. The build reports the repository's existing stale Browserslist data and large JavaScript chunk warnings. A concurrent frontend run under backend test load hit unrelated test timeouts; rerunning the frontend suite alone passed all 90 tests.

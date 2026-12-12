@@ -26,6 +26,7 @@ const MODULES = [
   "leave",
   "payroll",
   "library",
+  "transport",
   "attendance_reports",
   "fees",
   "academic_year",
@@ -88,6 +89,7 @@ const leadershipModules = [
   "admissions",
   "certificates",
   "library",
+  "transport",
   "id_cards",
   "notifications",
   "notifications_inbox",
@@ -221,6 +223,14 @@ const SYSTEM_ROLE_DEFINITIONS = [
     ],
   },
   {
+    name: "Transport Manager",
+    description: "Manage vehicles, routes, assignments, trips, and transport reports for the assigned branch.",
+    permissions: [
+      ...permissionsFor({ dashboard: ["view"] }),
+      ...fullAccess(["transport"]),
+    ],
+  },
+  {
     name: "Student",
     description: "Student self-service access.",
     permissions: permissionsFor({
@@ -269,6 +279,7 @@ const SYSTEM_ROLE_TO_LEGACY_ROLE = {
   "HR Manager": "admin",
   Accountant: "admin",
   Librarian: "admin",
+  "Transport Manager": "admin",
   Student: "student",
   Parent: "parent",
   "Admission Officer": "admin",

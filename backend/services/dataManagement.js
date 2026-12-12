@@ -30,6 +30,19 @@ require("../models/LibraryFine");
 require("../models/LibraryTransaction");
 require("../models/LibraryStocktake");
 require("../models/LibraryAccessionCounter");
+require("../models/TransportVehicle");
+require("../models/TransportStaffProfile");
+require("../models/TransportStop");
+require("../models/TransportRoute");
+require("../models/TransportFeePlan");
+require("../models/TransportAssignment");
+require("../models/TransportAssignmentGuard");
+require("../models/TransportTrip");
+require("../models/TransportChangeRequest");
+require("../models/TransportSettings");
+require("../models/TransportMaintenance");
+require("../models/TransportFuelEntry");
+require("../models/TransportIncident");
 
 const STORAGE_ROOT = path.resolve(
   process.env.PRIVATE_STORAGE_DIR || path.join(__dirname, "..", "private-storage"),
@@ -90,6 +103,20 @@ const EXPORTS = {
     { model: "LibraryStocktake", name: "stocktakes" },
     { model: "LibraryAccessionCounter", name: "accession_counters" },
   ],
+  transport: [
+    { model: "TransportVehicle", name: "vehicles" },
+    { model: "TransportStaffProfile", name: "staff_profiles" },
+    { model: "TransportStop", name: "stops" },
+    { model: "TransportRoute", name: "routes" },
+    { model: "TransportFeePlan", name: "fee_plans" },
+    { model: "TransportAssignment", name: "assignments" },
+    { model: "TransportTrip", name: "trips" },
+    { model: "TransportChangeRequest", name: "change_requests" },
+    { model: "TransportSettings", name: "settings" },
+    { model: "TransportMaintenance", name: "maintenance" },
+    { model: "TransportFuelEntry", name: "fuel_entries" },
+    { model: "TransportIncident", name: "incidents" },
+  ],
 };
 const BACKUP_MODELS = [
   "AcademicYear", "AdmissionApplication", "AdmissionFollowUp", "AdmissionParent",
@@ -113,6 +140,10 @@ const BACKUP_MODELS = [
   "LibraryBook", "LibraryCopy", "LibrarySettings", "LibraryLoan",
   "LibraryReservation", "LibraryFine", "LibraryTransaction",
   "LibraryStocktake", "LibraryAccessionCounter",
+  "TransportVehicle", "TransportStaffProfile", "TransportStop", "TransportRoute",
+  "TransportFeePlan", "TransportAssignment", "TransportAssignmentGuard",
+  "TransportTrip", "TransportChangeRequest", "TransportSettings",
+  "TransportMaintenance", "TransportFuelEntry", "TransportIncident",
   "User", "UserNotification", "Enquiry",
 ];
 const PRIVATE_COLLECTIONS = new Set(["dataoperationjobs"]);

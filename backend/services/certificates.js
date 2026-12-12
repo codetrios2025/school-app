@@ -14,6 +14,10 @@ const CertificateTemplate = require("../models/CertificateTemplate");
 const Fee = require("../models/Fee");
 const LibraryFine = require("../models/LibraryFine");
 const LibraryLoan = require("../models/LibraryLoan");
+const TransportAssignment = require("../models/TransportAssignment");
+const TransportFeePlan = require("../models/TransportFeePlan");
+const TransportSettings = require("../models/TransportSettings");
+const { transportFeePeriods } = require("./transportRules");
 const SchoolSettings = require("../models/SchoolSettings");
 const Student = require("../models/Student");
 const StudentEnrollment = require("../models/StudentEnrollment");
@@ -94,7 +98,7 @@ const formatDate = (value) => {
 };
 
 const getCertificateChecks = async ({ studentId, tenant }) => {
-  const [student, fees, attendanceRows, settings, pendingLibraryLoans, libraryFines] = await Promise.all([
+  const [student, fees, attendanceRows, settings, pendingLibraryLoans, libraryFines, transportFees, transportAssignments] = await Promise.all([
     Student.findOne({ _id: studentId, ...branchFilter(tenant) }).select("classId").lean(),
     Fee.find({ studentId, ...tenantFilter(tenant) }).select("amount payments").lean(),
     Attendance.find({
@@ -116,6 +120,18 @@ const getCertificateChecks = async ({ studentId, tenant }) => {
       memberId: studentId,
       status: { $in: ["unpaid", "invoiced"] },
     }).select("amountPaise").lean(),
+    Fee.find({
+      studentId,
+      ...tenantFilter(tenant),
+      transportAssignmentId: { $ne: null },
+    }).select("amount payments").lean(),
+    TransportAssignment.find({
+      ...branchFilter(tenant),
+      academicYearId: tenant.academicYearId,
+      memberType: "student",
+      memberId: studentId,
+      status: "active",
+    }).populate("routeId", "name").populate("stopId", "name").lean(),
   ]);
   if (!student) throwHttp("Student not found in this branch.", 404);
   const outstanding = fees.reduce((sum, fee) => {
@@ -138,6 +154,11 @@ const getCertificateChecks = async ({ studentId, tenant }) => {
     pendingLibraryLoans.length ? `${pendingLibraryLoans.length} book(s) not returned` : "",
     libraryFinePaise ? `Unpaid Library fines: ₹${(libraryFinePaise / 100).toFixed(2)}` : "",
   ].filter(Boolean).join("; ");
+  const transportOutstanding = transportFees.reduce((sum, fee) => {
+    const paid = (fee.payments || []).reduce((value, payment) => value + Number(payment.amount || 0), 0);
+    return sum + Math.max(0, Number(fee.amount || 0) - paid);
+  }, 0);
+  const transportPassed = transportOutstanding <= 0;
   return {
     student,
     schoolName: settings?.schoolName || "",
@@ -162,6 +183,18 @@ const getCertificateChecks = async ({ studentId, tenant }) => {
         })),
         amount: Math.round(libraryFinePaise) / 100,
         details: libraryPassed ? "No pending books or Library fines" : libraryDetails,
+      },
+      {
+        key: "transport",
+        label: "Transport dues",
+        passed: transportPassed,
+        enabled: true,
+        amount: Math.round(transportOutstanding * 100) / 100,
+        assignments: transportAssignments.map((assignment) => ({
+          route: assignment.routeId?.name || "Transport route",
+          stop: assignment.stopId?.name || "",
+        })),
+        details: transportPassed ? "No pending transport dues" : `Outstanding transport fees: ₹${transportOutstanding.toFixed(2)}`,
       },
       {
         key: "other",
@@ -331,9 +364,10 @@ const issueCertificate = async ({ requestId, tenant, user, tcDetails = {}, overr
       const checks = await getCertificateChecksForRequest({ request, tenant });
       const feeCheck = checks.checks.find((check) => check.key === "fees");
       const libraryCheck = checks.checks.find((check) => check.key === "library");
-      if (request.type === "transfer" && (!feeCheck.passed || !libraryCheck.passed)) {
+      const transportCheck = checks.checks.find((check) => check.key === "transport");
+      if (request.type === "transfer" && (!feeCheck.passed || !libraryCheck.passed || !transportCheck.passed)) {
         if (user.roleName !== "Branch Admin" || String(overrideReason).trim().length < 5) {
-          throwHttp("Pending fees, books, or Library fines block a Transfer Certificate. A Branch Admin must provide an override reason.", 409, "DUES_BLOCK");
+          throwHttp("Pending fees, books, Library fines, or Transport dues block a Transfer Certificate. A Branch Admin must provide an override reason.", 409, "DUES_BLOCK");
         }
       }
       const validation = {
@@ -439,6 +473,59 @@ const issueCertificate = async ({ requestId, tenant, user, tcDetails = {}, overr
             { $set: { status: "left", endedAt: leaveDate } },
             { session },
           );
+          const activeTransport = await TransportAssignment.find({
+            ...branchFilter(tenant),
+            academicYearId: tenant.academicYearId,
+            memberType: "student",
+            memberId: student._id,
+            status: "active",
+          }).session(session);
+          for (const assignment of activeTransport) {
+            assignment.status = "stopped";
+            assignment.endDate = leaveDate;
+            assignment.stoppedAt = issuedAt;
+            assignment.feeStatus = assignment.feePlanId ? "stopped" : "not_applicable";
+            await assignment.save({ session });
+            if (assignment.feePlanId) {
+              const [plan, transportSettings] = await Promise.all([
+                TransportFeePlan.findOne({
+                  _id: assignment.feePlanId,
+                  ...branchFilter(tenant),
+                }).session(session).lean(),
+                TransportSettings.findOne(branchFilter(tenant)).session(session).lean(),
+              ]);
+              const periods = plan && leaveDate >= assignment.startDate
+                ? transportFeePeriods({
+                  startDate: assignment.startDate,
+                  endDate: leaveDate,
+                  frequency: plan.frequency,
+                  amount: plan.amount,
+                  prorate: transportSettings?.prorateFees !== false,
+                })
+                : [];
+              const amountsByPeriod = new Map(periods.map((period) => [period.key, period.amount]));
+              const invoices = await Fee.find({
+                ...tenantFilter(tenant),
+                transportAssignmentId: assignment._id,
+                transportInvoicePeriod: { $type: "string" },
+              }).session(session);
+              for (const invoice of invoices) {
+                if (invoice.payments.length) continue;
+                const grossAmount = amountsByPeriod.get(invoice.transportInvoicePeriod) || 0;
+                const oldGross = Number(invoice.grossAmount ?? invoice.amount);
+                const concessionRate = oldGross > 0
+                  ? Number(invoice.concessionAmount || 0) / oldGross
+                  : 0;
+                invoice.grossAmount = grossAmount;
+                invoice.concessionAmount = Math.round(grossAmount * concessionRate * 100) / 100;
+                invoice.amount = Math.max(0, grossAmount - invoice.concessionAmount);
+                invoice.description = grossAmount
+                  ? `${invoice.description || "Transport fee"} · prorated to ${formatDate(leaveDate)}`
+                  : `${invoice.description || "Transport fee"} · cancelled after transport ended`;
+                await invoice.save({ session });
+              }
+            }
+          }
         }
         if (portalUser) {
           if (effectiveNow) portalUser.loginEnabled = false;

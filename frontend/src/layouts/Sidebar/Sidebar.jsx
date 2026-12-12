@@ -31,6 +31,7 @@ import {
   FiUsers,
   FiUserPlus,
   FiX,
+  FiTruck,
 } from "react-icons/fi";
 import { useNavigate } from "react-router-dom";
 import styles from "../DashboardLayout.module.css";
@@ -207,6 +208,7 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseM
         { name: "ID Cards", path: "/portal/id-cards", icon: <FiCreditCard />, module: "id_cards", action: "view", roles: ["student", "parent"] },
         { name: "Events & Holidays", path: "/portal/events", icon: <FiCalendar />, module: "events", action: "view" },
         { name: "My Library", path: "/portal/library", icon: <FiBookOpen />, module: "portal", action: "view" },
+        { name: "My Transport", path: "/portal/transport", icon: <FiTruck />, module: "portal", action: "view" },
         { name: "Profile", path: "/portal/profile", icon: <FiUser />, module: "profile", action: "view" },
       ],
     },
@@ -242,6 +244,8 @@ export default function Sidebar({ collapsed = false, onToggleCollapsed, onCloseM
         { name: "Staff Attendance", path: "/staff-attendance", icon: <FiCalendar />, module: "staff_attendance", action: "view", roles: ["admin"] },
         { name: "Leave", path: "/leave", icon: <FiCalendar />, module: "leave", action: "view", roles: ["admin"] },
         { name: "My Library", path: "/my-library", icon: <FiBookOpen />, module: "portal", action: "view", roles: ["teacher", "staff"] },
+        { name: "My Transport", path: "/my-transport", icon: <FiTruck />, module: "portal", action: "view", roles: ["teacher", "staff"] },
+        { name: "Transport", path: "/transport", icon: <FiTruck />, module: "transport", action: "view" },
         { name: "Library", path: "/library", icon: <FiBookOpen />, module: "library", action: "view" },
         { name: "My HR", path: "/my-hr", icon: <FiBriefcase />, module: "leave", action: "view", roles: ["teacher", "staff"] },
         { name: "Admissions", path: "/admissions", icon: <FiUserPlus />, module: "admissions", action: "view", roles: ["admin"], badgeCount: visibleAdmissionsFollowUpCount, badgeLabel: "follow-ups due" },

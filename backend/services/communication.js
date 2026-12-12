@@ -31,6 +31,7 @@ const notificationCategoryForAlert = (key = "") => {
   if (key === "student_absent") return "attendance";
   if (key.startsWith("payroll_")) return "payroll";
   if (key.startsWith("library_")) return "library";
+  if (key.startsWith("transport_")) return "transport";
   if (key.startsWith("staff_attendance_")) return "staff_attendance";
   if (key.startsWith("leave_request_")) return "leave";
   return "announcement";
@@ -55,6 +56,10 @@ const ALERT_DEFAULTS = {
   library_overdue: { enabled: true, channels: ["inApp"], body: "{bookTitle} is overdue, {memberName}." },
   library_reservation_ready: { enabled: true, channels: ["inApp"], body: "{bookTitle} is ready to collect until {heldUntil}." },
   library_fine_added: { enabled: true, channels: ["inApp"], body: "A library fine of {amount} was added for {bookTitle}." },
+  transport_document_expiry: { enabled: true, channels: ["inApp"], body: "{documentType} for vehicle {vehicleNumber} expires in {daysLeft} day(s)." },
+  transport_bus_started: { enabled: false, channels: ["inApp", "email"], body: "The bus for {routeName} has started." },
+  transport_bus_reached: { enabled: false, channels: ["inApp", "email"], body: "The bus for {routeName} has reached the stop area." },
+  transport_route_changed: { enabled: true, channels: ["inApp"], body: "Transport route details for {routeName} have changed. {message}" },
   admission_enquiry_received: { enabled: false, channels: ["email"], body: "Hello, we received the enquiry for {studentName}. We will contact you soon." },
   admission_visit_scheduled: { enabled: false, channels: ["email"], body: "A visit has been scheduled for {studentName} at {schoolName}." },
   admission_documents_pending: { enabled: false, channels: ["email"], body: "Documents are pending for {studentName}'s application to {schoolName}." },
@@ -97,7 +102,7 @@ const activeUserQuery = {
 };
 
 const renderTemplate = (body, variables = {}) =>
-  String(body || "").replace(/\{(studentName|className|date|amount|schoolName|employeeName|leaveType|remarks|month|memberName|bookTitle|dueDate|heldUntil|message)\}/g, (_match, key) =>
+  String(body || "").replace(/\{(studentName|className|date|amount|schoolName|employeeName|leaveType|remarks|month|memberName|bookTitle|dueDate|heldUntil|message|documentType|vehicleNumber|daysLeft|routeName)\}/g, (_match, key) =>
     String(variables[key] ?? ""),
   );
 

@@ -34,7 +34,7 @@ const runAuthorization = (middleware, user) => {
 };
 
 test("system roles use valid permissions and Accountant has scoped payroll access", () => {
-  assert.equal(SYSTEM_ROLE_DEFINITIONS.length, 14);
+  assert.equal(SYSTEM_ROLE_DEFINITIONS.length, 15);
   assert.ok(SYSTEM_ROLE_DEFINITIONS.some((role) => role.name === "Branch Admin"));
   for (const role of SYSTEM_ROLE_DEFINITIONS) {
     for (const permission of role.permissions) {
@@ -66,6 +66,7 @@ test("system roles use valid permissions and Accountant has scoped payroll acces
   const clerk = SYSTEM_ROLE_DEFINITIONS.find((role) => role.name === "Clerk");
   const teacher = SYSTEM_ROLE_DEFINITIONS.find((role) => role.name === "Teacher");
   const librarian = SYSTEM_ROLE_DEFINITIONS.find((role) => role.name === "Librarian");
+  const transportManager = SYSTEM_ROLE_DEFINITIONS.find((role) => role.name === "Transport Manager");
   const admin = SYSTEM_ROLE_DEFINITIONS.find((role) => role.name === "Admin");
   assert.ok(admissionOfficer.permissions.some(({ module, action }) => module === "admissions" && action === "create"));
   assert.ok(clerk.permissions.some(({ module, action }) => module === "certificates" && action === "create"));
@@ -73,6 +74,8 @@ test("system roles use valid permissions and Accountant has scoped payroll acces
   assert.equal(teacher.permissions.some(({ module }) => module === "admissions"), false);
   assert.equal(teacher.permissions.some(({ module }) => module === "library"), false);
   assert.ok(librarian.permissions.some(({ module, action }) => module === "library" && action === "view"));
+  assert.ok(transportManager.permissions.some(({ module, action }) => module === "transport" && action === "view"));
+  assert.ok(transportManager.permissions.some(({ module, action }) => module === "transport" && action === "export"));
   assert.equal(admin.permissions.some(({ module }) => module === "payroll"), false);
   assert.equal(principal.permissions.some(({ module }) => module === "payroll"), false);
   assert.ok(accountant.permissions.some(({ module, action }) => module === "payroll" && action === "export"));

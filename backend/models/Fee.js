@@ -88,6 +88,13 @@ const feeSchema = new mongoose.Schema(
       default: null,
       index: true,
     },
+    transportAssignmentId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "TransportAssignment",
+      default: null,
+      index: true,
+    },
+    transportInvoicePeriod: { type: String, trim: true, maxlength: 30, default: null },
     title: {
       type: String,
       required: true,
@@ -147,6 +154,17 @@ feeSchema.index({ studentId: 1, academicYear: 1, createdAt: -1 });
 feeSchema.index(
   { organizationId: 1, branchId: 1, applicationId: 1, admissionFeeOptionId: 1 },
   { unique: true, partialFilterExpression: { applicationId: { $type: "objectId" }, admissionFeeOptionId: { $type: "objectId" } } },
+);
+feeSchema.index(
+  { organizationId: 1, branchId: 1, transportAssignmentId: 1, transportInvoicePeriod: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      transportAssignmentId: { $type: "objectId" },
+      transportInvoicePeriod: { $type: "string" },
+    },
+    name: "unique_transport_invoice_per_period",
+  },
 );
 
 feeSchema.pre("validate", function validateFeeOwner() {

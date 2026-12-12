@@ -60,6 +60,8 @@ import MyHRPage from "../pages/MyHRPage";
 import PayrollPage from "../pages/PayrollPage";
 import LibraryPage from "../pages/LibraryPage";
 import MyLibraryPage from "../pages/MyLibraryPage";
+import TransportPage from "../pages/TransportPage";
+import MyTransportPage from "../pages/MyTransportPage";
 
 export default function AppRoutes() {
   const dispatch = useDispatch();
@@ -129,6 +131,14 @@ export default function AppRoutes() {
           element={
             <PermissionRoute module="portal" action="view" roles={["student", "parent"]}>
               <MyLibraryPage />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/portal/transport"
+          element={
+            <PermissionRoute module="portal" action="view" roles={["student", "parent"]}>
+              <MyTransportPage />
             </PermissionRoute>
           }
         />
@@ -275,6 +285,22 @@ export default function AppRoutes() {
           element={
             <PermissionRoute module="library" action="view">
               <LibraryPage />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/transport"
+          element={
+            <PermissionRoute module="transport" action="view">
+              <TransportPage />
+            </PermissionRoute>
+          }
+        />
+        <Route
+          path="/my-transport"
+          element={
+            <PermissionRoute module="portal" action="view" roles={["teacher", "staff"]}>
+              <MyTransportPage />
             </PermissionRoute>
           }
         />

@@ -133,6 +133,35 @@ function LibrarySummaryCards() {
   );
 }
 
+function TransportSummaryCards() {
+  const canViewTransport = usePermission("transport", "view");
+  const [summary, setSummary] = useState(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!canViewTransport) return undefined;
+    let active = true;
+    API.get("/transport/summary")
+      .then((response) => { if (active) setSummary(response.data.data); })
+      .catch((error) => {
+        if (active) notify.error(error.response?.data?.message || "Unable to load Transport summary");
+      })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [canViewTransport]);
+
+  if (!canViewTransport) return null;
+  return (
+    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
+      <Link to="/transport"><StatCard label="Active vehicles" value={summary?.activeVehicles ?? 0} loading={loading} /></Link>
+      <Link to="/transport?tab=routes"><StatCard label="Transport routes" value={summary?.routes ?? 0} loading={loading} /></Link>
+      <Link to="/transport?tab=assignments"><StatCard label="Members using transport" value={summary?.membersUsingTransport ?? 0} loading={loading} /></Link>
+      <Link to="/transport?tab=vehicles"><StatCard label="Seats available" value={summary?.seatsAvailable ?? 0} loading={loading} /></Link>
+      <Link to="/transport?tab=overview"><StatCard label="Documents expiring soon" value={summary?.documentsExpiringSoon ?? 0} loading={loading} /></Link>
+    </div>
+  );
+}
+
 export default function AdminDashboard() {
   const user = useSelector((state) => state.auth.user);
   const [data, setData] = useState(null);
@@ -223,6 +252,7 @@ export default function AdminDashboard() {
           <StaffHRSummaryCards />
           <PayrollSummaryCard />
           <LibrarySummaryCards />
+          <TransportSummaryCards />
           <UpcomingExamsCard />
           <UpcomingCalendarEventsCard />
 
